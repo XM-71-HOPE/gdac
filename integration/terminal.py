@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import pty
 import select
+import signal
 import socket
 import struct
 import subprocess
@@ -107,16 +108,46 @@ start = "python -c 'import sys; assert sys.prefix != sys.base_prefix' && echo ve
             expect(master, b"Scheduler  local")
             assert server.poll() is None
             os.write(master, b"\t")
-            expect(master, b"Nodes")
+            expect(master, b"[2 Nodes")
+            os.write(master, b"l")
+            expect(master, b"Node details")
+            os.write(master, b"v")
+            expect(master, b"Node JSON")
+            os.write(master, b"h\t")
+            # Election can finish before the first hardware sample. Wait for
+            # the actual card before checking that this job fits its budget.
+            expect(master, b"simulated")
             os.write(master, b"\t")
-            expect(master, b"Jobs")
+            expect(master, b"[1 Jobs")
             cli("import", env_dir, "envs/python@1.0.0")
             assert cli("templates").strip() == "@smoke"
-            assert "unverified" in cli("check", "@smoke")
+            report = cli("check", "@smoke")
+            assert "unverified" in report, report
             assert not (node / "work/instances").exists()
             os.write(master, b"s@smoke\r")
-            expect(master, b"terminal-smoke")
             expect(master, b"succeeded")
+            os.write(master, b"l")
+            expect(master, b"Job details")
+            os.write(master, b"v")
+            expect(master, b"Job JSON")
+            os.write(master, b"\x1b")
+            expect(master, b"terminal-smoke")
+            os.write(master, b"o")
+            expect(master, b"GPU VRAM")
+            os.write(master, b"q")
+            assert dashboard.wait(timeout=5) == 0
+            assert termios.tcgetattr(slave) == before
+        # Check direct overview launch and both directions of a phone rotation.
+        fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 32, 38, 0, 0))
+        with process([BIN / "gdac", "tui", "--overview"], stdin=slave, stdout=slave,
+                     stderr=slave, env=env) as dashboard:
+            expect(master, b"simulated")
+            for height, width, marker in [(24, 96, b"PLAN PEAK"), (32, 38, b"Trend")]:
+                fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", height, width, 0, 0))
+                dashboard.send_signal(signal.SIGWINCH)
+                expect(master, marker)
+            os.write(master, b"1l")
+            expect(master, b"Job details")
             os.write(master, b"q")
             assert dashboard.wait(timeout=5) == 0
             assert termios.tcgetattr(slave) == before

@@ -155,24 +155,45 @@ alone cannot justify removing the last managed copy.
 
 ## Interactive dashboard
 
-Run `gdac tui` from the operator host. The
-dashboard refreshes once per second. A connectivity error marks the last
-snapshot as disconnected. The dashboard never schedules work locally.
+Run `gdac tui` on an operator host to start in Jobs, or use
+`gdac tui --overview` to open the resource monitor directly. For a phone
+with SSH access, use an interactive terminal on the operator host. The
+dashboard refreshes once per second. A disconnected banner marks the last
+snapshot. The dashboard never schedules work locally.
 
 | Key | Action |
 | --- | --- |
-| Tab | Switch between jobs and nodes |
-| ↑ / ↓ or k / j | Move the selection |
+| 1 / 2 / 3 | Open Jobs, Nodes or Overview |
+| Tab / Shift+Tab | Cycle through the views |
+| o | Open Overview or return to the last list |
+| ↑ / ↓ or k / j | Move the selection or scroll Overview |
+| l / → | Inspect the selected job or node. Press l again to close |
+| h / ← / Esc | Close details or return from Overview |
+| u / d | Scroll details up or down, or page through Overview |
+| K / J | Scroll details up or down |
+| PgUp / PgDn / Home / End | Page or jump within details or Overview |
+| v | Toggle the detail summary and JSON. The JSON can include full commands and environment settings |
 | / | Filter job names and IDs. Submit an empty filter to clear it |
-| s | Submit a TOML job from a local path |
+| s | Submit a TOML path or @template |
 | p / r | Pause or resume the selected job |
 | + | Enter a new priority, including min or max |
 | c | Request cancellation after typing yes |
 | Esc | Dismiss a prompt |
 | q / Ctrl+C | Quit without stopping the daemon |
 
-Use a terminal of at least 51 columns and 12 rows. Set `NO_COLOR=1` to
-disable colors. Force termination remains an explicit CLI command.
+Overview sums memory across ready compute nodes in GiB. **Used** is the
+hardware observation, including activity outside GDAC. **Plan peak** is a
+scheduler preview that may include future starts and recoveries. The
+allocation list shows each job's claim, including suspended claims that
+can share capacity across time. A dash marks unavailable readings. Simulated
+cards have budgets without hardware measurements. If any reading is missing,
+the corresponding fleet aggregate is also unknown. Each GPU trend keeps up
+to 60 distinct samples while the client is open.
+
+The minimum terminal size is 24 columns by 12 rows. Below 51 columns the
+monitor stacks GPU metrics vertically. Below 79 columns the inspector
+fills the list area. Column positions depend on terminal width. Set
+`NO_COLOR=1` to disable colors. Force termination remains a CLI command.
 
 ## Deploy multiple nodes
 

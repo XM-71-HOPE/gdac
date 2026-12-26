@@ -3,7 +3,6 @@ package main
 import (
 	"bufio"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -17,10 +16,12 @@ import (
 	"unicode"
 
 	"gdac/internal/api"
+	"gdac/internal/cluster"
 	"gdac/internal/config"
 	"gdac/internal/control"
 	"gdac/internal/domain"
 	"github.com/rivo/uniseg"
+	"golang.org/x/sys/unix"
 	"golang.org/x/term"
 )
 
@@ -33,19 +34,41 @@ const (
 	highlight = "1;38;5;231;48;5;24"
 )
 
-type dashboard struct {
-	home     string
-	view     api.Status
-	nodes    bool
-	color    bool
+type dashboardTab int
+
+const (
+	jobsTab dashboardTab = iota
+	nodesTab
+	overviewTab
+	tabCount
+)
+
+type listCursor struct {
 	selected string
-	filter   string
-	prompt   string
-	text     []rune
-	target   string
-	notice   string
-	offline  string
-	busy     bool
+	top      int
+}
+
+type dashboard struct {
+	home          string
+	view          api.Status
+	tab, previous dashboardTab
+	listCursor
+	cursors     [2]listCursor
+	overviewTop int
+	history     map[cardKey]samples
+	color       bool
+	details     bool
+	raw         bool
+	scroll      int
+	page        int
+	members     map[string]cluster.Participant
+	filter      string
+	prompt      string
+	text        []rune
+	target      string
+	notice      string
+	offline     string
+	busy        bool
 }
 
 func (d dashboard) paint(code, text string) string {
@@ -61,12 +84,7 @@ func cell(text string, width int) string {
 	if width <= 0 {
 		return ""
 	}
-	s := strings.Map(func(r rune) rune {
-		if unicode.IsControl(r) {
-			return ' '
-		}
-		return r
-	}, text)
+	s := safeText(text)
 	used := uniseg.StringWidth(s)
 	if used <= width {
 		return s + strings.Repeat(" ", width-used)
@@ -84,9 +102,29 @@ func cell(text string, width int) string {
 	return b.String() + "…" + strings.Repeat(" ", width-used-1)
 }
 
+func safeText(text string) string {
+	return strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) {
+			return ' '
+		}
+		return r
+	}, text)
+}
+
+func (d *dashboard) nodeIDs() []string {
+	nodes := map[string]bool{}
+	for id := range d.view.Fleet {
+		nodes[id] = true
+	}
+	for id := range d.view.Endpoints {
+		nodes[id] = true
+	}
+	return slices.Sorted(maps.Keys(nodes))
+}
+
 func (d *dashboard) ids() []string {
-	if d.nodes {
-		return slices.Sorted(maps.Keys(d.view.Fleet))
+	if d.tab == nodesTab {
+		return d.nodeIDs()
 	}
 	ids := slices.Sorted(maps.Keys(d.view.Jobs))
 	ids = slices.DeleteFunc(ids, func(id string) bool {
@@ -106,117 +144,52 @@ func (d *dashboard) ids() []string {
 }
 
 func (d *dashboard) move(by int) {
-	ids := d.ids()
-	if len(ids) == 0 {
-		d.selected = ""
-		return
-	}
-	idx := max(0, slices.Index(ids, d.selected))
-	d.selected = ids[min(len(ids)-1, max(0, idx+by))]
+	d.selectRow(d.ids(), by)
 }
 
-func (d *dashboard) frame(width, height int) string {
-	width--
-	if width < 50 || height < 12 {
-		return "\x1b[H\x1b[JGDAC needs 51 columns and 12 rows. Press q to quit."
-	}
-	d.move(0)
-	var lines []string
-	line := func(c, s string) { lines = append(lines, d.paint(c, cell(s, width))) }
-	line(teal, fmt.Sprintf("  GDAC    /    %s    ·    %d jobs    ·    %d nodes", map[bool]string{false: "Jobs", true: "Nodes"}[d.nodes], len(d.view.Jobs), len(d.view.Fleet)))
-	if d.offline != "" {
-		line(coral, "  Disconnected · showing last snapshot   "+d.offline)
-	} else {
-		leader := d.view.Leader
-		if leader == "" {
-			leader = "electing"
-		}
-		line(dim, fmt.Sprintf("  Scheduler  %s    ·    Term %d    ·    Refresh 1s", leader, d.view.Term))
-	}
-	line("", "")
-	nameWidth := max(8, width-51)
-	if d.nodes {
-		line(dim, "  NODE                   GPUs    HOST RAM      STATE")
-	} else {
-		line(dim, "  "+cell("JOB", 12)+cell("NAME", nameWidth)+cell("PRIORITY", 11)+cell("STATE", 15)+"NODE")
-	}
-	ids := d.ids()
-	rows := height - 10
-	start := min(max(0, slices.Index(ids, d.selected)-rows/2), max(0, len(ids)-rows))
-	for _, id := range ids[start:min(start+rows, len(ids))] {
-		var label, style string
-		if d.nodes {
-			n := d.view.Fleet[id].Hardware
-			state := "ready"
-			if n.Unavailable != "" {
-				state = n.Unavailable
-				style = coral
-			}
-			label = cell(id, 23) + cell(fmt.Sprint(len(n.GPUs)), 8) + cell(n.RAM.String(), 14) + state
-		} else {
-			j := d.view.Jobs[id]
-			node, state, _ := jobLine(d.view, j)
-			switch state {
-			case "running":
-				style = green
-			case "failed", "unknown":
-				style = coral
-			case "paused", "preempted", "interrupting":
-				style = amber
-			case "succeeded", "cancelled":
-				style = dim
-			}
-			p, _ := json.Marshal(j.Priority)
-			label = cell(shortID(d.view.Jobs, id), 12) + cell(j.Spec.Name, nameWidth) + cell(strings.Trim(string(p), "\""), 11) + cell(state, 15) + node
-		}
-		if id == d.selected {
-			line(highlight, "› "+label)
-		} else {
-			line(style, "  "+label)
-		}
-	}
+// Keep one cursor and viewport per tab. Scroll only at a viewport edge.
+func (d *dashboard) selectRow(ids []string, by int) {
 	if len(ids) == 0 {
-		if d.filter != "" {
-			line(dim, "  No matching jobs. Press / to change the filter.")
-		} else {
-			line(dim, "  No entries yet. Press s to submit a TOML file.")
-		}
+		d.selected = ""
+		d.top = 0
+		d.scroll = 0
+		return
 	}
-	for len(lines) < height-6 {
-		line("", "")
+	index := min(len(ids)-1, max(0, max(0, slices.Index(ids, d.selected))+by))
+	if d.selected != ids[index] {
+		d.scroll = 0
+		d.selected = ids[index]
 	}
-	line(dim, strings.Repeat("─", width))
-	if j := d.view.Jobs[d.selected]; j != nil && !d.nodes {
-		node, state, why := jobLine(d.view, j)
-		line(teal, fmt.Sprintf("  %s  ·  %s  ·  %s  ·  %d attempts", j.Spec.Name, state, node, len(j.Attempts)))
-		if why == "" {
-			why = fmt.Sprintf("%s VRAM per card    %s RAM    Intent: %s", j.Spec.Requires.GPU.VRAM, j.Spec.Requires.RAM, j.Intent)
-		}
-		line("", "  Progress: "+progress(d.view, j)+"    "+why)
-	} else if d.nodes && d.selected != "" {
-		n := d.view.Fleet[d.selected].Hardware
-		line(teal, fmt.Sprintf("  %s  ·  Shared: %t  ·  Backfill: %t", n.ID, n.Concurrent, n.Backfill))
-		var gpus []string
-		for _, g := range n.GPUs {
-			gpus = append(gpus, fmt.Sprintf("%s %s busy  %s / %s", g.Model, usage(g), d.view.Plan.Nodes[n.ID].Peak.VRAM[g.UUID], g.VRAM))
-		}
-		line("", "  "+strings.Join(gpus, "    "))
-	} else {
-		line("", "")
-		line("", "")
+	rows := max(1, d.page)
+	d.top = min(max(0, len(ids)-rows), min(index, max(d.top, index-rows+1)))
+}
+
+const (
+	keyUp rune = -1 - iota
+	keyDown
+	keyLeft
+	keyRight
+	keyPgUp
+	keyPgDown
+	keyHome
+	keyEnd
+	keyBackTab
+)
+
+func (d *dashboard) switchTab(tab dashboardTab) {
+	if d.tab == tab {
+		return
 	}
-	if d.prompt != "" {
-		line(amber, "  "+d.prompt+"  "+string(d.text)+"▏")
-	} else {
-		note := d.notice
-		if d.filter != "" && !d.nodes {
-			note = "Filter: " + d.filter + "    " + note
-		}
-		line(amber, "  "+note)
+	if d.tab != overviewTab {
+		d.cursors[d.tab] = d.listCursor
+		d.previous = d.tab
 	}
-	line(dim, "  ↑↓ select   Tab jobs/nodes   / filter   q quit")
-	line("", "  s submit   p pause   r resume   c cancel   + priority")
-	return "\x1b[H" + strings.Join(lines, "\x1b[K\r\n") + "\x1b[K\x1b[J"
+	d.tab = tab
+	d.scroll = 0
+	if tab != overviewTab {
+		d.listCursor = d.cursors[tab]
+		d.move(0)
+	}
 }
 
 func (d *dashboard) input(k rune) (*control.Action, bool) {
@@ -269,7 +242,7 @@ func (d *dashboard) input(k rune) (*control.Action, bool) {
 			}
 			return a, false
 		default:
-			if !unicode.IsControl(k) && len(d.text) < 2048 {
+			if k >= 0 && !unicode.IsControl(k) && len(d.text) < 2048 {
 				d.text = append(d.text, k)
 			}
 		}
@@ -278,16 +251,84 @@ func (d *dashboard) input(k rune) (*control.Action, bool) {
 	switch k {
 	case 'q':
 		return nil, true
-	case 'k':
-		d.move(-1)
-	case 'j':
-		d.move(1)
 	case '\t':
-		d.nodes = !d.nodes
-		d.selected = ""
-		d.move(0)
+		d.switchTab((d.tab + 1) % tabCount)
+		return nil, false
+	case keyBackTab:
+		d.switchTab((d.tab + tabCount - 1) % tabCount)
+		return nil, false
+	case '1', '2', '3':
+		d.switchTab(dashboardTab(k - '1'))
+		return nil, false
+	case 'o':
+		if d.tab == overviewTab {
+			d.switchTab(d.previous)
+		} else {
+			d.switchTab(overviewTab)
+		}
+		return nil, false
+	}
+	if d.tab == overviewTab {
+		switch k {
+		case 27, 'h', keyLeft:
+			d.switchTab(d.previous)
+		case keyUp, 'k':
+			d.overviewTop--
+		case keyDown, 'j':
+			d.overviewTop++
+		case keyPgUp, 'u':
+			d.overviewTop -= d.page
+		case keyPgDown, 'd':
+			d.overviewTop += d.page
+		case keyHome:
+			d.overviewTop = 0
+		case keyEnd:
+			d.overviewTop = 1 << 30
+		}
+		d.overviewTop = max(0, d.overviewTop)
+		return nil, false
+	}
+	switch k {
+	case keyUp, 'k':
+		d.move(-1)
+	case keyDown, 'j':
+		d.move(1)
+	case 'l', keyRight:
+		if k == keyRight && d.details {
+			break
+		}
+		d.details = !d.details
+		d.scroll = 0
+		d.raw = false
+	case 'h', 27, keyLeft:
+		d.details = false
+		d.raw = false
+		d.scroll = 0
+	case 'v':
+		if d.details {
+			d.raw = !d.raw
+			d.scroll = 0
+		}
+	case 'd', 'u', 'J', 'K', keyPgUp, keyPgDown, keyHome, keyEnd:
+		if d.details {
+			switch k {
+			case 'd', 'J':
+				d.scroll++
+			case 'u', 'K':
+				d.scroll--
+			case keyPgUp:
+				d.scroll -= d.page
+			case keyPgDown:
+				d.scroll += d.page
+			case keyHome:
+				d.scroll = 0
+			case keyEnd:
+				d.scroll = 1 << 30
+			}
+			d.scroll = max(0, d.scroll)
+		}
 	case '/', 's', 'p', 'r', 'c', '+':
-		if d.busy || d.offline != "" || d.nodes {
+		if d.busy || d.offline != "" || d.tab != jobsTab {
 			return nil, false
 		}
 		d.text = nil
@@ -319,7 +360,57 @@ func (d *dashboard) input(k rune) (*control.Action, bool) {
 	return nil, false
 }
 
-func tui(c *api.Client, node, home string, out io.Writer) error {
+// Escape sequences can arrive in more than one read over SSH. Treat a
+// solitary Esc as a key, without ever feeding arrow bytes into a prompt.
+func terminalKey(reader *bufio.Reader, fd int) (rune, error) {
+	k, _, err := reader.ReadRune()
+	if err != nil || k != 27 {
+		return k, err
+	}
+	var seq []byte
+	for len(seq) < 12 {
+		if reader.Buffered() == 0 {
+			if n, _ := unix.Poll([]unix.PollFd{{Fd: int32(fd), Events: unix.POLLIN}}, 45); n <= 0 {
+				return 27, nil
+			}
+		}
+		b, err := reader.ReadByte()
+		if err != nil {
+			return 27, nil
+		}
+		if len(seq) == 0 && b != '[' && b != 'O' {
+			reader.UnreadByte()
+			return 27, nil
+		}
+		seq = append(seq, b)
+		if len(seq) > 1 && b >= 0x40 && b <= 0x7e {
+			break
+		}
+	}
+	switch string(seq) {
+	case "[Z":
+		return keyBackTab, nil
+	case "[A", "OA":
+		return keyUp, nil
+	case "[B", "OB":
+		return keyDown, nil
+	case "[C", "OC":
+		return keyRight, nil
+	case "[D", "OD":
+		return keyLeft, nil
+	case "[5~":
+		return keyPgUp, nil
+	case "[6~":
+		return keyPgDown, nil
+	case "[H", "OH", "[1~":
+		return keyHome, nil
+	case "[F", "OF", "[4~":
+		return keyEnd, nil
+	}
+	return 0, nil
+}
+
+func tui(c *api.Client, node, home string, out io.Writer, start dashboardTab) error {
 	fd := int(os.Stdin.Fd())
 	if !term.IsTerminal(fd) || !term.IsTerminal(int(os.Stdout.Fd())) {
 		return errors.New("tui requires an interactive terminal")
@@ -338,20 +429,9 @@ func tui(c *api.Client, node, home string, out io.Writer) error {
 		defer close(keys)
 		reader := bufio.NewReader(os.Stdin)
 		for {
-			k, _, err := reader.ReadRune()
+			k, err := terminalKey(reader, fd)
 			if err != nil {
 				return
-			}
-			if k == 27 && reader.Buffered() >= 2 {
-				data, _ := reader.Peek(2)
-				switch string(data) {
-				case "[A":
-					k = 'k'
-					reader.Discard(2)
-				case "[B":
-					k = 'j'
-					reader.Discard(2)
-				}
 			}
 			select {
 			case keys <- k:
@@ -361,51 +441,82 @@ func tui(c *api.Client, node, home string, out io.Writer) error {
 		}
 	}()
 	type update struct {
-		st  api.Status
-		err error
+		st      api.Status
+		members map[string]cluster.Participant
+		err     error
 	}
 	views := make(chan update, 1)
 	notifications := make(chan string, 1)
-	d := dashboard{home: home, offline: "connecting", color: os.Getenv("NO_COLOR") == ""}
+	d := dashboard{tab: start, home: home, offline: "connecting", color: os.Getenv("NO_COLOR") == ""}
 	ticker := time.NewTicker(time.Second)
 	defer ticker.Stop()
+	resize := make(chan os.Signal, 1)
+	signal.Notify(resize, syscall.SIGWINCH)
+	defer signal.Stop(resize)
+	var noticeUntil time.Time
+	var screen terminalScreen
 	polling := false
 	refresh := func() {
 		if polling {
 			return
 		}
 		polling = true
+		known := d.view.Endpoints
+		haveRoles := d.members != nil
 		go func() {
 			var u update
 			short, stop := context.WithTimeout(ctx, 3*time.Second)
 			defer stop()
 			u.err = c.Call(short, node, "/v1/status", nil, &u.st)
+			// Older daemons expose roles through the network directory only.
+			if u.err == nil && (!haveRoles || !maps.Equal(known, u.st.Endpoints)) {
+				var members map[string]cluster.Participant
+				if err := c.Call(short, node, "/v1/network", nil, &members); err == nil {
+					u.members = members
+				}
+			}
 			views <- u
 		}()
 	}
 	refresh()
 	for {
 		w, h, _ := term.GetSize(fd)
-		fmt.Fprint(out, d.frame(w, h))
+		if err := screen.draw(out, d.frame(w, h), w, h); err != nil {
+			return err
+		}
 		select {
 		case <-ctx.Done():
 			return nil
-		case <-ticker.C:
+		case <-resize:
+			screen = terminalScreen{}
+		case now := <-ticker.C:
+			if !d.busy && now.After(noticeUntil) {
+				d.notice = ""
+			}
 			refresh()
 		case u := <-views:
 			polling = false
 			if u.err != nil {
 				d.offline = u.err.Error()
 			} else {
+				if u.members != nil || !maps.Equal(d.view.Endpoints, u.st.Endpoints) {
+					d.members = u.members
+				}
+				d.recordSamples(u.st)
 				d.view = u.st
 				d.offline = ""
 			}
 		case msg := <-notifications:
 			d.busy = false
 			d.notice = msg
+			noticeUntil = time.Now().Add(6 * time.Second)
 			refresh()
 		case k, ok := <-keys:
+			oldNotice := d.notice
 			a, quit := d.input(k)
+			if d.notice != oldNotice {
+				noticeUntil = time.Now().Add(6 * time.Second)
+			}
 			if quit || !ok {
 				return nil
 			}
@@ -418,7 +529,7 @@ func tui(c *api.Client, node, home string, out io.Writer) error {
 						notifications <- err.Error()
 						return
 					}
-					notifications <- j.ID + "  " + a.Kind + " accepted"
+					notifications <- cell(a.Kind, 9) + "accepted   " + j.ID
 				}()
 			}
 		}

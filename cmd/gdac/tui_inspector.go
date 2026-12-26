@@ -1,0 +1,309 @@
+package main
+
+import (
+	"encoding/json"
+	"fmt"
+	"maps"
+	"slices"
+	"strings"
+	"time"
+
+	"gdac/internal/control"
+	"gdac/internal/domain"
+	"github.com/rivo/uniseg"
+)
+
+// The left-hand sheet of labels and the right-hand values have separate,
+// constant-width cells. Only the long-form appendix and JSON may wrap.
+type detailSheet struct {
+	d     *dashboard
+	width int
+	lines []string
+}
+
+func (s *detailSheet) line(style, text string) {
+	s.lines = append(s.lines, s.d.paint(style, cell("  "+text, s.width)))
+}
+func (s *detailSheet) section(title string) { s.line(teal, title) }
+func (s *detailSheet) field(label string, value any) {
+	text := fmt.Sprint(value)
+	if text == "" {
+		text = "—"
+	}
+	style := ""
+	if label == "State" {
+		style = jobStyle(text)
+	}
+	const labelWidth = 14
+	s.lines = append(s.lines, s.d.paint(dim, cell("  "+label, labelWidth))+s.d.paint(style, cell(text, s.width-labelWidth)))
+}
+
+func (s *detailSheet) wrap(text string) {
+	for line := range strings.SplitSeq(text, "\n") {
+		g := uniseg.NewGraphemes(safeText(line))
+		var b strings.Builder
+		used := 0
+		for g.Next() {
+			if used+g.Width() > s.width-2 {
+				s.line("", b.String())
+				b.Reset()
+				used = 0
+			}
+			b.WriteString(g.Str())
+			used += g.Width()
+		}
+		s.line("", b.String())
+	}
+}
+
+func yes(b bool) string {
+	if b {
+		return "yes"
+	}
+	return "no"
+}
+
+func (s *detailSheet) job(j *control.Job) {
+	d := s.d
+	node, state, why := jobLine(d.view, j)
+	r := j.Spec.Requires
+	g := r.GPU
+	cards := fmt.Sprint(max(1, g.Count))
+	if g.Count == domain.All {
+		cards = "all"
+	} else if len(g.Cards) > 0 {
+		cards = fmt.Sprint(len(g.Cards))
+	}
+	access := "shared"
+	if g.Exclusive != "" && g.Exclusive != domain.Shared {
+		access = string(g.Exclusive) + " exclusive"
+	}
+	runtime := j.Spec.Environment.Runtime
+	if runtime == "" {
+		runtime = "native"
+	}
+	if j.Spec.Environment.Package != "" {
+		runtime = j.Spec.Environment.Package
+	}
+	s.line(teal, j.Spec.Name)
+	s.field("State", state)
+	s.field("Progress", progress(d.view, j))
+	s.field("Node", node)
+	s.field("Priority", priority(j.Priority))
+	s.field("Intent", j.Intent)
+	s.field("Attempts", len(j.Attempts))
+	s.field("Reason", why)
+	s.section("Resources")
+	s.field("GPUs", cards)
+	s.field("VRAM / GPU", g.VRAM)
+	s.field("Host RAM", r.RAM)
+	s.field("Access", access)
+	s.field("Environment", runtime)
+	s.section("Scheduling")
+	s.field("Queue order", j.Sequence)
+	s.field("Can preempt", yes(domain.Enabled(j.Spec.CanPreempt)))
+	s.field("Preemptible", yes(domain.Enabled(j.Spec.Preemptible) && j.Spec.Commands.Interrupt != "" && j.Spec.Commands.Resume != ""))
+	s.field("Auto-copy", yes(j.Spec.AutoTransfer))
+	s.field("Started", yes(j.Started))
+	s.field("Result", j.Result)
+	s.section("Job ID")
+	s.wrap(j.ID)
+	if why != "" {
+		s.section("Details")
+		s.wrap(why)
+	}
+	if j.Allocation != nil {
+		s.section("Current allocation")
+		s.field("RAM", j.Allocation.RAM)
+		for _, gpu := range slices.Sorted(maps.Keys(j.Allocation.VRAM)) {
+			s.field("VRAM", j.Allocation.VRAM[gpu])
+			s.wrap(gpu)
+		}
+		for _, id := range j.Allocation.WaitsFor {
+			s.field("Waits for", shortID(d.view.Jobs, id))
+		}
+	}
+	if len(j.Spec.Require)+len(j.Spec.When) > 0 {
+		s.section("Dependencies")
+		for _, ref := range j.Spec.Require {
+			s.wrap("require " + ref)
+		}
+		for _, ref := range j.Spec.When {
+			s.wrap("when " + ref)
+		}
+	}
+	for _, alias := range slices.Sorted(maps.Keys(r.Packages)) {
+		p := r.Packages[alias]
+		s.section("Input · " + alias)
+		s.wrap(p.Name + "@" + p.Version)
+		if selected, ok := j.Inputs[alias]; ok {
+			s.field("Selected", selected.Version)
+		}
+	}
+	// Most recent attempt first. The raw view also includes all scripts,
+	// environment configuration, placement preferences and command IDs.
+	for i := len(j.Attempts) - 1; i >= 0; i-- {
+		a := j.Attempts[i]
+		s.section(fmt.Sprintf("Attempt %d", i+1))
+		s.field("Node", a.Node)
+		s.field("Released", yes(a.Released))
+		s.field("Interrupted", a.Interrupted)
+		for _, card := range a.GPUs {
+			s.wrap(card)
+		}
+		for _, cmd := range a.Commands() {
+			s.field(cmd.Kind, cmd.Phase)
+			if cmd.Phase == control.Exited {
+				s.field("Exit code", cmd.Code)
+			}
+			if cmd.Reason != "" {
+				s.field("Reason", cmd.Reason)
+			}
+			if cmd.Detail != "" {
+				s.wrap(cmd.Detail)
+			}
+		}
+	}
+}
+
+func (s *detailSheet) node(id string) {
+	d := s.d
+	facts, online := d.view.Fleet[id]
+	n := facts.Hardware
+	role, state := d.nodeStatus(id)
+	plan, planned := d.view.Plan.Nodes[id]
+	s.line(teal, id)
+	s.field("State", state)
+	s.field("Role", role)
+	s.field("Leader", yes(id == d.view.Leader))
+	s.field("Endpoint", d.view.Endpoints[id])
+	if !online {
+		s.line(amber, "Waiting for node registration")
+		return
+	}
+	if role == "entry" {
+		s.section("API access")
+		s.line("", "Non-voting entry node")
+		s.line("", "No compute resources assigned")
+		return
+	}
+	s.field("GPUs", len(n.GPUs))
+	s.field("Host RAM", n.RAM)
+	usedRAM := ""
+	if n.External.VRAM != nil && n.Unavailable == "" {
+		usedRAM = n.External.RAM.String()
+	}
+	s.field("RAM used", usedRAM)
+	ram := ""
+	if planned {
+		ram = plan.Peak.RAM.String()
+	}
+	s.field("RAM peak", ram)
+
+	for i, g := range n.GPUs {
+		s.section(fmt.Sprintf("GPU %d", i+1))
+		s.field("Model", g.Model)
+		s.field("VRAM", g.VRAM)
+		peak, used := "", ""
+		if planned {
+			peak = plan.Peak.VRAM[g.UUID].String()
+		}
+		if v, ok := n.External.VRAM[g.UUID]; ok && n.Unavailable == "" {
+			used = v.String()
+		}
+		s.field("Plan peak", peak)
+		s.field("Used", used)
+		s.field("Busy", usage(g))
+		s.field("Name", g.Name)
+		s.field("Vendor", g.Vendor)
+		s.field("Labels", strings.Join(g.Labels, ", "))
+		s.wrap(g.UUID)
+	}
+	s.section("Node settings")
+	s.field("Sharing", yes(n.Concurrent))
+	s.field("Backfill", yes(n.Backfill))
+	s.field("Auto-copy", yes(!facts.DeclineAuto))
+	s.field("Labels", strings.Join(n.Labels, ", "))
+	sample := ""
+	if facts.SampledAt > 0 {
+		sample = time.UnixMilli(facts.SampledAt).Format("15:04:05 MST")
+	}
+	s.field("Sample", sample)
+	if n.Unavailable != "" {
+		s.section("Unavailable")
+		s.wrap(n.Unavailable)
+	}
+	if plan.Blocked != "" {
+		s.section("Blocked")
+		s.wrap(plan.Blocked)
+	}
+	s.section("Jobs with allocations")
+	count := 0
+	for _, key := range slices.Sorted(maps.Keys(d.view.Jobs)) {
+		j := d.view.Jobs[key]
+		if a := j.Latest(); a != nil && a.Node == id && j.Allocation != nil {
+			_, state, _ := jobLine(d.view, j)
+			s.field(shortID(d.view.Jobs, key), j.Spec.Name)
+			s.field("State", state)
+			count++
+		}
+	}
+	if count == 0 {
+		s.line(dim, "None")
+	}
+}
+
+func (d *dashboard) inspector(width, rows int) []string {
+	s := detailSheet{d: d, width: width}
+	title := "Job"
+	if d.tab == nodesTab {
+		title = "Node"
+	}
+	if d.selected == "" {
+		s.line(dim, "No selection")
+	} else if d.raw {
+		var record any
+		if d.tab == jobsTab {
+			j := d.view.Jobs[d.selected]
+			node, state, why := jobLine(d.view, j)
+			record = map[string]any{"job": j, "node": node, "state": state, "progress": progress(d.view, j), "reason": why}
+		} else {
+			id := d.selected
+			role, state := d.nodeStatus(id)
+			fields := map[string]any{"id": id, "role": role, "state": state, "endpoint": d.view.Endpoints[id]}
+			record = fields
+			if facts, ok := d.view.Fleet[id]; ok {
+				fields["facts"] = facts
+			}
+			if plan, ok := d.view.Plan.Nodes[id]; ok {
+				fields["preview"] = plan
+			}
+		}
+		data, err := json.MarshalIndent(record, "", "  ")
+		if err != nil {
+			s.line(coral, err.Error())
+		} else {
+			s.wrap(string(data))
+		}
+	} else if d.tab == nodesTab {
+		s.node(d.selected)
+	} else {
+		s.job(d.view.Jobs[d.selected])
+	}
+	if d.raw {
+		title += " JSON"
+	} else {
+		title += " details"
+	}
+	d.scroll = max(0, min(d.scroll, len(s.lines)-rows))
+	heading := cell("  "+title, width-16) + fmt.Sprintf("%5d / %-8d", d.scroll+1, len(s.lines))
+	if width < 32 {
+		heading = cell(" "+title, width-9) + fmt.Sprintf("%4d/%-4d", d.scroll+1, len(s.lines))
+	}
+	panel := []string{d.paint(teal, cell(heading, width))}
+	panel = append(panel, s.lines[d.scroll:min(len(s.lines), d.scroll+rows)]...)
+	for len(panel) < rows+1 {
+		panel = append(panel, strings.Repeat(" ", width))
+	}
+	return panel
+}

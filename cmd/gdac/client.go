@@ -151,7 +151,13 @@ func remote(args []string, out io.Writer) error {
 		}
 		return printJSON(out, snap)
 	case "tui":
-		return tui(c, o.node, o.dir, out)
+		start := jobsTab
+		if len(args) == 2 && args[1] == "--overview" {
+			start = overviewTab
+		} else if len(args) != 1 {
+			return errors.New("usage: gdac tui [--overview]")
+		}
+		return tui(c, o.node, o.dir, out, start)
 	case "fetch", "status", "logs":
 		var st api.Status
 		if err := c.Call(ctx, o.node, "/v1/status", nil, &st); err != nil {

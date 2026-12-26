@@ -1,0 +1,473 @@
+package main
+
+import (
+	"fmt"
+	"io"
+	"slices"
+	"strings"
+
+	"gdac/internal/domain"
+	"github.com/rivo/uniseg"
+)
+
+// Paint only changed rows, in one write. Absolute cursor positions avoid a
+// scroll on the last row. A resize invalidates both dimensions of the cache.
+type terminalScreen struct {
+	width, height int
+	rows          []string
+}
+
+func (s *terminalScreen) draw(out io.Writer, frame string, width, height int) error {
+	rows := strings.Split(frame, "\r\n")
+	var b strings.Builder
+	reset := width != s.width || height != s.height
+	if reset {
+		b.WriteString("\x1b[2J")
+	}
+	for i, line := range rows {
+		if !reset && i < len(s.rows) && s.rows[i] == line {
+			continue
+		}
+		fmt.Fprintf(&b, "\x1b[%d;1H%s\x1b[K", i+1, line)
+	}
+	if b.Len() != 0 {
+		if _, err := io.WriteString(out, b.String()); err != nil {
+			return err
+		}
+	}
+	*s = terminalScreen{width, height, rows}
+	return nil
+}
+
+func priority(p domain.Priority) string {
+	value, _ := p.MarshalJSON()
+	return strings.Trim(string(value), "\"")
+}
+
+func jobStyle(state string) string {
+	switch state {
+	case "running", "ready", "online":
+		return green
+	case "failed", "unknown", "offline", "unavailable":
+		return coral
+	case "paused", "preempted", "interrupting", "cancelling":
+		return amber
+	case "succeeded", "cancelled":
+		return dim
+	}
+	return ""
+}
+
+func (d *dashboard) nodeStatus(id string) (role, state string) {
+	role = "unknown"
+	if m, ok := d.members[id]; ok {
+		role = "compute"
+		if m.Compute == nil {
+			role = "entry"
+		}
+	} else if id == d.view.Leader || len(d.view.Fleet[id].Hardware.GPUs) > 0 {
+		role = "compute"
+	}
+	n, online := d.view.Fleet[id]
+	switch {
+	case !online:
+		return role, "offline"
+	case role == "entry":
+		return role, "online"
+	case n.Hardware.Unavailable != "":
+		return role, "unavailable"
+	case role == "unknown":
+		return role, "online"
+	default:
+		return role, "ready"
+	}
+}
+
+// The frame reserves the last terminal column, leaving 50 cells at 51 columns.
+const narrowWidth = 50
+
+func inspectorWidth(width int) int {
+	return min(68, max(40, width*45/100))
+}
+
+// Column sizes depend only on the terminal size. Keep the leading columns
+// anchored when the inspector covers the optional columns on the right.
+func (d *dashboard) listRow(id string, width, full int) string {
+	marker, style := "  ", dim
+	if id != "" {
+		style = ""
+	}
+	var b strings.Builder
+	leading := full - inspectorWidth(full) - 1
+	if leading < 37 {
+		leading = full
+	}
+	remaining := width - 2
+	column := func(s string, n int) {
+		n = min(n, remaining)
+		if n <= 0 {
+			return
+		}
+		b.WriteString(cell(s, n-1) + " ")
+		remaining -= n
+	}
+	if d.tab == nodesTab {
+		name, role, state, gpus, ram, api := "NODE", "ROLE", "STATE", "GPUs", "HOST RAM", "ENDPOINT"
+		if id != "" {
+			name = id
+			role, state = d.nodeStatus(id)
+			style = jobStyle(state)
+			n := d.view.Fleet[id].Hardware
+			gpus, ram = "-", "-"
+			if role == "compute" && state != "offline" {
+				gpus, ram = fmt.Sprint(len(n.GPUs)), n.RAM.String()
+			}
+			api = d.view.Endpoints[id]
+		}
+		if full < narrowWidth {
+			column(name, remaining-12)
+			column(state, 12)
+		} else {
+			column(name, min(22, leading-24))
+			column(role, 9)
+			column(state, 13)
+			if remaining >= 5 {
+				column(gpus, 6)
+			}
+			if remaining >= 9 {
+				column(ram, 15)
+			}
+			if remaining >= 9 {
+				column(api, remaining)
+			}
+		}
+	} else {
+		prefix, name, state, node, rank, step := "JOB", "NAME", "STATE", "NODE", "PRI", "PROGRESS"
+		if id != "" {
+			j := d.view.Jobs[id]
+			prefix, name = shortID(d.view.Jobs, id), j.Spec.Name
+			node, state, _ = jobLine(d.view, j)
+			style = jobStyle(state)
+			rank, step = priority(j.Priority), progress(d.view, j)
+		}
+		if full < narrowWidth {
+			column(name, remaining-13)
+			column(state, 13)
+		} else {
+			column(prefix, 11)
+			column(name, min(max(14, min(30, full/5)), leading-27))
+			column(state, 14)
+			if remaining >= 5 {
+				column(rank, 8)
+			}
+			if remaining >= 8 {
+				column(node, 16)
+			}
+			if remaining >= 9 {
+				column(step, remaining)
+			}
+		}
+	}
+	if id != "" && id == d.selected {
+		marker, style = "› ", highlight
+	}
+	return d.paint(style, marker+b.String()+strings.Repeat(" ", remaining))
+}
+
+func (d *dashboard) summary(width int) (string, string) {
+	if d.selected == "" {
+		return "", ""
+	}
+	// Value and label origins depend only on terminal width. An error or
+	// waiting reason has its own line and cannot displace a resource field.
+	if width < narrowWidth {
+		if d.tab == nodesTab {
+			role, _ := d.nodeStatus(d.selected)
+			return " Node  " + d.selected, " Role  " + role
+		}
+		j := d.view.Jobs[d.selected]
+		return " Job   " + j.Spec.Name, " Live  " + progress(d.view, j)
+	}
+	offset := min(38, width/2)
+	fields := func(label, value, second, status, third, amount, last, extra string) string {
+		line := "  " + cell(label, 10) + cell(value, offset-13) + " " + cell(second, 10)
+		if width < 84 {
+			return line + status
+		}
+		line += cell(status, 14) + " " + cell(third, 10)
+		if width < 108 {
+			return line + amount
+		}
+		return line + cell(amount, 13) + " " + cell(last, 10) + extra
+	}
+	if d.tab == nodesTab {
+		role, state := d.nodeStatus(d.selected)
+		n := d.view.Fleet[d.selected].Hardware
+		shared, backfill, ram, gpus := "—", "—", "—", "—"
+		if role == "compute" && state != "offline" {
+			shared, backfill, ram, gpus = yes(n.Concurrent), yes(n.Backfill), n.RAM.String(), fmt.Sprint(len(n.GPUs))
+		}
+		return fields("Node", d.selected, "State", state, "GPUs", gpus, "Sharing", shared),
+			fields("Role", role, "Leader", yes(d.selected == d.view.Leader), "Host RAM", ram, "Backfill", backfill)
+	}
+	j := d.view.Jobs[d.selected]
+	node, state, _ := jobLine(d.view, j)
+	r := j.Spec.Requires
+	return fields("Job", j.Spec.Name, "State", state, "Attempts", fmt.Sprint(len(j.Attempts)), "Intent", string(j.Intent)),
+		fields("Progress", progress(d.view, j), "Node", node, "VRAM/GPU", r.GPU.VRAM.String(), "Host RAM", r.RAM.String())
+}
+
+func (d *dashboard) reason() string {
+	if d.selected == "" {
+		return ""
+	}
+	if d.tab == nodesTab {
+		_, state := d.nodeStatus(d.selected)
+		if state == "unavailable" {
+			return d.view.Fleet[d.selected].Hardware.Unavailable
+		}
+		return d.view.Plan.Nodes[d.selected].Blocked
+	}
+	_, _, why := jobLine(d.view, d.view.Jobs[d.selected])
+	return why
+}
+
+// Keep the typing cursor visible even for long paths or confirmation prompts.
+func (d *dashboard) message(width int) string {
+	if d.prompt != "" {
+		label := d.prompt
+		if strings.HasSuffix(label, "? Type yes") {
+			label = strings.Replace(label, d.target, shortID(d.view.Jobs, d.target), 1)
+			if uniseg.StringWidth(label) > width-10 {
+				label = "Cancel? Type yes"
+				if strings.HasPrefix(d.prompt, "Resume on") {
+					label = "Resume to cancel? Type yes"
+				}
+			}
+		}
+		if width < narrowWidth {
+			switch {
+			case strings.HasPrefix(d.prompt, "Resume on"):
+				label = "Resume+cancel?"
+			case strings.HasPrefix(d.prompt, "Cancel "):
+				label = "Cancel?"
+			case strings.HasPrefix(label, "Submit"):
+				label = "Submit"
+			}
+			if strings.HasSuffix(d.prompt, "? Type yes") {
+				return label + " yes>" + string(d.text) + "▏"
+			}
+			label = cell(label, 8)
+		} else {
+			label = cell(label, max(27, uniseg.StringWidth(label)))
+		}
+		value := string(d.text)
+		room := width - 5 - uniseg.StringWidth(label)
+		if uniseg.StringWidth(value) > room {
+			// Cut at grapheme boundaries, including CJK characters and emoji.
+			g := uniseg.NewGraphemes(value)
+			var offsets []int
+			for g.Next() {
+				a, _ := g.Positions()
+				offsets = append(offsets, a)
+			}
+			used := 0
+			pos := len(value)
+			for i := len(offsets) - 1; i >= 0; i-- {
+				used += uniseg.StringWidth(value[offsets[i]:pos])
+				if used >= room {
+					break
+				}
+				pos = offsets[i]
+			}
+			value = "…" + value[pos:]
+		}
+		return "  " + label + "  " + value + "▏"
+	}
+	note := d.notice
+	if why := d.reason(); why != "" && note == "" {
+		note = cell("Reason", 10) + why
+	}
+	line := "  " + note
+	if d.filter != "" && d.tab == jobsTab {
+		space := min(30, width/2)
+		line = cell(line, width-space) + "  Filter  " + d.filter
+	}
+	return line
+}
+
+func (d *dashboard) heading(width, index, total int) []string {
+	if width < narrowWidth {
+		tabs := ""
+		titles := []string{"1 Jobs", "2 Nodes", "3 GPU"}
+		if width == 23 {
+			titles[1] = "2 Node"
+		}
+		if width >= 29 {
+			titles[2] = "3 Overview"
+		}
+		spaces := width
+		for id, title := range titles {
+			spaces -= len(title) + 2
+			if dashboardTab(id) == d.tab {
+				tabs += d.paint(teal, "["+title+"]")
+			} else {
+				tabs += d.paint(dim, " "+title+" ")
+			}
+		}
+		status := " Leader  " + d.view.Leader
+		style := dim
+		if d.offline != "" {
+			style, status = coral, " Disconnected · "+d.offline
+		}
+		tabs += strings.Repeat(" ", spaces)
+		return []string{tabs, d.paint(style, cell(status, width))}
+	}
+	tab := func(id dashboardTab, title string, count int) string {
+		text := fmt.Sprint(id+1) + " " + cell(title, 10)
+		if id != overviewTab {
+			text = fmt.Sprint(id+1) + " " + cell(title, 6) + cell(fmt.Sprint(count), 4)
+		}
+		if d.tab == id {
+			return d.paint(teal, "["+text+"]")
+		}
+		return d.paint(dim, " "+text+" ")
+	}
+	gap := min(2, (width-50)/2)
+	space := strings.Repeat(" ", gap)
+	header := d.paint(teal, "  GDAC  ") + tab(jobsTab, "Jobs", len(d.view.Jobs)) + space +
+		tab(nodesTab, "Nodes", len(d.nodeIDs())) + space + tab(overviewTab, "Overview", 0)
+	remaining := width - 50 - gap*2
+	position := ""
+	if remaining >= 15 && total > 0 {
+		position = strings.Repeat(" ", remaining-15) + cell(fmt.Sprint(index), 6) + " / " + cell(fmt.Sprint(total), 6)
+	}
+	first := header + d.paint(dim, cell(position, remaining))
+	leader := d.view.Leader
+	if leader == "" {
+		leader = "electing"
+	}
+	status := "  Scheduler  " + cell(leader, min(24, width-34)) + "  Term " + cell(fmt.Sprint(d.view.Term), 7)
+	if width >= 64 {
+		status += "  Refresh 1s"
+	} else {
+		status += "  1s"
+	}
+	style := dim
+	if d.offline != "" {
+		style, status = coral, "  Disconnected · last snapshot    "+d.offline
+	}
+	return []string{first, d.paint(style, cell(status, width))}
+}
+
+func (d *dashboard) frame(width, height int) string {
+	width-- // Leave the wrap column unused, even in a full-width highlight.
+	if width < 23 || height < 12 {
+		return cell("Need 24×12 · q quit", max(1, width))
+	}
+	if d.tab == overviewTab {
+		return d.overview(width, height)
+	}
+	compact := height < 18
+	d.page = height - 10
+	if compact {
+		d.page += 2
+	}
+	ids := d.ids()
+	d.selectRow(ids, 0)
+	left, right := width, 0
+	if d.details {
+		right = inspectorWidth(width)
+		left = width - right - 1
+		if left < 37 {
+			left, right = 0, width
+		}
+	}
+	lines := d.heading(width, slices.Index(ids, d.selected)+1, len(ids))
+	line := func(style, text string) { lines = append(lines, d.paint(style, cell(text, width))) }
+	rule := func(joint string) string {
+		if left == 0 || right == 0 {
+			return strings.Repeat("─", width)
+		}
+		return strings.Repeat("─", left) + joint + strings.Repeat("─", right)
+	}
+	line(dim, rule("┬"))
+	var panel []string
+	if right > 0 {
+		panel = d.inspector(right, d.page)
+	}
+	for i := -1; i < d.page; i++ {
+		var row string
+		if left > 0 {
+			switch {
+			case i < 0:
+				row = d.listRow("", left, width)
+			case i+d.top < len(ids):
+				row = d.listRow(ids[i+d.top], left, width)
+			case i == 0:
+				empty := "  No jobs yet. Press s to submit."
+				if d.tab == nodesTab {
+					empty = "  No nodes available."
+				} else if d.filter != "" {
+					empty = "  No matching jobs. Press / to filter."
+				}
+				row = d.paint(dim, cell(empty, left))
+			default:
+				row = strings.Repeat(" ", left)
+			}
+		}
+		if right > 0 {
+			if left > 0 {
+				row += d.paint(dim, "│")
+			}
+			row += panel[i+1]
+		}
+		lines = append(lines, row)
+	}
+	line(dim, rule("┴"))
+	if !compact {
+		a, b := d.summary(width)
+		line(teal, a)
+		line("", b)
+	}
+	line(amber, d.message(width))
+	if width < narrowWidth {
+		line(dim, " jk move l info  q quit")
+		switch {
+		case d.details:
+			line("", " u/d scroll  v raw  h")
+		case d.tab == nodesTab:
+			line("", " 1 jobs  o overview")
+		default:
+			line("", " / find  s add  o GPU")
+		}
+		return strings.Join(lines, "\r\n")
+	}
+	help := "  ↑↓ select  Tab view  l info  o overview  q quit"
+	if width >= 64 {
+		help = "  ↑↓ select  Tab view  l details  o overview  "
+		filter := ""
+		if d.tab == jobsTab {
+			filter = "/ filter"
+		}
+		help += cell(filter, 10) + "q quit"
+	}
+	line(dim, help)
+	switch {
+	case d.details:
+		mode := "v JSON"
+		if d.raw {
+			mode = "v summary"
+		}
+		line("", "  J/K scroll  PgUp/Dn page  "+cell(mode, 11)+"h close")
+	case d.tab == nodesTab:
+		line("", "  l or →  Inspect node")
+	default:
+		if width >= 64 {
+			line("", "  s submit  p pause  r resume  c cancel  + priority")
+		} else {
+			line("", "  s add  p pause  r run  c cancel  + pri  / filter")
+		}
+	}
+	return strings.Join(lines, "\r\n")
+}

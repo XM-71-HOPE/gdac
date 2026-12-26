@@ -159,8 +159,17 @@ an existing destination.
 After building both commands, run `python3 integration/terminal.py`. It
 uses a real pseudo-terminal, a temporary loopback deployment, an imported
 environment package, uv without third-party dependencies, and a client-side
-template. It verifies that checking the template creates no instance, then
-submits it through the TUI, checks terminal restoration and fetches the output.
+template. It waits for the first simulated card sample before checking that
+the template creates no instance. It exercises both inspectors, JSON views,
+job submission and output retrieval. It starts a second client directly in
+Overview and checks the 38×32 → 96×24 → 38×32 resize sequence and terminal
+restoration. This uses a PTY, without a physical phone or GPU.
+
+The dashboard tests in `cmd/gdac/tui_test.go` cover fixed column positions,
+selection and scroll boundaries, incremental screen updates, wide Unicode
+characters, escaped controls and terminal sizes from 24×12 to 160×36. The
+resource tests use synthetic observations to distinguish physical readings
+from preview peaks, missing samples and virtual capacity.
 
 `TestNestedPreemptionT31` launches three actual shell processes on a
 simulated 16 GiB device. A (12 GiB) yields to B (14 GiB) which yields to C

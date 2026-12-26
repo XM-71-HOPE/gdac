@@ -33,7 +33,7 @@ Usage: gdac [--dir CLIENT_DIR] [--node NODE] [--json] <command> [options]
   submit  Submit FILE or @TEMPLATE [--name NAME] [--auto-transfer] [--require JOB:EVENT]
           [--when JOB:running] [--exclusive | --exclusive-node]
   check   Validate a job without submitting or running it
-  tui     Open the interactive dashboard
+  tui     Open the interactive dashboard [--overview]
   status  Show current jobs, nodes and waiting reasons
   fetch   Retrieve completed outputs (JOB NEW_DIR)
   logs    Read command output by job ID
