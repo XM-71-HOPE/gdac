@@ -163,3 +163,62 @@ and `client/revoked.der` to clients. Restart the remaining daemons manually
 to close existing connections. Verify quorum before removing any voter.
 Revocation cannot recover data already copied or revoke a command grant
 already delivered. Certificates issued at initialization last one year.
+
+## Environment and retention
+
+Each job runs its command string via `/bin/sh -c` in `/job`. Invoke
+`bash train.sh` if a file needs Bash. Paths under `inputs/ALIAS` are
+read-only. The writable `outputs/` survives suspension, cancellation and
+environment cleanup. Use `tmp/` for per-attempt coordination. GDAC sets
+`GDAC_JOB_ID`, `GDAC_NODE_ID`, `GDAC_ATTEMPT_ID`, `GDAC_JOB_DIR`,
+`GDAC_INPUTS`, `GDAC_TMP`, `GDAC_OUTPUTS` and `CUDA_VISIBLE_DEVICES`.
+Interrupt commands also get `GDAC_INTERRUPT_REASON`.
+
+Native jobs use system programs from the mounted Linux userspace. To use a
+private Python environment, install uv and system Python 3 on the node,
+then add the following tables to a job.
+
+```toml
+[environment]
+runtime = "venv"
+
+[environment.config]
+manager = "uv"
+dependencies = ["numpy==2.2.6"]
+```
+
+Alternatively set `project = "code"` instead of `dependencies` to use a
+locked uv project from `inputs/code`. For a reusable environment, package a
+directory with `gdac.toml` at the root, import it as `envs/train@1.0.0`
+and set `environment = "envs/train@1.0.0"` at the top of the job.
+
+```toml
+name = "envs/train"
+version = "1.0.0"
+type = "environment"
+runtime = "venv"
+
+[config]
+manager = "uv"
+dependencies = ["numpy==2.2.6"]
+
+[requires.node]
+os = "linux"
+arch = "x86_64"
+```
+
+Preparation may download dependencies on multiple eligible nodes without
+reserving a device. Only one assignment can run. Once a command has
+started, subsequent attempts use the original private instance and exact
+input manifests. Changes inside its venv persist for that job. A missing
+instance at resume is an execution failure. Correct the cause and submit
+a new job. Inspect disposable private environments with `gdac --node ID gc`
+and repeat with `--apply` to remove eligible instances. This leaves outputs,
+shared caches and package directories in place.
+
+The Docker adapter is experimental. Set `runtime = "docker"` and specify
+`image` in `[environment.config]`. It needs a working Docker CLI and
+engine, GPU support for physical cards, and an image with a shell, sleep
+and ln. Build a static helper with `CGO_ENABLED=0 go build -o bin/gdacd ./cmd/gdacd`
+when using a different container userspace. A preserved container requires
+unchanged device and input bindings on resume.

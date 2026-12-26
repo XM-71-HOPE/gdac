@@ -2,13 +2,14 @@ package runtime
 
 import (
 	"fmt"
-	"gdac/internal/domain"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
+
+	"gdac/internal/domain"
 )
 
 func TestMain(m *testing.M) { HandleHelper(); os.Exit(m.Run()) }
@@ -170,68 +171,70 @@ func TestCheckpointBoundariesT11(t *testing.T) {
 		t.Skip("requires system python3")
 	}
 	var reference string
-	for _, stage := range []string{"baseline", "init", "eval", "checkpoint"} {
-		t.Run(stage, func(t *testing.T) {
-			b, s := startSession(t)
-			data, err := filepath.Abs("testdata")
+	run := func(t *testing.T, stage string) {
+		b, s := startSession(t)
+		data, err := filepath.Abs("testdata")
+		if err != nil {
+			t.Fatal(err)
+		}
+		s.Inputs = map[string]string{"code": data}
+		script := "python3 inputs/code/train.py"
+		if err := b.ExecCommand(Command{ID: "train", Session: s, Script: "STOP_AT=" + stage + " " + script}); err != nil {
+			t.Fatal(err)
+		}
+		if stage != "baseline" {
+			limit := time.Now().Add(10 * time.Second)
+			for {
+				if _, err := os.Stat(filepath.Join(s.Outputs, "ready")); err == nil {
+					break
+				}
+				if time.Now().After(limit) {
+					t.Fatal("did not reach boundary")
+				}
+				time.Sleep(20 * time.Millisecond)
+			}
+			if err := b.ExecCommand(Command{ID: "stop", Session: s, Reason: "preempt", Script: "touch tmp/stop"}); err != nil {
+				t.Fatal(err)
+			}
+			if v := waitStatus(t, b, "stop", true); !v.Started || v.Exit != 0 {
+				t.Fatal(v)
+			}
+		}
+		if v := waitStatus(t, b, "train", true); !v.Started || v.Exit != 0 {
+			log, _, _ := b.LogsForCommand("train", 0)
+			t.Fatal(v, string(log))
+		}
+		if stage != "baseline" {
+			if _, err := os.Stat(filepath.Join(s.Outputs, "finished")); !os.IsNotExist(err) {
+				t.Fatal("training unexpectedly finished")
+			}
+			cp, err := os.ReadFile(filepath.Join(s.Outputs, "checkpoint.json"))
+			if err != nil || !strings.HasPrefix(string(cp), map[string]string{"init": "[0,", "eval": "[60,", "checkpoint": "[100,"}[stage]) {
+				t.Fatal(string(cp), err)
+			}
+			next, err := b.OpenSession(s.Job, "a2", "i1", "native", s.Inputs, nil)
 			if err != nil {
 				t.Fatal(err)
 			}
-			s.Inputs = map[string]string{"code": data}
-			script := "python3 inputs/code/train.py"
-			if err := b.ExecCommand(Command{ID: "train", Session: s, Script: "STOP_AT=" + stage + " " + script}); err != nil {
+			if err := b.ExecCommand(Command{ID: "resume", Session: next, Script: script}); err != nil {
 				t.Fatal(err)
 			}
-			if stage != "baseline" {
-				limit := time.Now().Add(10 * time.Second)
-				for {
-					if _, err := os.Stat(filepath.Join(s.Outputs, "ready")); err == nil {
-						break
-					}
-					if time.Now().After(limit) {
-						t.Fatal("did not reach boundary")
-					}
-					time.Sleep(20 * time.Millisecond)
-				}
-				if err := b.ExecCommand(Command{ID: "stop", Session: s, Reason: "preempt", Script: "touch tmp/stop"}); err != nil {
-					t.Fatal(err)
-				}
-				if v := waitStatus(t, b, "stop", true); !v.Started || v.Exit != 0 {
-					t.Fatal(v)
-				}
+			if v := waitStatus(t, b, "resume", true); !v.Started || v.Exit != 0 {
+				t.Fatal(v)
 			}
-			if v := waitStatus(t, b, "train", true); !v.Started || v.Exit != 0 {
-				log, _, _ := b.LogsForCommand("train", 0)
-				t.Fatal(v, string(log))
-			}
-			if stage != "baseline" {
-				if _, err := os.Stat(filepath.Join(s.Outputs, "finished")); !os.IsNotExist(err) {
-					t.Fatal("training unexpectedly finished")
-				}
-				cp, err := os.ReadFile(filepath.Join(s.Outputs, "checkpoint.json"))
-				if err != nil || !strings.HasPrefix(string(cp), map[string]string{"init": "[0,", "eval": "[60,", "checkpoint": "[100,"}[stage]) {
-					t.Fatal(string(cp), err)
-				}
-				next, err := b.OpenSession(s.Job, "a2", "i1", "native", s.Inputs, nil)
-				if err != nil {
-					t.Fatal(err)
-				}
-				if err := b.ExecCommand(Command{ID: "resume", Session: next, Script: script}); err != nil {
-					t.Fatal(err)
-				}
-				if v := waitStatus(t, b, "resume", true); !v.Started || v.Exit != 0 {
-					t.Fatal(v)
-				}
-			}
-			result, err := os.ReadFile(filepath.Join(s.Outputs, "finished"))
-			if err != nil {
-				t.Fatal(err)
-			}
-			if stage == "baseline" {
-				reference = string(result)
-			} else if string(result) != reference {
-				t.Fatalf("resumed %s, expected %s", result, reference)
-			}
-		})
+		}
+		result, err := os.ReadFile(filepath.Join(s.Outputs, "finished"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if stage == "baseline" {
+			reference = string(result)
+		} else if string(result) != reference {
+			t.Fatalf("resumed %s, expected %s", result, reference)
+		}
+	}
+	run(t, "baseline")
+	for _, stage := range []string{"init", "eval", "checkpoint"} {
+		t.Run(stage, func(t *testing.T) { run(t, stage) })
 	}
 }

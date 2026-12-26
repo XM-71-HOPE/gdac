@@ -89,7 +89,7 @@ func remote(args []string, out io.Writer) error {
 		return err
 	}
 	switch args[0] {
-	case "link", "import", "transfer", "verify", "unlink", "pin", "allow-auto", "storage", "prune":
+	case "gc", "link", "import", "transfer", "verify", "unlink", "pin", "allow-auto", "storage", "prune":
 		return storage(ctx, c, o.node, args, out)
 	case "tui":
 		return tui(c, o.node, out)

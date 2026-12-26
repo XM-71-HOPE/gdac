@@ -81,7 +81,7 @@ func watch(dir string) error {
 					return seal(fmt.Errorf("runtime setup failed: %v", waitErr))
 				case finished:
 					status.Done = true
-				case kill && status.Started && c.Session.Runtime != "docker":
+				case kill && status.Started && (c.Session.Runtime != "docker" || containerStopped(c.Session.Container)):
 					status.Done, status.Exit, status.Detail = true, 137, "terminated by user"
 				default:
 					status.Unknown = true

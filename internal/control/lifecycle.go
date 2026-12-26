@@ -15,6 +15,10 @@ func (a *Attempt) AllDone() bool {
 	return true
 }
 
+// InputUnavailable identifies a failed GDAC admission check before the
+// user command ever started. A later attempt may repair the locked inputs.
+const InputUnavailable = "input unavailable before execution"
+
 func (j *Job) assign(node string, gpus []string) *Attempt {
 	id := fmt.Sprintf("%s-a%d", j.ID, len(j.Attempts)+1)
 	kind := "start"
@@ -183,6 +187,14 @@ func (j *Job) advance() {
 		switch {
 		case !j.Started && j.Intent == Cancel:
 			j.Result = Cancelled
+		case m.Detail == InputUnavailable:
+			j.Problem = m.Detail
+			if j.Started {
+				a.Interrupted = "pause"
+				if len(j.Attempts) > 1 && j.Attempts[len(j.Attempts)-2].Interrupted == "preempt" {
+					a.Interrupted = "preempt"
+				}
+			}
 		case j.Started && m.Detail != "withdrawn before grant":
 			j.fail("resume failed: " + m.Detail)
 		case j.Started:

@@ -69,3 +69,11 @@ on both planes, certificate name binding, rejection of node credentials on
 operator routes and of unauthorized reads on the transfer route. The
 three-node T13 integration also stops the default endpoint and submits
 through a surviving endpoint with a repeated request ID.
+
+A two-daemon test corrupts the target copy while a job is paused and checks
+that a resume reads the original manifest from the other node. The private
+instance collector skips paused jobs, retains their outputs after final
+cleanup, and checks outstanding attempts before collecting superseded
+instances. A Docker CLI test double checks container reuse, input mounts,
+GPU binding mismatch and rejection of stale session closes. It does not
+exercise a running engine.

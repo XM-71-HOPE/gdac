@@ -202,6 +202,9 @@ finalize="echo done >outputs/final"
 	r.wait("n0", func(s api.Status) bool { return s.Jobs["job-1"].Status() == "running" })
 	r.cli("pause", "job-1")
 	r.wait("n0", func(s api.Status) bool { j := s.Jobs["job-1"]; return j.Status() == "paused" && j.Allocation == nil })
+	if got := r.cli("gc", "--apply"); !strings.Contains(got, "still eligible") {
+		t.Fatal(got)
+	}
 	r.cli("resume", "job-1")
 	st := r.wait("n0", func(s api.Status) bool {
 		j := s.Jobs["job-1"]
@@ -210,6 +213,12 @@ finalize="echo done >outputs/final"
 	j := st.Jobs["job-1"]
 	if len(j.Attempts) != 2 || !j.Latest().Finalize.OK() || len(st.Jobs) != 1 {
 		t.Fatal(j)
+	}
+	if got := r.cli("gc", "--apply"); !strings.Contains(got, "removed instance") {
+		t.Fatal(got)
+	}
+	if data, err := os.ReadFile(r.dir + "/deployment/nodes/n0/work/outputs/job-1/final"); err != nil || string(data) != "done\n" {
+		t.Fatal("output missing after gc", err)
 	}
 	if got := r.cli("logs", "job-1"); got != "resumed\n" {
 		t.Fatal(got)
@@ -413,4 +422,47 @@ func TestRevokedNodeAndClientFailoverT13(t *testing.T) {
 		r.cli("--request-id", "survivor", "submit", file)
 	}
 	r.wait("", func(s api.Status) bool { return len(s.Jobs) == 1 && s.Jobs["job-1"].Result == control.Succeeded })
+}
+
+func TestRepairAfterPauseT61(t *testing.T) {
+	r := newRig(t, 2)
+	const ref = "datasets/text@1.3.0"
+	src := r.dir + "/deployment/nodes/n0/inbox/text"
+	if err := os.MkdirAll(src, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(src+"/sample", []byte("clean\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	r.cli("import", src, ref)
+	job := r.file("repair.toml", `name="repair"
+auto_transfer=true
+[requires]
+ram="1 GiB"
+[requires.node]
+id="n1"
+[requires.gpu]
+vram="12 GiB"
+[requires.package]
+corpus={name="datasets/text",version=">=1.0.0,<2.0.0"}
+[commands]
+start="cat inputs/corpus/sample; for i in $(seq 600); do test -f tmp/stop && break; sleep 0.05; done"
+interrupt="touch tmp/stop"
+resume="cat inputs/corpus/sample"
+`)
+	r.cli("submit", job)
+	st := r.wait("n0", func(st api.Status) bool { return st.Jobs["job-1"].Status() == "running" })
+	input := st.Jobs["job-1"].Inputs["corpus"]
+	r.cli("pause", "job-1")
+	r.wait("n0", func(st api.Status) bool { j := st.Jobs["job-1"]; return j.Status() == "paused" && j.Allocation == nil })
+	dst := r.dir + "/deployment/nodes/n1/packages/objects/" + input.Digest + "/sample"
+	if err := os.WriteFile(dst, []byte("changed"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	r.cli("resume", "job-1")
+	st = r.wait("n0", func(st api.Status) bool { j := st.Jobs["job-1"]; return j.Result != "" && j.Allocation == nil })
+	j := st.Jobs["job-1"]
+	if j.Result != control.Succeeded || j.Inputs["corpus"] != input || r.cli("logs", j.ID) != "clean\n" {
+		t.Fatalf("incorrect repair: %+v", j)
+	}
 }

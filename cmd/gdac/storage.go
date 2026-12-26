@@ -17,6 +17,11 @@ func storage(ctx context.Context, c *api.Client, node string, args []string, out
 	a := api.StorageAction{Kind: args[0]}
 	args = args[1:]
 	switch a.Kind {
+	case "gc":
+		if len(args) > 1 || len(args) == 1 && args[0] != "--apply" && args[0] != "--dry-run" {
+			return errors.New("usage: gdac [--node NODE] gc [--apply]")
+		}
+		a.Apply = len(args) == 1 && args[0] == "--apply"
 	case "link", "import":
 		if len(args) != 2 {
 			return fmt.Errorf("usage: gdac %s /node/path NAME@VERSION", a.Kind)

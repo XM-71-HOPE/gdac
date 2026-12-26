@@ -223,7 +223,7 @@ func (s *server) copyTick(ctx context.Context, st *control.State) {
 func (s *server) removeReplica(ctx context.Context, ref string, before time.Time, auto bool) (string, error) {
 	var digest string
 	target := s.cfg.ID
-	lock := control.Protection{ID: config.ID(), Target: target, Ref: ref}
+	lock := control.Protection{Boot: s.boot, ID: config.ID(), Target: target, Ref: ref}
 	shared := false
 	err := s.record(ctx, func(st *control.State, f control.Fleet) error {
 		keeper, why := st.PruneCandidate(ref, target, f, auto, before)

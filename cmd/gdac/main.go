@@ -28,6 +28,7 @@ Usage: gdac [--dir CLIENT_DIR] [--node NODE] [--json] <command> [options]
   logs    Read command output by job ID
   link, import, verify, unlink, transfer              Manage packages
   storage, pin, allow-auto, prune                      Inspect and clean replicas
+  gc      Preview private instance cleanup on a node [--apply]
   pause, resume, cancel, retry-cancel, kill, retry    Control a job
   priority, can-preempt, preemptible                  Change policy
 

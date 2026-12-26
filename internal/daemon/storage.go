@@ -112,7 +112,20 @@ func (s *server) storageAction(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ctx := r.Context()
+	if a.Kind == "gc" {
+		rows, err := s.collect(ctx, a.Apply)
+		if err != nil {
+			http.Error(w, err.Error(), 409)
+			return
+		}
+		respond(w, rows)
+		return
+	}
 	if a.Kind == "prune" {
+		if a.Apply && !a.Auto && a.Ref == "" {
+			http.Error(w, "explicit cleanup selection required", 400)
+			return
+		}
 		plan, err := s.prune(ctx, a)
 		if err != nil {
 			http.Error(w, err.Error(), 409)

@@ -50,7 +50,7 @@ func (s Session) variables(reason string) []string {
 	}
 	if s.Runtime == "venv" {
 		env := filepath.Join(s.Instance, "venv")
-		path = env + "/bin:" + path
+		path = env + "/bin:/gdac-tools:" + path
 		v = append(v, "VIRTUAL_ENV="+env, "UV_PROJECT_ENVIRONMENT="+env)
 	}
 	if s.Runtime != "docker" {
@@ -97,6 +97,9 @@ func execution(c Command) (*exec.Cmd, error) {
 	if s.Runtime == "venv" {
 		env := filepath.Join(s.Instance, "venv")
 		args = append(args, "--bind", env, env)
+		if uv, err := exec.LookPath("uv"); err == nil {
+			args = append(args, "--ro-bind", uv, "/gdac-tools/uv")
+		}
 	}
 	devices, err := devicesFor(s.GPUs)
 	if err != nil {

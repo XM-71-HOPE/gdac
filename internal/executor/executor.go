@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"time"
 
 	"gdac/internal/control"
@@ -98,7 +99,7 @@ func (e *Executor) stepJob(j *control.Job) error {
 			return err
 		}
 	}
-	if !a.AllDone() || a.Uncertain != "" {
+	if !a.AllDone() || (a.Uncertain != "" && !strings.HasPrefix(a.Uncertain, "release pending: ")) {
 		return nil
 	}
 	// An interrupt failure can leave an unresolved job. Never grant the
@@ -106,18 +107,19 @@ func (e *Executor) stepJob(j *control.Job) error {
 	if j.Result == "" && a.Interrupted == "" && a.Main.Phase != control.Sealed {
 		return nil
 	}
-	if a.Main.Begun() {
-		var session runtime.Session
-		if err := local.Read(filepath.Join(e.Backend.Root, "sessions", a.ID, "session"), &session); err != nil {
-			return err
-		}
-		if session.Job != j.ID || session.Attempt != a.ID {
+	var session runtime.Session
+	err := local.Read(filepath.Join(e.Backend.Root, "sessions", a.ID, "session"), &session)
+	if err == nil {
+		if session.Job != j.ID || session.Attempt != a.ID || session.Node != e.Backend.Node {
 			return errors.New("session mismatch")
 		}
 		if err := e.Backend.CloseSession(session); err != nil {
-			return err
+			return fmt.Errorf("release pending: %w", err)
 		}
+	} else if a.Main.Begun() || !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("release pending: %w", err)
 	}
+	a.Uncertain = ""
 	if e.Verify != nil && e.Verify(j) != nil {
 		return nil
 	}

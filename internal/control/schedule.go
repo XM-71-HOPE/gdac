@@ -55,7 +55,7 @@ func (s *State) prepared(j *Job, node string, p Preparation) string {
 
 type Fleet map[string]Facts
 
-func (f Fleet) live(node string) bool {
+func (f Fleet) Live(node string) bool {
 	n, ok := f[node]
 	return ok && n.Session != "" && n.Hardware.Unavailable == ""
 }
@@ -146,7 +146,7 @@ func (s *State) Build(f Fleet) (scheduler.Snapshot, map[string]string) {
 		if j.Intent == Cancel && !j.Suspended() {
 			continue
 		}
-		if why := s.WaitingFor(j, f.live); why != "" {
+		if why := s.WaitingFor(j, f.Live); why != "" {
 			waiting[id] = why
 			continue
 		}
@@ -222,7 +222,7 @@ func (s *State) Preview(f Fleet) (scheduler.Plan, error) {
 func (s *State) valid(h *Handoff, f Fleet) bool {
 	for _, d := range h.Plan {
 		j := s.Jobs[d.Job]
-		if j.Result != "" || j.Intent == Pause || s.WaitingFor(j, f.live) != "" || !f.live(d.Node) || s.prepared(j, d.Node, f[d.Node].Prepared[d.Job]) != "" {
+		if j.Result != "" || j.Intent == Pause || s.WaitingFor(j, f.Live) != "" || !f.Live(d.Node) || s.prepared(j, d.Node, f[d.Node].Prepared[d.Job]) != "" {
 			return false
 		}
 		for _, id := range d.NewWaits {
@@ -296,11 +296,11 @@ func (s *State) Reconcile(f Fleet) error {
 			if op.Phase != Ready || op.Owner != f[a.Node].Session {
 				continue
 			}
-			if op == &a.Main && s.WaitingFor(j, f.live) != "" {
+			if op == &a.Main && s.WaitingFor(j, f.Live) != "" {
 				op.Phase, op.Detail = Sealed, "withdrawn before grant"
 				continue
 			}
-			if err := s.Grant(j, op, f.live); err != nil {
+			if err := s.Grant(j, op, f.Live); err != nil {
 				continue
 			}
 		}

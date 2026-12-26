@@ -38,6 +38,7 @@ type Transfer struct {
 }
 
 type Protection struct {
+	Boot   string `json:"boot"`
 	ID     string `json:"id"`
 	Ref    string `json:"ref"`
 	Target string `json:"target"`
@@ -206,9 +207,9 @@ func (c *Catalog) Request(ref, node, job string, f Fleet) (*Transfer, error) {
 }
 
 func (s *State) autoTransfers(f Fleet, p scheduler.Plan) {
-	used := map[string]bool{}
+	busyNode, used := map[string]bool{}, map[string]bool{}
 	for _, d := range p.Dispatches {
-		used[d.Node] = true
+		busyNode[d.Node], used[d.Job] = true, true
 	}
 	for _, t := range s.Catalog.Transfers {
 		if !t.Done && t.Job != "" {
@@ -219,12 +220,12 @@ func (s *State) autoTransfers(f Fleet, p scheduler.Plan) {
 	ids := s.keys()
 	slices.SortStableFunc(ids, func(a, b string) int { return s.Jobs[a].Rank.Compare(s.Jobs[b].Rank) })
 	for _, n := range snap.Nodes {
-		if used[n.ID] || f[n.ID].DeclineAuto || n.Unavailable != "" || s.Handoffs[n.ID] != nil {
+		if busyNode[n.ID] || f[n.ID].DeclineAuto || n.Unavailable != "" || s.Handoffs[n.ID] != nil {
 			continue
 		}
 		for _, id := range ids {
 			j := s.Jobs[id]
-			if used[id] || !j.Spec.AutoTransfer || j.Result != "" || j.Intent == Pause || s.WaitingFor(j, f.live) != "" || j.Rejected[n.ID] != "" {
+			if used[id] || !j.Spec.AutoTransfer || j.Result != "" || j.Intent == Pause || s.WaitingFor(j, f.Live) != "" || j.Rejected[n.ID] != "" {
 				continue
 			}
 			if j.Allocation != nil && !j.Suspended() || j.Started && j.Latest().Node != n.ID {
@@ -326,4 +327,19 @@ func (s *State) PruneCandidate(ref, node string, f Fleet, auto bool, before time
 		return other, ""
 	}
 	return "", why
+}
+
+// TouchInputs updates retention only for a new assignment or confirmed release.
+// Scheduling itself stays independent of wall time.
+func (c *Catalog) TouchInputs(a *Attempt, now int64) {
+	for _, i := range a.Inputs {
+		v := c.Versions[i.Ref()]
+		if v == nil || v.Input != i {
+			continue
+		}
+		if r, ok := v.Replicas[a.Node]; ok && r.LastUsed < now {
+			r.LastUsed = now
+			v.Replicas[a.Node] = r
+		}
+	}
 }

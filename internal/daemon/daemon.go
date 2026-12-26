@@ -26,6 +26,7 @@ import (
 )
 
 type server struct {
+	boot      string
 	catalog   control.Catalog
 	checks    map[string]chan error
 	finished  *copyResult
@@ -74,10 +75,11 @@ func Serve(ctx context.Context, root string) error {
 	if db.Voter() == cfg.EntryOnly {
 		return errors.New("node role disagrees with voter list")
 	}
+	boot := config.ID()
 	ex := executor.Executor{Backend: runtime.Backend{Root: filepath.Join(dir, "work"), Node: cfg.ID}}
 	for ctx.Err() == nil {
 		instanceCtx, stop := context.WithCancel(ctx)
-		s := &server{cfg: cfg, dir: dir, db: db, executor: ex, preparing: map[string]control.Preparation{}, completed: make(chan prepared, 64)}
+		s := &server{boot: boot, cfg: cfg, dir: dir, db: db, executor: ex, preparing: map[string]control.Preparation{}, completed: make(chan prepared, 64)}
 		s.executor.Session = config.ID()
 		s.storage = &packages.Store{Root: filepath.Join(dir, "packages")}
 		s.copies = make(chan copyResult, 1)
@@ -180,9 +182,16 @@ func (s *server) tick(parent context.Context) error {
 	if f[s.cfg.ID].Session != s.executor.Session {
 		return cluster.ErrNoSession
 	}
+	before := map[string]string{}
+	for id, j := range st.Jobs {
+		if a := j.Latest(); a != nil && !a.Released {
+			before[id] = a.ID
+		}
+	}
+	s.recoverCleanup(st)
 	s.copyTick(parent, st)
 	if s.db.Voter() {
-		s.updateFacts(parent, st)
+		s.updateFacts(parent, st, f)
 		info, err := json.Marshal(s.facts)
 		if err != nil {
 			return err
@@ -200,6 +209,11 @@ func (s *server) tick(parent context.Context) error {
 	if v.Leader == s.cfg.ID {
 		if err := st.Reconcile(f); err != nil {
 			return err
+		}
+	}
+	for id, j := range st.Jobs {
+		if a := j.Latest(); a != nil && (a.Released && before[id] == a.ID || !a.Released && before[id] != a.ID) {
+			st.Catalog.TouchInputs(a, time.Now().Unix())
 		}
 	}
 	data, err := json.Marshal(st)

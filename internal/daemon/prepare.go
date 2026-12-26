@@ -6,9 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"gdac/internal/executor"
-	"gdac/internal/packages"
-	"github.com/pelletier/go-toml/v2"
 	"maps"
 	"os"
 	"path/filepath"
@@ -18,9 +15,12 @@ import (
 
 	"gdac/internal/control"
 	"gdac/internal/domain"
+	"gdac/internal/executor"
+	"gdac/internal/packages"
 	"gdac/internal/resources"
 	"gdac/internal/runtime"
 	"gdac/internal/scheduler"
+	"github.com/pelletier/go-toml/v2"
 )
 
 type prepared struct {
@@ -85,25 +85,56 @@ func (s *server) resolved(c control.Catalog, inputs map[string]control.Input) (m
 	return paths, nil
 }
 
+// Build a verifier over a private snapshot before starting background I/O.
+// Never invalidate a replica replaced concurrently with our scan.
+func (s *server) verifier(inputs map[string]control.Input, paths map[string]string) func() error {
+	node := s.cfg.ID
+	copies := map[string]control.Replica{}
+	for alias, i := range inputs {
+		copies[alias] = s.catalog.Versions[i.Ref()].Replicas[node]
+	}
+	return func() error {
+		for alias, path := range paths {
+			i := inputs[alias]
+			err := packages.Verify(path, i.Digest)
+			if err == nil {
+				continue
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			_ = s.record(ctx, func(st *control.State, f control.Fleet) error {
+				v := st.Catalog.Versions[i.Ref()]
+				if v == nil || v.Input != i {
+					return nil
+				}
+				r, ok := v.Replicas[node]
+				if !ok || r != copies[alias] {
+					return nil
+				}
+				r.Invalid = err.Error()
+				v.Replicas[node] = r
+				return nil
+			})
+			return errors.New(control.InputUnavailable)
+		}
+		return nil
+	}
+}
+
 func (s *server) paths(j *control.Job) (map[string]string, error) {
 	p, err := s.resolved(s.catalog, j.Inputs)
-	if err != nil || len(p) == 0 {
-		return p, err
+	if err != nil {
+		return nil, errors.New(control.InputUnavailable)
+	}
+	if len(p) == 0 {
+		return p, nil
 	}
 	check := s.checks[j.Latest().ID]
 	if check == nil {
 		check = make(chan error, 1)
 		s.checks[j.Latest().ID] = check
-		inputs := maps.Clone(j.Inputs)
-		go func() {
-			for alias, path := range p {
-				if err := packages.Verify(path, inputs[alias].Digest); err != nil {
-					check <- err
-					return
-				}
-			}
-			check <- nil
-		}()
+		verify := s.verifier(maps.Clone(j.Inputs), p)
+		go func() { check <- verify() }()
 	}
 	select {
 	case err := <-check:
@@ -152,11 +183,15 @@ func definition(path string, input control.Input) (domain.Environment, string, e
 	return env, host.Vendor, nil
 }
 
-func (s *server) updateFacts(ctx context.Context, st *control.State) {
+func (s *server) updateFacts(ctx context.Context, st *control.State, fleet control.Fleet) {
 	s.catalog = st.Catalog
 	for len(s.completed) > 0 {
 		done := <-s.completed
-		s.preparing[done.id] = done.result
+		if done.result.Problem == control.InputUnavailable {
+			delete(s.preparing, done.id)
+		} else {
+			s.preparing[done.id] = done.result
+		}
 	}
 	if time.Now().UnixMilli()-s.facts.SampledAt >= 2000 {
 		s.facts.Hardware = s.hardware(ctx)
@@ -183,13 +218,28 @@ func (s *server) updateFacts(ctx context.Context, st *control.State) {
 		}
 		s.facts.SampledAt = time.Now().UnixMilli()
 	}
+	for id := range s.checks {
+		active := false
+		for _, j := range st.Jobs {
+			if a := j.Latest(); a != nil && a.ID == id && !a.Main.Begun() && !a.Main.Done() {
+				active = true
+				break
+			}
+		}
+		if !active {
+			delete(s.checks, id)
+		}
+	}
 	out := map[string]control.Preparation{}
 	for _, id := range slices.Sorted(maps.Keys(st.Jobs)) {
 		j := st.Jobs[id]
 		if j.Result != "" || j.Intent == control.Pause || j.Spec.Requires.Node.ID != "" && j.Spec.Requires.Node.ID != s.cfg.ID {
 			continue
 		}
-		if j.Started && j.Latest().Node != s.cfg.ID {
+		if !j.Started && (j.Rejected[s.cfg.ID] != "" || st.WaitingFor(j, fleet.Live) != "" || s.facts.Hardware.Unavailable != "" || s.facts.Hardware.MatchesIdle(j.Spec.Requires.Requirements) != nil) {
+			continue
+		}
+		if (j.Started || j.Allocation != nil) && j.Latest().Node != s.cfg.ID {
 			continue
 		}
 		inputs, _, err := st.Catalog.Resolve(j, s.cfg.ID, false, nil)
@@ -205,30 +255,26 @@ func (s *server) updateFacts(ctx context.Context, st *control.State) {
 			out[id] = p
 			continue
 		}
-		data, _ := json.Marshal(inputs)
+		paths, err := s.resolved(st.Catalog, inputs)
+		if err != nil {
+			out[id] = control.Preparation{Problem: err.Error()}
+			continue
+		}
+		data, _ := json.Marshal([]any{inputs, paths})
 		sum := sha256.Sum256(data)
 		instance := fmt.Sprintf("%s-g%d-%x", id, j.Generation, sum[:12])
 		if p, ok := s.preparing[instance]; ok {
 			out[id] = p
 			continue
 		}
-		paths, err := s.resolved(st.Catalog, inputs)
-		if err != nil {
-			out[id] = control.Preparation{Problem: err.Error()}
-			continue
-		}
+		verify := s.verifier(inputs, paths)
 		s.preparing[instance] = control.Preparation{Problem: "preparing environment"}
 		out[id] = s.preparing[instance]
 		i := runtime.Instance{ID: instance, Job: id, Env: j.Spec.Environment, Inputs: paths}
 		generation := j.Generation
 		go func(spec domain.Spec) {
 			p := control.Preparation{Instance: instance, Inputs: inputs}
-			var problem error
-			for alias, path := range paths {
-				if problem = packages.Verify(path, inputs[alias].Digest); problem != nil {
-					break
-				}
-			}
+			problem := verify()
 			if problem == nil && i.Env.Package != "" {
 				i.Env, p.Vendor, problem = definition(paths["gdac-environment"], inputs["gdac-environment"])
 				if problem == nil && i.Env.Config.Project != "gdac-environment" {
@@ -241,11 +287,9 @@ func (s *server) updateFacts(ctx context.Context, st *control.State) {
 			}
 			if problem != nil {
 				p = control.Preparation{Failed: true, Problem: problem.Error()}
-
 			}
 			p.Generation = generation
 			select {
-
 			case s.completed <- prepared{instance, p}:
 			case <-ctx.Done():
 			}
