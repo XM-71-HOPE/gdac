@@ -179,7 +179,7 @@ func (s *server) loop(ctx context.Context, cert *tls.Config) error {
 	}
 }
 
-func fleet(v cluster.View) (control.Fleet, error) {
+func fleet(v cluster.View, st *control.State) (control.Fleet, error) {
 	f := control.Fleet{}
 	for id, p := range v.Active {
 		var n control.Facts
@@ -191,6 +191,12 @@ func fleet(v cluster.View) (control.Fleet, error) {
 		}
 		if age := time.Now().UnixMilli() - n.SampledAt; age > 6000 || age < -6000 {
 			n.Hardware.Unavailable = "stale resource sample"
+		}
+		// Join local samples with the durable overrides from the same read.
+		// Only registered compute nodes expose an editable policy.
+		n.Policy = nil
+		if member := v.Network.Nodes[id]; member.Phase == cluster.Active && member.Compute != nil {
+			st.NodePolicies[id].ApplyTo(&n)
 		}
 		f[id] = n
 	}
@@ -242,7 +248,7 @@ func (s *server) tick(parent context.Context) error {
 	if err != nil {
 		return err
 	}
-	f, err := fleet(v)
+	f, err := fleet(v, st)
 	if err != nil {
 		return err
 	}

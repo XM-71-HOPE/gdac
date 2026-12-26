@@ -24,6 +24,7 @@ Usage: gdac [--dir CLIENT_DIR] [--node NODE] [--json] <command> [options]
   init    Create a private deployment [--dir ROOT] or prepare with --join
   start, stop  Manually manage the local daemon [--dir NODE_DIR]
   network  Show membership (network create is an alias for init)
+  node    Inspect or edit NODE [sharing|backfill|auto-transfer on|off | labels LIST]
   invite  Issue a private invitation (--id NODE --host IP --out FILE)
   join    Enroll a new installation [--dir ROOT] INVITATION
   remove  Retire NODE without deleting its files

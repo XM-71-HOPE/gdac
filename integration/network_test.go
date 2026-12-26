@@ -65,6 +65,13 @@ start="for i in $(seq 1200); do test -f outputs/end && exit 0; sleep 0.05; done;
 		})
 		t.Log(r.cli("network"))
 	}
+	// An operator connected via the entry node may edit a compute member,
+	// but cannot turn the entry node itself into a compute machine.
+	r.reject("node", "added2", "sharing", "on")
+	r.cli("--node", "added2", "node", "added1", "labels", "training,local")
+	if got := r.cli("--node", "n0", "node", "added1"); !strings.Contains(got, "training, local") {
+		t.Fatal(got)
+	}
 	if msg := r.reject("remove", "n0"); !strings.Contains(msg, "owns job") {
 		t.Fatal(msg)
 	}
@@ -82,6 +89,7 @@ start="for i in $(seq 1200); do test -f outputs/end && exit 0; sleep 0.05; done;
 ram="1 GiB"
 [requires.node]
 id="added1"
+labels=["training"]
 [requires.gpu]
 vram="1 GiB"
 [commands]
@@ -143,4 +151,27 @@ func TestManualService(t *testing.T) {
 	}
 	cli("status")
 	cli("stop")
+}
+
+func TestNodePolicyRestart(t *testing.T) {
+	r := newRig(t, 1)
+	r.cli("node", "n0", "sharing", "off")
+	r.cli("node", "n0", "backfill", "on")
+	r.cli("node", "n0", "auto-transfer", "off")
+	r.cli("node", "n0", "labels", "lab,training")
+	r.reject("node", "n0", "labels", "training,training")
+	r.reject("node", "n0", "sharing", "maybe")
+	r.stop("n0")
+	r.start("n0")
+	s := r.wait("n0", func(s api.Status) bool {
+		return s.Leader == "n0" && s.Fleet.Live("n0")
+	})
+	n := s.Fleet["n0"]
+	if n.Policy == nil || n.Policy.Revision != 4 || !n.DeclineAuto || n.Hardware.Concurrent || !n.Hardware.Backfill || strings.Join(n.Hardware.Labels, ",") != "lab,training" {
+		t.Fatalf("wrong settings after restart: %+v", n)
+	}
+	r.cli("node", "n0", "labels", "")
+	if got := r.cli("node", "n0"); !strings.Contains(got, "Labels []") {
+		t.Fatal(got)
+	}
 }

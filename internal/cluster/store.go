@@ -303,6 +303,18 @@ func (s *Session) Record(ctx context.Context, v View, state []byte) error {
 	return s.cas(ctx, v, state, nil)
 }
 
+// RecordNodeEdit also fences the observed target registration. A concurrent
+// sample causes a retry. A new session requires a fresh operator decision.
+func (s *Session) RecordNodeEdit(ctx context.Context, v View, state []byte, id string) error {
+	p, ok := v.Active[id]
+	if !ok {
+		return ErrNoSession
+	}
+	return s.cas(ctx, v, state, []client.Cmp{
+		client.Compare(client.ModRevision(activePrefix+id), "=", p.revision),
+	})
+}
+
 func (s *Session) cas(ctx context.Context, v View, state []byte, conds []client.Cmp) error {
 	if v.NetworkRev != 0 && v.Network.Nodes[s.store.id].Phase != Active {
 		return ErrRetired

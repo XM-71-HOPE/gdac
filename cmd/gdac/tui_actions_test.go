@@ -180,3 +180,118 @@ func TestActionMenuLayoutsAndLogs(t *testing.T) {
 		t.Fatal("escape from logs")
 	}
 }
+
+func TestActionOverlayCells(t *testing.T) {
+	for _, color := range []bool{false, true} {
+		d := dashboard{color: color}
+		// A border through the middle of a wide glyph must not move either
+		// the panel or the remaining text. Keep complete combining clusters.
+		row := d.paint(highlight, "a训e\u0301") + "x" + d.paint(green, "🐈yz")
+		for _, tc := range []struct {
+			start, end int
+			want       string
+		}{
+			{0, 2, d.paint(highlight, "a ")},
+			{2, 6, d.paint(highlight, " e\u0301") + "x" + d.paint(green, " ")},
+			{6, 9, d.paint(green, " yz")},
+			{5, 7, d.paint(green, "🐈")},
+			{0, 0, ""},
+		} {
+			if got := d.rowCells(row, tc.start, tc.end); got != tc.want {
+				t.Errorf("[%d,%d): got %q, want %q", tc.start, tc.end, got, tc.want)
+			}
+		}
+	}
+}
+
+func TestActionOverlayPreservesDashboard(t *testing.T) {
+	for _, color := range []bool{false, true} {
+		d := dashboardFixture()
+		d.color = color
+		d.input('l')
+		d.input('d')
+		before := d.frame(120, 28)
+		d.input('\r')
+		frame := d.frame(120, 28)
+		if !strings.Contains(frame, "Job actions") || !strings.Contains(frame, "Scheduler") ||
+			!strings.Contains(frame, d.paint(highlight, cell("› a", 12))) {
+			t.Fatalf("lost the original selection or header: %s", frame)
+		}
+		d.view.Term = 57
+		if !strings.Contains(d.frame(120, 28), "Term 57") {
+			t.Fatal("background is not live")
+		}
+		d.view.Term = 9
+		d.input(27)
+		if d.frame(120, 28) != before {
+			t.Fatal("closing the menu changed the list or inspector")
+		}
+		d.input('\r')
+		for _, size := range [][2]int{{24, 12}, {38, 30}, {80, 24}, {140, 36}} {
+			rows := checkedRows(t, &d, size[0], size[1])
+			if !strings.Contains(rows[0], "Jobs") || !strings.Contains(strings.Join(rows, ""), "Job actions") {
+				t.Fatal("lost overlay on resize")
+			}
+		}
+	}
+}
+
+func TestNodeActionMenu(t *testing.T) {
+	d := dashboardFixture()
+	f := d.view.Fleet["box"]
+	f.Session, f.Policy = "session", &control.NodePolicy{}
+	f.Hardware.Labels = []string{"lab", "dev"}
+	d.view.Fleet["box"] = f
+	typeKeys(&d, "2l\r")
+	if d.menu == nil || d.menu.id != "box" {
+		t.Fatal("missing node actions")
+	}
+	s, _ := control.Decode(nil)
+	apply := func(keys string) {
+		t.Helper()
+		a := typeKeys(&d, keys)
+		if a == nil || a.Kind != "node-policy" || a.Node.ID != "box" || a.Node.Session != "session" || a.Job != "" {
+			t.Fatalf("wrong action: %+v", a)
+		}
+		if err := s.ApplyNodePolicy(*a, d.view.Fleet); err != nil {
+			t.Fatal(err)
+		}
+		s.NodePolicies["box"].ApplyTo(&f)
+		d.view.Fleet["box"] = f
+	}
+	d.selected = "entry"
+	apply("\r")
+	apply("j\r")
+	apply("j\r")
+	apply("j\r\x15training, 训练\r")
+	if !f.Hardware.Concurrent || !f.Hardware.Backfill || !f.DeclineAuto || strings.Join(f.Hardware.Labels, ",") != "training,训练" {
+		t.Fatalf("wrong settings: %+v", f)
+	}
+	typeKeys(&d, "\r")
+	for _, w := range []int{24, 25, 28, 38, 49, 67, 71, 78, 96, 120} {
+		for _, h := range []int{12, 13, 14, 15, 18, 24, 36} {
+			for _, color := range []bool{true, false} {
+				d.color = color
+				frame := strings.Join(checkedRows(t, &d, w, h), "")
+				if !strings.Contains(frame, "Node actions") || !strings.Contains(frame, "▏") || !strings.Contains(frame, "2 Node") {
+					t.Fatal("missing context or edit prompt", frame)
+				}
+			}
+		}
+	}
+	f.Session = "new-session"
+	d.view.Fleet["box"] = f
+	if a := typeKeys(&d, "\r"); a != nil || d.menu.err == "" {
+		t.Fatal("wrote stale labels")
+	}
+	d.selected = "entry"
+	typeKeys(&d, "\x1b\r")
+	if a := typeKeys(&d, "\r"); a != nil || !strings.Contains(d.menu.err, "Entry") {
+		t.Fatal("editable entry node")
+	}
+	d.selected = "lost"
+	typeKeys(&d, "\x1b\r")
+	if a := typeKeys(&d, "\r"); a != nil || !strings.Contains(d.menu.err, "offline") {
+		t.Fatal("editable offline node")
+	}
+}

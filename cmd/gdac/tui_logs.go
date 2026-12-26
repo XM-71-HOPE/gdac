@@ -33,7 +33,7 @@ type logReply struct {
 	err  error
 }
 
-func (m *jobMenu) openLogs(j *control.Job) {
+func (m *actionMenu) openLogs(j *control.Job) {
 	var sources []logSource
 	main := 0
 	for i, a := range j.Attempts {
@@ -49,7 +49,7 @@ func (m *jobMenu) openLogs(j *control.Job) {
 	m.log = &logView{commands: sources, index: main, pending: true}
 }
 
-func (m *jobMenu) logInput(k rune) {
+func (m *actionMenu) logInput(k rune) {
 	v := m.log
 	next := &logView{commands: v.commands, index: v.index, pending: true}
 	switch k {

@@ -99,13 +99,8 @@ func (n Node) measure(a Allocations) (Usage, error) {
 		}
 		u.VRAM[c.UUID] = b
 	}
-	for i, x := range g.ids {
-		for j := 0; j < i; j++ {
-			y := g.ids[j]
-			if !g.reach[i][j] && !g.reach[j][i] && conflict(n.Concurrent, a[x], a[y]) {
-				return u, fmt.Errorf("concurrency conflict between %s and %s", y, x)
-			}
-		}
+	if err := g.checkSharing(a, n.Concurrent); err != nil {
+		return u, err
 	}
 	if u.RAM > n.RAM-n.External.RAM {
 		return u, fmt.Errorf("RAM needs %s, available %s", u.RAM, max(0, n.RAM-n.External.RAM))
@@ -117,6 +112,28 @@ func (n Node) measure(a Allocations) (Usage, error) {
 		}
 	}
 	return u, nil
+}
+
+// CheckSharing also bounds policy changes by existing recovery commitments.
+// A chain of preemptions is safe on a node that runs one job at a time.
+func (a Allocations) CheckSharing(concurrent bool) error {
+	g, err := closure(a)
+	if err != nil {
+		return err
+	}
+	return g.checkSharing(a, concurrent)
+}
+
+func (g graph) checkSharing(a Allocations, concurrent bool) error {
+	for i, x := range g.ids {
+		for j := 0; j < i; j++ {
+			y := g.ids[j]
+			if !g.reach[i][j] && !g.reach[j][i] && conflict(concurrent, a[x], a[y]) {
+				return fmt.Errorf("concurrency conflict between %s and %s", y, x)
+			}
+		}
+	}
+	return nil
 }
 
 func (n Node) budget(c domain.GPU) domain.Bytes { return c.VRAM - n.External.VRAM[c.UUID] }

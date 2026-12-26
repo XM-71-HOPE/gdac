@@ -93,7 +93,7 @@ func (s *server) status(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), 500)
 		return
 	}
-	f, err := fleet(v)
+	f, err := fleet(v, st)
 	if err != nil {
 		http.Error(w, err.Error(), 500)
 		return
@@ -115,6 +115,10 @@ func (s *server) action(w http.ResponseWriter, r *http.Request) {
 	if !readJSON(w, r, &a) {
 		return
 	}
+	if r.URL.Path == "/v1/check" && a.Kind != "submit" {
+		http.Error(w, "check requires a submission", 400)
+		return
+	}
 	for {
 		v, err := s.db.Read(r.Context())
 		if err != nil {
@@ -126,7 +130,8 @@ func (s *server) action(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, err.Error(), 500)
 			return
 		}
-		if old, ok := st.Requests[a.RequestID]; !ok && a.Kind == "retry-cancel" {
+		_, replay := st.Requests[a.RequestID]
+		if !replay && a.Kind == "retry-cancel" {
 			j, _ := control.ResolveJob(st.Jobs, a.Job)
 			if j != nil && j.Latest() != nil {
 				if _, live := v.Active[j.Latest().Node]; !live {
@@ -134,21 +139,24 @@ func (s *server) action(w http.ResponseWriter, r *http.Request) {
 					return
 				}
 			}
-		} else if ok && old.Job == "" {
-			http.Error(w, "invalid receipt", 409)
-			return
 		}
-		j, err := st.Apply(a)
+		var j *control.Job
+		if a.Kind == "node-policy" {
+			f, readErr := fleet(v, st)
+			if readErr != nil {
+				http.Error(w, readErr.Error(), 500)
+				return
+			}
+			err = st.ApplyNodePolicy(a, f)
+		} else {
+			j, err = st.Apply(a)
+		}
 		if err != nil {
 			http.Error(w, err.Error(), 409)
 			return
 		}
 		if r.URL.Path == "/v1/check" {
-			if a.Kind != "submit" {
-				http.Error(w, "check requires a submission", 400)
-				return
-			}
-			f, err := fleet(v)
+			f, err := fleet(v, st)
 			if err != nil {
 				http.Error(w, err.Error(), 500)
 				return
@@ -185,7 +193,13 @@ func (s *server) action(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, err.Error(), 500)
 			return
 		}
-		err = s.session.Record(r.Context(), v, data)
+		if a.Node != nil {
+			if !replay {
+				err = s.session.RecordNodeEdit(r.Context(), v, data, a.Node.ID)
+			}
+		} else {
+			err = s.session.Record(r.Context(), v, data)
+		}
 		if errors.Is(err, cluster.ErrConflict) {
 			continue
 		}
@@ -193,7 +207,11 @@ func (s *server) action(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, err.Error(), 503)
 			return
 		}
-		respond(w, j)
+		if a.Node != nil {
+			respond(w, st.NodePolicies[a.Node.ID])
+		} else {
+			respond(w, j)
+		}
 		return
 	}
 }

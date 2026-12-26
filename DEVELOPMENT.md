@@ -172,6 +172,17 @@ changes through the CLI. The `TestActionMenu` tests use synthetic jobs to
 exercise stable targeting, disabled actions, confirmation prompts, log
 navigation and small terminals down to 24×12. They do not stop a real job.
 
+The PTY test also toggles backfill in **Node actions** and reads the setting
+through the CLI. `TestActionOverlayCells` and `TestActionOverlayPreservesDashboard`
+check live updates, color boundaries, wide characters and restoring the
+inspector. `TestNodeActionMenu` exercises the node editor down to 24×12.
+
+`TestNodePolicyRestart` verifies persistent node edits on a virtual device.
+`TestLiveEnrollment` edits a compute node through an entry node and runs a
+job matching a new label after leader failover. Control tests cover stale
+edits, request replay, protected labels and dependent recovery claims.
+The cluster test rejects an edit after the target registration changes.
+
 The dashboard tests in `cmd/gdac/tui_test.go` cover fixed column positions,
 selection and scroll boundaries, incremental screen updates, wide Unicode
 characters, escaped controls and terminal sizes from 24×12 to 160×36. The

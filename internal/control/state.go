@@ -159,11 +159,12 @@ type Receipt struct {
 }
 
 type State struct {
-	Catalog  Catalog             `json:"catalog"`
-	Handoffs map[string]*Handoff `json:"handoffs,omitempty"`
-	Sequence uint64              `json:"sequence"`
-	Jobs     map[string]*Job     `json:"jobs"`
-	Requests map[string]Receipt  `json:"requests"`
+	NodePolicies map[string]NodePolicy `json:"node_policies,omitempty"`
+	Catalog      Catalog               `json:"catalog"`
+	Handoffs     map[string]*Handoff   `json:"handoffs,omitempty"`
+	Sequence     uint64                `json:"sequence"`
+	Jobs         map[string]*Job       `json:"jobs"`
+	Requests     map[string]Receipt    `json:"requests"`
 }
 
 func Decode(data []byte) (*State, error) {
@@ -180,6 +181,7 @@ func Decode(data []byte) (*State, error) {
 }
 
 type Action struct {
+	Node        *NodeEdit        `json:"node,omitempty"`
 	Name        string           `json:"name,omitempty"`
 	RequestID   string           `json:"request_id"`
 	Kind        string           `json:"kind"`
@@ -190,19 +192,29 @@ type Action struct {
 	CanPreempt  *bool            `json:"can_preempt,omitempty"`
 }
 
-// Apply deduplicates user actions across retries, including submissions.
-func (s *State) Apply(a Action) (*Job, error) {
+func (a Action) fingerprint() (string, error) {
 	if !identity.ValidName(a.RequestID) {
-		return nil, errors.New("invalid request ID")
+		return "", errors.New("invalid request ID")
 	}
 	data, err := json.Marshal(a)
 	if err != nil {
-		return nil, err
+		return "", err
 	}
 	hash := sha256.Sum256(data)
-	key := hex.EncodeToString(hash[:])
+	return hex.EncodeToString(hash[:]), nil
+}
+
+// Apply deduplicates user actions across retries, including submissions.
+func (s *State) Apply(a Action) (*Job, error) {
+	if a.Node != nil {
+		return nil, errors.New("unexpected node settings in job action")
+	}
+	key, err := a.fingerprint()
+	if err != nil {
+		return nil, err
+	}
 	if r, ok := s.Requests[a.RequestID]; ok {
-		if r.Fingerprint != key {
+		if r.Fingerprint != key || r.Job == "" {
 			return nil, errors.New("request ID already used for different parameters")
 		}
 		return s.Jobs[r.Job], nil

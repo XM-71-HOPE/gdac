@@ -248,12 +248,14 @@ func (s *server) updateFacts(ctx context.Context, st *control.State, fleet contr
 		}
 	}
 	out := map[string]control.Preparation{}
+	hardware := s.facts.Hardware
+	hardware.Labels = fleet[s.cfg.ID].Hardware.Labels
 	for _, id := range slices.Sorted(maps.Keys(st.Jobs)) {
 		j := st.Jobs[id]
 		if j.Result != "" || j.Intent == control.Pause || j.Spec.Requires.Node.ID != "" && j.Spec.Requires.Node.ID != s.cfg.ID {
 			continue
 		}
-		if !j.Started && (j.Rejected[s.cfg.ID] != "" || st.WaitingFor(j, fleet.Live) != "" || s.facts.Hardware.Unavailable != "" || s.facts.Hardware.MatchesIdle(j.Spec.Requires.Requirements) != nil) {
+		if !j.Started && (j.Rejected[s.cfg.ID] != "" || st.WaitingFor(j, fleet.Live) != "" || hardware.Unavailable != "" || hardware.MatchesIdle(j.Spec.Requires.Requirements) != nil) {
 			continue
 		}
 		if (j.Started || j.Allocation != nil) && j.Latest().Node != s.cfg.ID {

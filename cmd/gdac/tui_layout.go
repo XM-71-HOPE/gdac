@@ -304,6 +304,9 @@ func (d *dashboard) message(width int) string {
 		return "  " + label + "  " + value + "▏"
 	}
 	note := d.notice
+	if d.menu != nil {
+		note = "" // The response belongs to the foreground menu.
+	}
 	if why := d.reason(); why != "" && note == "" {
 		note = cell("Reason", 10) + why
 	}
@@ -391,12 +394,50 @@ func (d *dashboard) frame(width, height int) string {
 	if width < 23 || height < 12 {
 		return cell("Need 24×12 · q quit", max(1, width))
 	}
-	if d.menu != nil {
-		return d.actionFrame(width, height)
+	if d.currentLog() != nil {
+		return d.logFrame(width, height)
 	}
 	if d.tab == overviewTab {
 		return d.overview(width, height)
 	}
+	lines := d.listRows(width, height)
+	if d.menu != nil {
+		d.overlayActions(lines, width)
+	}
+	return strings.Join(lines, "\r\n")
+}
+
+// Return the cells in [start, end) from a rendered row. Only paint() can
+// emit escape sequences here. Close each style within the slice so a list
+// highlight cannot bleed into a popup. Blank out partially covered glyphs.
+func (d *dashboard) rowCells(row string, start, end int) string {
+	var out strings.Builder
+	style := ""
+	for col := 0; row != "" && col < end; {
+		text, next, _ := strings.Cut(row, "\x1b[")
+		var part strings.Builder
+		g := uniseg.NewGraphemes(text)
+		for col < end && g.Next() {
+			stop := col + g.Width()
+			if col >= start && stop <= end {
+				part.WriteString(g.Str())
+			} else if stop > start {
+				part.WriteString(strings.Repeat(" ", min(stop, end)-max(col, start)))
+			}
+			col = stop
+		}
+		if part.Len() > 0 {
+			out.WriteString(d.paint(style, part.String()))
+		}
+		style, row, _ = strings.Cut(next, "m")
+		if style == "0" {
+			style = ""
+		}
+	}
+	return out.String()
+}
+
+func (d *dashboard) listRows(width, height int) []string {
 	compact := height < 18
 	d.page = height - 10
 	if compact {
@@ -463,16 +504,14 @@ func (d *dashboard) frame(width, height int) string {
 	if width < narrowWidth {
 		line(dim, " jk move l info  q quit")
 		switch {
-		case d.details && d.tab == jobsTab:
-			line("", " Enter actions  h back")
 		case d.details:
-			line("", " u/d scroll  v raw  h")
+			line("", " Enter actions  h back")
 		case d.tab == nodesTab:
-			line("", " 1 jobs  o overview")
+			line("", " Enter actions  1 jobs")
 		default:
 			line("", " Enter actions  s add")
 		}
-		return strings.Join(lines, "\r\n")
+		return lines
 	}
 	help := "  ↑↓ select  Tab view  l info  o overview  q quit"
 	if width >= 64 {
@@ -491,12 +530,12 @@ func (d *dashboard) frame(width, height int) string {
 			mode = "v summary"
 		}
 		controls := "  J/K scroll  PgUp/Dn page  " + cell(mode, 11) + "h close"
-		if d.tab == jobsTab && width >= 62 {
+		if width >= 62 {
 			controls += "  Enter actions"
 		}
 		line("", controls)
 	case d.tab == nodesTab:
-		line("", "  l or →  Inspect node")
+		line("", "  Enter actions  l or → inspect node")
 	default:
 		if width >= 67 {
 			line("", "  Enter actions  s submit  p pause  r resume  c cancel  + priority")
@@ -504,5 +543,5 @@ func (d *dashboard) frame(width, height int) string {
 			line("", "  Enter actions  s add  + priority  / filter")
 		}
 	}
-	return strings.Join(lines, "\r\n")
+	return lines
 }

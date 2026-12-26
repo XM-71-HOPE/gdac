@@ -101,6 +101,9 @@ func TestQuorumAndRecoveryT10T16T65(t *testing.T) {
 	if err := a.Commit(ctx, v, []byte("stale")); !errors.Is(err, ErrConflict) {
 		t.Fatalf("stale node sample: %v", err)
 	}
+	if err := entry.RecordNodeEdit(ctx, v, []byte("stale settings"), "b"); !errors.Is(err, ErrConflict) {
+		t.Fatalf("stale node edit: %v", err)
+	}
 	v = read(0)
 	if err := a.Commit(ctx, v, []byte("grant-1")); err != nil {
 		t.Fatal(err)

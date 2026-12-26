@@ -109,7 +109,12 @@ start = "python -c 'import sys; assert sys.prefix != sys.base_prefix' && echo ve
             assert server.poll() is None
             os.write(master, b"\t")
             expect(master, b"[2 Nodes")
-            os.write(master, b"l")
+            os.write(master, b"\r")
+            expect(master, b"Node actions")
+            os.write(master, b"j\r")
+            expect(master, b"Saved settings for local")
+            assert json.loads(cli("--json", "node", "local"))["hardware"]["backfill"]
+            os.write(master, b"hl")
             expect(master, b"Node details")
             os.write(master, b"v")
             expect(master, b"Node JSON")
@@ -138,7 +143,7 @@ start = "python -c 'import sys; assert sys.prefix != sys.base_prefix' && echo ve
             os.write(master, b"\r")
             expect(master, b"smoke-log-ok")
             os.write(master, b"hh")
-            expect(master, b"Enter actions")
+            expect(master, b"terminal-smoke")
             os.write(master, b"o")
             expect(master, b"GPU VRAM")
             os.write(master, b"q")

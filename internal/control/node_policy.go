@@ -1,0 +1,127 @@
+package control
+
+import (
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+	"unicode"
+
+	"gdac/internal/scheduler"
+)
+
+// Only explicitly edited fields override the node's own configuration.
+// A non-nil, empty label list clears all node labels.
+type NodePolicy struct {
+	Revision           uint64    `json:"revision"`
+	Concurrent         *bool     `json:"concurrent,omitempty"`
+	Backfill           *bool     `json:"backfill,omitempty"`
+	AcceptAutoTransfer *bool     `json:"accept_auto_transfer,omitempty"`
+	Labels             *[]string `json:"labels,omitempty"`
+}
+
+type NodeEdit struct {
+	ID      string `json:"id"`
+	Session string `json:"session,omitempty"`
+	NodePolicy
+}
+
+func (p NodePolicy) ApplyTo(f *Facts) {
+	f.Policy = &p
+	if p.Concurrent != nil {
+		f.Hardware.Concurrent = *p.Concurrent
+	}
+	if p.Backfill != nil {
+		f.Hardware.Backfill = *p.Backfill
+	}
+	if p.AcceptAutoTransfer != nil {
+		f.DeclineAuto = !*p.AcceptAutoTransfer
+	}
+	if p.Labels != nil {
+		f.Hardware.Labels = *p.Labels
+	}
+}
+
+func (s *State) ApplyNodePolicy(a Action, f Fleet) error {
+	e := a.Node
+	if a.Kind != "node-policy" || e == nil || e.ID == "" || a.Job != "" || a.Spec != nil || a.Name != "" || a.Priority != nil || a.CanPreempt != nil || a.Preemptible != nil {
+		return errors.New("expected a node policy change")
+	}
+	key, err := a.fingerprint()
+	if err != nil {
+		return err
+	}
+	if old, ok := s.Requests[a.RequestID]; ok {
+		if old.Fingerprint != key {
+			return errors.New("request ID already used for different parameters")
+		}
+		return nil
+	}
+	n, ok := f[e.ID]
+	if !ok || n.Policy == nil || n.Session == "" {
+		return errors.New("choose an online compute node")
+	}
+	p := s.NodePolicies[e.ID]
+	// A TUI toggle depends on the displayed value. Absolute CLI assignments
+	// can omit the session and only touch the explicitly supplied fields.
+	if e.Session != "" && (n.Session != e.Session || p.Revision != e.Revision) {
+		return errors.New("node settings changed, review and try again")
+	}
+	if e.Concurrent == nil && e.Backfill == nil && e.AcceptAutoTransfer == nil && e.Labels == nil {
+		return errors.New("no node settings supplied")
+	}
+	if e.Labels != nil {
+		seen := map[string]bool{}
+		for _, label := range *e.Labels {
+			if label == "" || label != strings.TrimSpace(label) || strings.Contains(label, ",") || strings.IndexFunc(label, unicode.IsControl) >= 0 || seen[label] {
+				return errors.New("expected unique, nonempty node labels")
+			}
+			seen[label] = true
+		}
+		p.Labels = e.Labels
+	}
+	if e.Concurrent != nil && !*e.Concurrent || e.Labels != nil {
+		if s.Handoffs[e.ID] != nil {
+			return errors.New("wait for the current preemption to finish")
+		}
+		claims := scheduler.Allocations{}
+		for _, id := range s.keys() {
+			j := s.Jobs[id]
+			if t := j.Latest(); t == nil || t.Node != e.ID {
+				continue
+			}
+			if j.Allocation != nil {
+				claims[id] = *j.Allocation
+			}
+			// Even a manually paused job must be able to resume on its node.
+			if e.Labels != nil && (j.Allocation != nil || j.Started && j.Result == "") {
+				for _, label := range j.Spec.Requires.Node.Labels {
+					if slices.Contains(n.Hardware.Labels, label) && !slices.Contains(*e.Labels, label) {
+						return fmt.Errorf("label %q is required by %s", label, j.Spec.Name)
+					}
+				}
+			}
+		}
+		if e.Concurrent != nil && !*e.Concurrent {
+			if err := claims.CheckSharing(false); err != nil {
+				return errors.New("current allocations still require sharing")
+			}
+		}
+	}
+	if e.Concurrent != nil {
+		p.Concurrent = e.Concurrent
+	}
+	if e.Backfill != nil {
+		p.Backfill = e.Backfill
+	}
+	if e.AcceptAutoTransfer != nil {
+		p.AcceptAutoTransfer = e.AcceptAutoTransfer
+	}
+	p.Revision++
+	if s.NodePolicies == nil {
+		s.NodePolicies = map[string]NodePolicy{}
+	}
+	s.NodePolicies[e.ID] = p
+	s.Requests[a.RequestID] = Receipt{Fingerprint: key}
+	return nil
+}

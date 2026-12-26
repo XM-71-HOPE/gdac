@@ -35,7 +35,7 @@ func (s *server) record(ctx context.Context, update func(*control.State, control
 		if err != nil {
 			return err
 		}
-		f, err := fleet(v)
+		f, err := fleet(v, st)
 		if err != nil {
 			return err
 		}
@@ -310,7 +310,7 @@ func (s *server) prune(ctx context.Context, a api.StorageAction) ([]api.Cleanup,
 	if err != nil {
 		return nil, err
 	}
-	f, err := fleet(v)
+	f, err := fleet(v, st)
 	if err != nil {
 		return nil, err
 	}

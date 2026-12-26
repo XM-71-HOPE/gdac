@@ -105,6 +105,8 @@ func remote(args []string, out io.Writer) error {
 		return err
 	}
 	switch args[0] {
+	case "node":
+		return nodePolicy(ctx, c, o, args, out)
 	case "gc", "link", "import", "transfer", "verify", "unlink", "pin", "allow-auto", "storage", "prune":
 		return storage(ctx, c, o.node, args, out)
 	case "templates":

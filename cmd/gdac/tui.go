@@ -61,7 +61,7 @@ type dashboard struct {
 	cursors     [2]listCursor
 	overviewTop int
 	panels      overviewPanels
-	menu        *jobMenu
+	menu        *actionMenu
 	history     map[cardKey]samples
 	dispatch    dispatchWindow
 	color       bool
@@ -292,7 +292,7 @@ func (d *dashboard) input(k rune) (*control.Action, bool) {
 	}
 	switch k {
 	case '\r', '\n':
-		if d.tab == jobsTab && d.selected != "" {
+		if d.selected != "" {
 			d.openActions()
 		}
 	case keyUp, 'k':
@@ -554,6 +554,14 @@ func tui(c *api.Client, node, home string, out io.Writer, start dashboardTab) er
 				d.busy = true
 				d.notice = "Sending " + a.Kind + "…"
 				go func() {
+					if a.Node != nil {
+						if err := c.Call(ctx, node, "/v1/actions", a, &struct{}{}); err != nil {
+							notifications <- err.Error()
+						} else {
+							notifications <- "Saved settings for " + a.Node.ID
+						}
+						return
+					}
 					var j control.Job
 					if err := c.Call(ctx, node, "/v1/actions", a, &j); err != nil {
 						notifications <- err.Error()

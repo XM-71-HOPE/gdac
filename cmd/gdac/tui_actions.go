@@ -32,17 +32,17 @@ var jobOptions = [...]struct{ section, label, key, help string }{
 	editYield:    {"", "Preemptible", "", "May yield to higher-priority jobs"},
 	pauseJob:     {"Lifecycle", "Pause", "p", "Hold this job until you resume it"},
 	resumeJob:    {"", "Resume", "r", "Return this job to scheduling"},
-	cancelJob:    {"", "Cancel", "c", "Close this job without completing it"},
+	cancelJob:    {"", "Cancel", "c", "Close without completing the job"},
 	forceStop:    {"", "Force stop", "", "Stop without saving progress"},
-	renameJob:    {"Management", "Rename", "", "Change the name and keep the same ID"},
+	renameJob:    {"Management", "Rename", "", "Rename and keep the same job ID"},
 	viewLogs:     {"", "View logs", "", "Read output from a command"},
 	retryPrep:    {"", "Retry preparation", "", "Retry rejected environments"},
-	retryCancel:  {"", "Retry cancel", "", "Run the failed cancellation command again"},
+	retryCancel:  {"", "Retry cancel", "", "Retry the cancellation command"},
 }
 
 // Pin the full ID. Sorting, renaming and filtering can all change which
 // job is under the list cursor while this panel is open.
-type jobMenu struct {
+type actionMenu struct {
 	id        string
 	selected  actionKey
 	editing   bool
@@ -51,14 +51,20 @@ type jobMenu struct {
 	attempt   string
 	suspended bool
 	log       *logView
+	nodeEdit  *control.NodeEdit
 }
 
 func (d *dashboard) openActions() {
+	if d.tab == nodesTab {
+		d.menu = &actionMenu{id: d.selected}
+		d.notice = ""
+		return
+	}
 	j := d.view.Jobs[d.selected]
 	if j == nil {
 		return
 	}
-	d.menu = &jobMenu{id: d.selected}
+	d.menu = &actionMenu{id: d.selected}
 	d.notice = ""
 	if j.Result != "" {
 		d.menu.selected = viewLogs
@@ -128,13 +134,14 @@ func (d *dashboard) disabled(j *control.Job, option actionKey) string {
 	return ""
 }
 
-func actionValue(j *control.Job, option actionKey) string {
-	onOff := func(enabled bool) string {
-		if enabled {
-			return "On"
-		}
-		return "Off"
+func onOff(enabled bool) string {
+	if enabled {
+		return "On"
 	}
+	return "Off"
+}
+
+func actionValue(j *control.Job, option actionKey) string {
 	switch option {
 	case editPriority:
 		return priority(j.Priority)
@@ -152,19 +159,21 @@ func (d *dashboard) menuInput(k rune) *control.Action {
 		m.logInput(k)
 		return nil
 	}
-	j := d.view.Jobs[m.id]
 	if m.editing {
 		switch k {
 		case 27:
 			m.editing = false
+			m.nodeEdit = nil
 			m.err = ""
+		case 21: // Ctrl+U
+			m.text, m.err = nil, ""
 		case 127, 8:
 			if len(m.text) > 0 {
 				m.text = m.text[:len(m.text)-1]
 			}
 			m.err = ""
 		case '\r', '\n':
-			return d.chooseAction(j)
+			return d.chooseAction()
 		default:
 			if k >= 0 && !unicode.IsControl(k) && len(m.text) < 2048 {
 				m.text = append(m.text, k)
@@ -175,35 +184,46 @@ func (d *dashboard) menuInput(k rune) *control.Action {
 	}
 	m.err = ""
 	d.notice = ""
+	count := len(jobOptions)
+	if d.tab == nodesTab {
+		count = len(nodeOptions)
+	}
 	switch k {
 	case 27, 'q', 'h', keyLeft:
 		d.menu = nil
 	case keyUp, 'k':
 		m.selected = max(0, m.selected-1)
 	case keyDown, 'j':
-		m.selected = min(actionKey(len(jobOptions)-1), m.selected+1)
+		m.selected = min(actionKey(count-1), m.selected+1)
 	case keyHome:
 		m.selected = 0
 	case keyEnd:
-		m.selected = actionKey(len(jobOptions) - 1)
+		m.selected = actionKey(count - 1)
 	case '\r', '\n':
-		return d.chooseAction(j)
+		return d.chooseAction()
 	case '+', 'p', 'r', 'c':
+		if d.tab != jobsTab {
+			return nil
+		}
 		for i, o := range jobOptions {
 			if o.key == string(k) {
 				m.selected = actionKey(i)
-				return d.chooseAction(j)
+				return d.chooseAction()
 			}
 		}
 	}
 	return nil
 }
 
-func (d *dashboard) chooseAction(j *control.Job) *control.Action {
+func (d *dashboard) chooseAction() *control.Action {
 	m := d.menu
 	if d.busy {
 		return nil
 	}
+	if d.tab == nodesTab {
+		return d.chooseNodeAction()
+	}
+	j := d.view.Jobs[m.id]
 	if reason := d.disabled(j, m.selected); reason != "" {
 		m.err = reason
 		m.editing = false
@@ -269,14 +289,14 @@ func (d *dashboard) chooseAction(j *control.Job) *control.Action {
 	return a
 }
 
-func (m *jobMenu) confirmWord() string {
+func (m *actionMenu) confirmWord() string {
 	if m.selected == forceStop {
 		return "kill"
 	}
 	return "yes"
 }
 
-func (m *jobMenu) question() string {
+func (m *actionMenu) question() string {
 	switch m.selected {
 	case editPriority:
 		return "Priority"
@@ -291,28 +311,27 @@ func (m *jobMenu) question() string {
 	}
 }
 
-// Center a bounded panel without painting over the user's terminal colors.
-func centerPanel(rows []string, width, height, w int) string {
-	gap := strings.Repeat(" ", width)
-	left := strings.Repeat(" ", (width-w)/2)
-	right := strings.Repeat(" ", width-w-len(left))
-	lines := make([]string, height)
-	for i := range lines {
-		lines[i] = gap
+// Composite before diffing terminal rows. Keep the live list and inspector
+// in place around the menu, even while editing or resizing the terminal.
+func (d *dashboard) overlayActions(lines []string, width int) {
+	maxWidth, render := 92, d.actionPanel
+	if d.tab == nodesTab {
+		maxWidth, render = 72, d.nodeActionPanel
 	}
-	for i, row := range rows {
-		lines[(height-len(rows))/2+i] = left + row + right
+	w := min(maxWidth, max(23, width*9/10))
+	panel := render(w, len(lines)-2)
+	top, left := (len(lines)-len(panel))/2, (width-w)/2
+	// Leave one cell of air between clipped text and the two borders.
+	gap := strings.Repeat(" ", min(1, left))
+	for i, row := range panel {
+		base := lines[top+i]
+		lines[top+i] = d.rowCells(base, 0, left-len(gap)) + gap + row + gap + d.rowCells(base, left+w+len(gap), width)
 	}
-	return strings.Join(lines, "\r\n")
 }
 
-func (d *dashboard) actionFrame(width, height int) string {
+func (d *dashboard) actionPanel(w, height int) []string {
 	m := d.menu
 	j := d.view.Jobs[m.id]
-	if m.log != nil {
-		return d.logFrame(width, height)
-	}
-	w := min(width, 94)
 	inner := w - 4
 	wide := inner >= 65
 	state, name := "missing", m.id
@@ -321,11 +340,11 @@ func (d *dashboard) actionFrame(width, height int) string {
 		name = j.Spec.Name
 	}
 	title := "Job actions"
-	if inner >= 30 && name != m.id {
+	if inner >= 28 && name != m.id {
 		title += "  ·  " + shortID(d.view.Jobs, m.id)
 	}
 	head := d.paint(teal, cell(name, inner))
-	if inner >= 30 {
+	if inner >= 28 {
 		head = d.paint(teal, cell(name, inner-15)) + d.paint(jobStyle(state), rightCell(state, 15))
 	}
 	rows := []string{head}
@@ -360,7 +379,7 @@ func (d *dashboard) actionFrame(width, height int) string {
 		}
 		var row string
 		if wide {
-			row = prefix + cell(o.label, 21) + cell(o.key, 3) + rightCell(value, 9) + "   " + cell(help, inner-38)
+			row = prefix + cell(o.label, 19) + cell(o.key, 2) + rightCell(value, 9) + "  " + cell(help, inner-34)
 		} else {
 			space := min(9, max(4, inner-21))
 			if value == "" {
@@ -437,7 +456,7 @@ func (d *dashboard) actionFrame(width, height int) string {
 		}
 	}
 	rows = append(rows, d.paint(teal, cell(footer, inner)))
-	return centerPanel(d.panel(w, title, "", rows, memoryGroup{}), width, height, w)
+	return d.panel(w, title, "", rows, memoryGroup{})
 }
 
 // Wrap the short hints at word boundaries. A single long identifier

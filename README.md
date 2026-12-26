@@ -122,6 +122,34 @@ and detected model names. To manage only particular devices, set
 optional `labels`. Physical capacity and model still come from the driver.
 An explicit subset must be present in full.
 
+## Edit a compute node
+
+Use **Nodes → Enter** in the dashboard or run the following commands with
+operator credentials. Replace `local` with the selected node ID. The global
+`--node` flag selects the API endpoint, which can be an entry node.
+
+```sh
+gdac node local
+gdac node local sharing on
+gdac node local backfill off
+gdac node local auto-transfer off
+gdac node local labels "training,local"
+```
+
+The operator can change settings on an online compute node. Each edit
+overrides that field in the replicated state and survives restarts. Fields
+without overrides keep their local configuration. Upgrade all daemons before
+using node edits. Older daemons can discard overrides when writing state.
+
+- **Sharing** allows concurrent jobs subject to capacity and exclusivity.
+  GDAC refuses to disable it while existing allocations need concurrency.
+- **Backfill** lets smaller runnable jobs pass a waiting job.
+- **Auto-transfer** allows the node to receive new automatic package copies.
+  Jobs still need `--auto-transfer`. Copies already underway continue.
+- **Labels** replaces the node label list. Pass `""` to clear it. GDAC
+  protects labels needed by assigned or paused jobs. GPU labels, device
+  selection and node identity remain in the deployment configuration.
+
 ## Work with packages
 
 Node paths are local to the server selected by `--node`. By default, create
@@ -167,7 +195,7 @@ snapshot. The dashboard never schedules work locally.
 | Tab / Shift+Tab | Cycle through the views |
 | o | Open Overview or return to the last list |
 | g / n / a | In desktop Overview, focus GPUs, Nodes or Allocations |
-| Enter | Open Job actions in Jobs, or expand and restore the focused Overview panel |
+| Enter | Open actions for the selected job or node, or expand and restore the focused Overview panel |
 | ↑ / ↓ or k / j | Move the selection or scroll Overview |
 | l / → | Inspect the selected job or node. Press l again to close |
 | h / ← / Esc | Close details or return from Overview. Esc restores an expanded panel first |
@@ -182,6 +210,11 @@ snapshot. The dashboard never schedules work locally.
 | c | Request cancellation after typing yes |
 | Esc | Dismiss a prompt |
 | q / Ctrl+C | Quit from the dashboard without stopping the daemon. In menus, q backs out and Ctrl+C quits |
+
+Action menus overlay the live list and inspector. Esc returns to the
+previous view. Press Enter in **Node actions** to switch a setting, or
+choose **Labels** to edit a comma-separated list. Ctrl+U clears the input.
+Press Enter to save or Esc to discard. See [node settings](#edit-a-compute-node).
 
 **Job actions** stays attached to the original job ID when the list
 reorders. Use the arrow keys or j/k and press Enter to choose. Changing
