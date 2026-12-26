@@ -30,3 +30,43 @@ claim from resuming or yielding. The snapshot carries resolved permissions
 (`can_preempt`, `can_yield`), both false when omitted. Live job policy is
 resolved before scheduling. Use `--json` for the full target graph and
 attempt IDs. A simulated plan does not grant permission to start a process.
+
+## Run a private development node
+
+Use Linux with unprivileged user namespaces, Bubblewrap (`bwrap`) and
+`/bin/sh`. Pick a **new** directory for the deployment. The virtual device
+is a scheduling budget for testing. Commands still run on the host CPU.
+
+```sh
+go build -o bin/ ./cmd/...
+bin/gdac init --dir "$HOME/gdac-demo" --virtual 16GiB
+bin/gdacd --dir "$HOME/gdac-demo/nodes/local"
+```
+
+In another terminal, from the repository root:
+
+```sh
+export GDAC_HOME="$HOME/gdac-demo/client"
+bin/gdac status
+bin/gdac check examples/job.toml
+bin/gdac --request-id first-demo submit examples/job.toml
+bin/gdac status job-1
+bin/gdac logs job-1
+```
+
+While the example is running, try `bin/gdac pause job-1`, then wait for
+`paused` and run `bin/gdac resume job-1`. The resumed attempt can read the
+original output. Use `bin/gdac --json status job-1` for individual commands
+and their outcomes. The output directory for this example is
+`$HOME/gdac-demo/nodes/local/work/outputs/job-1`.
+
+Stop the daemon with Ctrl+C. Restart it manually using the same directory.
+Quitting the daemon does not cancel jobs. Use `cancel JOB` to request the
+configured cooperative stop, or `kill JOB` to explicitly force a stop.
+A suspended job may need to resume before cancellation.
+
+The default loopback deployment uses ports 9870–9872. The new directory
+contains administrator credentials in `client/`, private node credentials
+under `nodes/` and signing keys under `offline/`. Keep these directories out
+of source control and job inputs. Anyone with the client key can run commands.
+Use disposable test data while development continues.

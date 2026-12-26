@@ -1,0 +1,113 @@
+// Package resources takes node-local measurements. No system query is made
+// by the pure scheduler. Missing data cannot authorize a dispatch.
+package resources
+
+import (
+	"context"
+	"encoding/csv"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"slices"
+	"strconv"
+	"strings"
+
+	"gdac/internal/domain"
+	"gdac/internal/scheduler"
+)
+
+func memory(data string) (domain.Bytes, domain.Bytes, error) {
+	var total, avail domain.Bytes
+	for line := range strings.SplitSeq(data, "\n") {
+		f := strings.Fields(line)
+		if len(f) != 3 || f[2] != "kB" {
+			continue
+		}
+		n, err := strconv.ParseUint(f[1], 10, 50)
+		if err != nil {
+			continue
+		}
+		switch f[0] {
+		case "MemTotal:":
+			total = domain.Bytes(n) * domain.KiB
+		case "MemAvailable:":
+			avail = domain.Bytes(n) * domain.KiB
+		}
+	}
+	if total <= 0 || avail <= 0 || avail > total {
+		return 0, 0, errors.New("unverified host memory")
+	}
+	return total, avail, nil
+}
+
+func parseCards(data string) ([]domain.GPU, map[string]domain.Bytes, error) {
+	r := csv.NewReader(strings.NewReader(data))
+	r.TrimLeadingSpace = true
+	r.FieldsPerRecord = 4
+	var cards []domain.GPU
+	used := map[string]domain.Bytes{}
+	for {
+		row, err := r.Read()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return nil, nil, err
+		}
+		uuid, model := row[0], row[1]
+		total, err1 := strconv.ParseUint(row[2], 10, 40)
+		free, err2 := strconv.ParseUint(row[3], 10, 40)
+		_, exists := used[uuid]
+		if exists || !strings.HasPrefix(uuid, "GPU-") || model == "" || total == 0 || err1 != nil || err2 != nil || free > total {
+			return nil, nil, errors.New("unverified NVIDIA device or memory")
+		}
+		cards = append(cards, domain.GPU{UUID: uuid, Vendor: "nvidia", Model: model, VRAM: domain.Bytes(total) * domain.MiB})
+		used[uuid] = domain.Bytes(total-free) * domain.MiB
+	}
+	if len(cards) == 0 {
+		return nil, nil, errors.New("no GPU detected")
+	}
+	return cards, used, nil
+}
+
+// Discover uses the driver utility, keeping the daemon and the reaper
+// independent of link-time CUDA libraries. Configured IDs restrict enrollment.
+func Discover(ctx context.Context, config scheduler.Node) (scheduler.Node, error) {
+	mem, err := os.ReadFile("/proc/meminfo")
+	if err != nil {
+		return config, err
+	}
+	total, avail, err := memory(string(mem))
+	if err != nil {
+		return config, err
+	}
+	out, err := exec.CommandContext(ctx, "nvidia-smi", "--query-gpu=uuid,name,memory.total,memory.free", "--format=csv,noheader,nounits").Output()
+	if err != nil {
+		return config, fmt.Errorf("GPU sample failed: %w", err)
+	}
+	cards, used, err := parseCards(string(out))
+	if err != nil {
+		return config, err
+	}
+	config.RAM = total
+	config.External = scheduler.Usage{RAM: total - avail, VRAM: map[string]domain.Bytes{}}
+	want := config.GPUs
+	config.GPUs = nil
+	for _, c := range cards {
+		if len(want) > 0 {
+			at := slices.IndexFunc(want, func(x domain.GPU) bool { return x.UUID == c.UUID })
+			if at < 0 {
+				continue
+			}
+			c.Name, c.Labels = want[at].Name, want[at].Labels
+		}
+		config.GPUs = append(config.GPUs, c)
+		config.External.VRAM[c.UUID] = used[c.UUID]
+	}
+	if len(want) > 0 && len(config.GPUs) != len(want) {
+		return config, errors.New("configured GPU UUID missing")
+	}
+	return config, nil
+}

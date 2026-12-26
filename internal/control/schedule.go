@@ -12,6 +12,7 @@ import (
 // Facts are published with an expiring lease. The executor can only pick up
 // fresh grants bearing its current process identity.
 type Facts struct {
+	SampledAt int64 `json:"sampled_at"`
 	Session  string                 `json:"session"`
 	Hardware scheduler.Node         `json:"hardware"`
 	Prepared map[string]Preparation `json:"prepared,omitempty"`

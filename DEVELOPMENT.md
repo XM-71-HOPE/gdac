@@ -7,11 +7,11 @@ describe the target.
 | Area | Status |
 | --- | --- |
 | Scheduling and resource graph | Weighted peak tested against all legal return orders on 254,253 small cases. Release preserves waits in T34 and T36. Offline planner and CLI tested on recovery, multidimensional commitments, priority and GPU matching (T18, T24, T29, T31–36, T38–49, T55–56, T63 scheduling cases). No runtime or cluster in these tests. |
-| Job lifecycle, dependencies and command grants | TOML spec validation, request deduplication, deterministic transitions and leader reconciliation tested with synthetic executor evidence. Includes T01, T03, T04, T15, T20–21, T50–54, T58, T60, T64, T66–67 paths. Process integration remains separate. |
-| Replicated state, authenticated node communication and failover | A three-member embedded etcd test with TLS and an entry-only client checks election, stale term and stale snapshot rejection, persistence of a simulated grant and minority loss of quorum. This exercises the store in one process. Daemon and workload failover tests still pending. |
+| Job lifecycle, dependencies and command grants | TOML spec validation, request deduplication, deterministic transitions and leader reconciliation tested with synthetic executor evidence. Includes T01, T03, T04, T15, T20–21, T50–54, T58, T60, T64, T66–67 paths. CLI integration covers check, deduplicated submit, pause, resume, finalize, logs and node recovery. |
+| Replicated state, authenticated node communication and failover | A three-member embedded etcd test with TLS and an entry-only client checks election, stale term and stale snapshot rejection, persistence of a simulated grant and minority loss of quorum. Separate three-daemon integration test T65 kills the leader, waits for takeover, lets a real shell exit and restarts the original daemon. One launch and authorized finalize verified on loopback with virtual GPU budgets. |
 | Execution and supervision | Real Bubblewrap commands, duplicate delivery, explicit termination, adopted descendants, read-only inputs and uv instance reuse across attempts passed on Linux. Docker adapter unverified against a live engine. |
 | Package transfer, cleanup and isolated environments | Planned |
-| Terminal client and operations guide | Planned |
+| Terminal client and operations guide | CLI and single-node guide available. TUI and additional operations in progress. |
 
 ## Replicated state
 

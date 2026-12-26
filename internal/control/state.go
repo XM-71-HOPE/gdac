@@ -97,6 +97,7 @@ func (a *Attempt) Commands() []*Command {
 }
 
 type Job struct {
+	Generation uint64 `json:"generation,omitempty"`
 	ID   string      `json:"id"`
 	Spec domain.Spec `json:"spec"`
 	domain.Rank
@@ -267,6 +268,7 @@ func (j *Job) change(a Action) error {
 			return errors.New("no rejected preparations to retry")
 		}
 		j.Rejected = nil
+		j.Generation++
 		j.Problem = ""
 	case "retry-cancel":
 		if j.Intent != Cancel || t == nil || !t.StopFailed || t.Stop() == nil || t.Stop().Reason != "cancel" || t.Main.Phase != Running || t.Uncertain != "" || t.Kill {

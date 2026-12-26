@@ -1,0 +1,204 @@
+package daemon
+
+import (
+	"bytes"
+	"context"
+	"crypto/tls"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log"
+	"net"
+	"net/http"
+	"os"
+	"path/filepath"
+	"time"
+
+	"gdac/internal/cluster"
+	"gdac/internal/config"
+	"gdac/internal/control"
+	"gdac/internal/executor"
+	"gdac/internal/identity"
+	"gdac/internal/local"
+	"gdac/internal/runtime"
+	"golang.org/x/sys/unix"
+)
+
+type server struct {
+	dir       string
+	cfg       config.Node
+	db        *cluster.Store
+	session   *cluster.Session
+	executor  executor.Executor
+	preparing map[string]control.Preparation
+	completed chan prepared
+	facts     control.Facts
+}
+
+func Serve(ctx context.Context, root string) error {
+	dir, err := filepath.Abs(root)
+	if err != nil {
+		return err
+	}
+	var cfg config.Node
+	if err := local.Read(filepath.Join(dir, "config.json"), &cfg); err != nil {
+		return err
+	}
+	lock, err := os.OpenFile(filepath.Join(dir, "daemon.lock"), os.O_CREATE|os.O_RDWR, 0600)
+	if err != nil {
+		return err
+	}
+	defer lock.Close()
+	if err := unix.Flock(int(lock.Fd()), unix.LOCK_EX|unix.LOCK_NB); err != nil {
+		return errors.New("a daemon already owns this node directory")
+	}
+	tlsConfig, err := identity.In(filepath.Join(dir, "api")).TLS()
+	if err != nil {
+		return err
+	}
+	if tlsConfig.Certificates[0].Leaf.Subject.CommonName != "node-"+cfg.ID {
+		return errors.New("node API identity mismatch")
+	}
+	db, err := cluster.Open(cfg.Cluster(dir))
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+	if db.Voter() == cfg.EntryOnly {
+		return errors.New("node role disagrees with voter list")
+	}
+	ex := executor.Executor{Backend: runtime.Backend{Root: filepath.Join(dir, "work"), Node: cfg.ID}}
+	for ctx.Err() == nil {
+		instanceCtx, stop := context.WithCancel(ctx)
+		s := &server{cfg: cfg, dir: dir, db: db, executor: ex, preparing: map[string]control.Preparation{}, completed: make(chan prepared, 64)}
+		s.executor.Session = config.ID()
+		s.executor.Inputs = s.paths
+		s.executor.Verify = s.verify
+		s.facts = control.Facts{Session: s.executor.Session, Hardware: cfg.Hardware, Prepared: map[string]control.Preparation{}}
+		s.facts.Hardware.ID = cfg.ID
+		s.facts.Hardware.Unavailable = "waiting for resource sample"
+		info, _ := json.Marshal(s.facts)
+		s.session, err = db.Register(instanceCtx, 6, info)
+		if err != nil {
+			stop()
+			if ctx.Err() != nil {
+				return nil
+			}
+			log.Printf("registration: %s", err)
+			select {
+			case <-ctx.Done():
+				return nil
+			case <-time.After(time.Second):
+			}
+			continue
+		}
+		err = s.loop(instanceCtx, tlsConfig)
+		stop()
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (s *server) loop(ctx context.Context, cert *tls.Config) error {
+	listener, err := net.Listen("tcp", s.cfg.Address(0))
+	if err != nil {
+		return err
+	}
+	api := &http.Server{Handler: s.routes(), TLSConfig: cert, ReadHeaderTimeout: 5 * time.Second, IdleTimeout: 30 * time.Second}
+	defer api.Close()
+	failed := make(chan error, 1)
+	go func() { failed <- api.Serve(tls.NewListener(listener, cert)) }()
+	log.Printf("node %s listening on %s (voter=%t)", s.cfg.ID, listener.Addr(), s.db.Voter())
+	ticker := time.NewTicker(180 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-s.session.Done():
+			return nil
+		case err := <-failed:
+			return err
+		case <-ticker.C:
+			if err := s.tick(ctx); err != nil && !errors.Is(err, cluster.ErrConflict) && ctx.Err() == nil {
+				log.Printf("node %s: %v", s.cfg.ID, err)
+			}
+		}
+	}
+}
+
+func fleet(v cluster.View) (control.Fleet, error) {
+	f := control.Fleet{}
+	for id, p := range v.Active {
+		var n control.Facts
+		if err := json.Unmarshal(p.Data, &n); err != nil {
+			return nil, err
+		}
+		if n.Hardware.ID != id || n.Session == "" {
+			return nil, fmt.Errorf("invalid registration for %s", id)
+		}
+		if age := time.Now().UnixMilli() - n.SampledAt; age > 6000 || age < -6000 {
+			n.Hardware.Unavailable = "stale resource sample"
+		}
+		f[id] = n
+	}
+	return f, nil
+}
+
+func (s *server) tick(parent context.Context) error {
+	ctx, cancel := context.WithTimeout(parent, 4*time.Second)
+	defer cancel()
+	v, err := s.db.Read(ctx)
+	if err != nil {
+		return err
+	}
+	if v.Leader == "" && s.db.Voter() {
+		_, err := s.session.Campaign(ctx)
+		return err
+	}
+	st, err := control.Decode(v.State)
+	if err != nil {
+		return err
+	}
+	f, err := fleet(v)
+	if err != nil {
+		return err
+	}
+	if f[s.cfg.ID].Session != s.executor.Session {
+		return cluster.ErrNoSession
+	}
+	if s.db.Voter() {
+		s.updateFacts(parent, st)
+		info, err := json.Marshal(s.facts)
+		if err != nil {
+			return err
+		}
+		if !bytes.Equal(info, v.Active[s.cfg.ID].Data) {
+			if err := s.session.Publish(ctx, info); err != nil {
+				return err
+			}
+			return nil
+		}
+		if err := s.executor.Step(st); err != nil {
+			return err
+		}
+	}
+	if v.Leader == s.cfg.ID {
+		if err := st.Reconcile(f); err != nil {
+			return err
+		}
+	}
+	data, err := json.Marshal(st)
+	if err != nil {
+		return err
+	}
+	if bytes.Equal(data, v.State) {
+		return nil
+	}
+	if v.Leader == s.cfg.ID {
+		return s.session.Commit(ctx, v, data)
+	}
+	return s.session.Record(ctx, v, data)
+}

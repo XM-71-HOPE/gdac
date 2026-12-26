@@ -1,0 +1,251 @@
+// Package integration builds both programs and exercises actual daemon
+// processes on loopback. All jobs use virtual hardware and real Linux shells.
+package integration
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"gdac/internal/api"
+	"gdac/internal/config"
+	"gdac/internal/control"
+	"gdac/internal/domain"
+	"gdac/internal/scheduler"
+)
+
+type rig struct {
+	t      *testing.T
+	dir    string
+	client *api.Client
+	procs  map[string]*exec.Cmd
+}
+
+func ports(t *testing.T, n int) []int {
+	t.Helper()
+	var open []net.Listener
+	defer func() {
+		for _, l := range open {
+			l.Close()
+		}
+	}()
+	var out []int
+	for len(out) < n {
+		l, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		open = append(open, l)
+		p := l.Addr().(*net.TCPAddr).Port
+		for i := 1; i <= 2; i++ {
+			next, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", p+i))
+			if err != nil {
+				break
+			}
+			open = append(open, next)
+			if i == 2 {
+				out = append(out, p)
+			}
+		}
+	}
+	return out
+}
+
+func newRig(t *testing.T, size int) *rig {
+	t.Helper()
+	if testing.Short() {
+		t.Skip("needs loopback listeners and Linux namespaces")
+	}
+	if _, err := exec.LookPath("bwrap"); err != nil {
+		t.Skip("bubblewrap required")
+	}
+	r := &rig{t: t, dir: t.TempDir(), procs: map[string]*exec.Cmd{}}
+	build := exec.Command("go", "build", "-o", r.dir+"/", "../cmd/gdac", "../cmd/gdacd")
+	if out, err := build.CombinedOutput(); err != nil {
+		t.Fatalf("build: %v %s", err, out)
+	}
+	t.Cleanup(func() {
+		for id := range r.procs {
+			r.stop(id)
+		}
+		if t.Failed() {
+			files, _ := filepath.Glob(r.dir + "/*.log")
+			for _, file := range files {
+				b, _ := os.ReadFile(file)
+				t.Log(string(b[max(0, len(b)-1600):]))
+			}
+		}
+	})
+	var nodes []config.Machine
+	for i, p := range ports(t, size) {
+		id := fmt.Sprintf("n%d", i)
+		nodes = append(nodes, config.Machine{ID: id, Host: "127.0.0.1", Port: p, Virtual: true, Hardware: scheduler.Node{RAM: 64 * domain.GiB, Concurrent: true, GPUs: []domain.GPU{{UUID: "virtual-0", Name: "gpu0", VRAM: 16 * domain.GiB}}}})
+	}
+	b, _ := json.Marshal(nodes)
+	r.file("machines.json", string(b))
+	r.cli("init", "--dir", r.dir+"/deployment", "--topology", r.dir+"/machines.json")
+	var err error
+	r.client, err = api.Open(r.dir + "/deployment/client")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, n := range nodes {
+		r.start(n.ID)
+	}
+	r.wait(nodes[0].ID, func(s api.Status) bool { return s.Leader != "" && len(s.Fleet) == size })
+	return r
+}
+
+func (r *rig) file(name, content string) string {
+	path := filepath.Join(r.dir, name)
+	if err := os.WriteFile(path, []byte(content), 0600); err != nil {
+		r.t.Fatal(err)
+	}
+	return path
+}
+func (r *rig) start(id string) {
+	cmd := exec.Command(r.dir+"/gdacd", "--dir", r.dir+"/deployment/nodes/"+id)
+	f, err := os.OpenFile(r.dir+"/"+id+".log", os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0600)
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	defer f.Close()
+	cmd.Stdout, cmd.Stderr = f, f
+	if err := cmd.Start(); err != nil {
+		r.t.Fatal(err)
+	}
+	r.procs[id] = cmd
+}
+func (r *rig) stop(id string) {
+	cmd := r.procs[id]
+	if cmd == nil {
+		return
+	}
+	_ = cmd.Process.Kill()
+	_ = cmd.Wait()
+	delete(r.procs, id)
+}
+func (r *rig) cli(args ...string) string {
+	r.t.Helper()
+	cmd := exec.Command(r.dir+"/gdac", args...)
+	cmd.Env = append(os.Environ(), "GDAC_HOME="+r.dir+"/deployment/client")
+	b, err := cmd.CombinedOutput()
+	if err != nil {
+		r.t.Fatalf("%v: %v %s", args, err, b)
+	}
+	return string(b)
+}
+func (r *rig) wait(node string, check func(api.Status) bool) api.Status {
+	r.t.Helper()
+	ctx, cancel := context.WithTimeout(r.t.Context(), 30*time.Second)
+	defer cancel()
+	var last api.Status
+	var lastErr error
+	for ctx.Err() == nil {
+		short, stop := context.WithTimeout(ctx, 2*time.Second)
+		var s api.Status
+		lastErr = r.client.Call(short, node, "/v1/status", nil, &s)
+		stop()
+		if lastErr == nil {
+			last = s
+			if check(s) {
+				return s
+			}
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	b, _ := json.Marshal(last)
+	r.t.Fatalf("condition timed out: %v %.4800s", lastErr, b)
+	return last
+}
+
+func TestSubmitPauseResumeFinalize(t *testing.T) {
+	r := newRig(t, 1)
+	file := r.file("job.toml", `name="cycle"
+[requires]
+ram="1 GiB"
+[requires.gpu]
+vram="12 GiB"
+[commands]
+start="echo start; for i in $(seq 600); do test -f tmp/stop && break; sleep 0.05; done; echo step >outputs/checkpoint"
+interrupt="echo $GDAC_INTERRUPT_REASON; touch tmp/stop"
+resume="test ! -f tmp/stop && test -f outputs/checkpoint && echo resumed"
+finalize="echo done >outputs/final"
+`)
+	r.cli("check", file)
+	if st := r.wait("n0", func(s api.Status) bool { return true }); len(st.Jobs) != 0 {
+		t.Fatal("check submitted a job")
+	}
+	for range 2 {
+		if !strings.Contains(r.cli("--request-id", "same", "submit", file), "job-1") {
+			t.Fatal("request not deduplicated")
+		}
+	}
+	r.wait("n0", func(s api.Status) bool { return s.Jobs["job-1"].Status() == "running" })
+	r.cli("pause", "job-1")
+	r.wait("n0", func(s api.Status) bool { j := s.Jobs["job-1"]; return j.Status() == "paused" && j.Allocation == nil })
+	r.cli("resume", "job-1")
+	st := r.wait("n0", func(s api.Status) bool {
+		j := s.Jobs["job-1"]
+		return j.Result == control.Succeeded && j.Allocation == nil
+	})
+	j := st.Jobs["job-1"]
+	if len(j.Attempts) != 2 || !j.Latest().Finalize.OK() || len(st.Jobs) != 1 {
+		t.Fatal(j)
+	}
+	if got := r.cli("logs", "job-1"); got != "resumed\n" {
+		t.Fatal(got)
+	}
+}
+
+func TestLeaderCrashWithRealCommandT10T65(t *testing.T) {
+	r := newRig(t, 3)
+	st := r.wait("n0", func(s api.Status) bool { return s.Leader != "" })
+	old := st.Leader
+	other := "n0"
+	if old == other {
+		other = "n1"
+	}
+	file := r.file("job.toml", fmt.Sprintf(`name="keep-running"
+[requires]
+ram="1 GiB"
+[requires.node]
+id="%s"
+[requires.gpu]
+vram="8 GiB"
+[commands]
+start="echo started >> outputs/launches; for i in $(seq 1200); do test -f outputs/finish && break; sleep 0.05; done; cat outputs/launches"
+finalize="echo finalized > outputs/final"
+`, old))
+	r.cli("submit", file)
+	r.wait(other, func(s api.Status) bool { j := s.Jobs["job-1"]; return j != nil && j.Status() == "running" })
+	r.stop(old)
+	st = r.wait(other, func(s api.Status) bool { return s.Leader != "" && s.Leader != old && len(s.Fleet) == 2 })
+	if len(st.Jobs["job-1"].Attempts) != 1 {
+		t.Fatal("unexpected relaunch")
+	}
+	path := r.dir + "/deployment/nodes/" + old + "/work/outputs/job-1/"
+	if err := os.WriteFile(path+"finish", nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(500 * time.Millisecond)
+	if _, err := os.Stat(path + "final"); !os.IsNotExist(err) {
+		t.Fatal("unapproved finalize")
+	}
+	r.start(old)
+	st = r.wait(other, func(s api.Status) bool {
+		j := s.Jobs["job-1"]
+		return j.Result == control.Succeeded && j.Allocation == nil
+	})
+	launches, err := os.ReadFile(path + "launches")
+	if err != nil || string(launches) != "started\n" || len(st.Jobs["job-1"].Attempts) != 1 {
+		t.Fatalf("launch count: %s %v", launches, err)
+	}
+}

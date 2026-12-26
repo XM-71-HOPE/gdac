@@ -1,0 +1,22 @@
+name = "smoke-test"
+priority = 2
+
+[requires]
+ram = "1 GiB"
+
+[requires.gpu]
+vram = "1 GiB"
+
+[commands]
+start = """
+echo "Running on $GDAC_NODE_ID"
+echo "first attempt" > outputs/history
+for i in $(seq 30); do
+  test -e tmp/stop && break
+  echo "$i" > outputs/step
+  sleep 1
+done
+"""
+interrupt = "touch tmp/stop"
+resume = "echo resumed >> outputs/history && cat outputs/step"
+finalize = "echo complete >> outputs/history"

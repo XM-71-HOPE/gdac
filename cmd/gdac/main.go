@@ -16,7 +16,15 @@ import (
 
 const help = `GDAC Dispatches All Compute
 
-Usage: gdac <command> [options]
+Usage: gdac [--dir CLIENT_DIR] [--node NODE] [--json] <command> [options]
+
+  init    Create a private deployment (--dir NEW_DIR)
+  submit  Submit a TOML job [--auto-transfer] [--require JOB:EVENT]
+  check   Validate a job without submitting or running it
+  status  Show current jobs, nodes and waiting reasons
+  logs    Read command output by job ID
+  pause, resume, cancel, retry-cancel, kill, retry    Control a job
+  priority, can-preempt, preemptible                  Change policy
 
   plan    Simulate one scheduling round from a JSON snapshot
   help    Show this help
@@ -37,10 +45,12 @@ func run(args []string, in io.Reader, out io.Writer) error {
 	case "help", "--help", "-h":
 		_, err := fmt.Fprint(out, help)
 		return err
+	case "init":
+		return initialize(args[1:], out)
 	case "plan":
 		return simulate(args[1:], in, out)
 	default:
-		return fmt.Errorf("unknown command %q. See gdac help", args[0])
+		return remote(args, out)
 	}
 }
 
