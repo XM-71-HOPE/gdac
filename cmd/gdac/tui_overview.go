@@ -159,7 +159,7 @@ func (d *dashboard) fleetSummary() fleetSummary {
 					busy = usage(g)
 				}
 				fleet.cards = append(fleet.cards, cardReading{
-					node: id, model: cmp.Or(g.Model, g.Name, g.UUID), number: i + 1,
+					node: id, model: cmp.Or(g.Model, g.Name, g.UUID), number: i,
 					sample: item.sample, memory: mem, busy: busy, history: d.history[cardKey{id, g.UUID}],
 				})
 			}
@@ -190,17 +190,15 @@ func (d *dashboard) fleetSummary() fleetSummary {
 func (d *dashboard) overview(width, height int) string {
 	fleet := d.fleetSummary()
 	lines := d.heading(width, 0, 0)
-	var body []string
-	if width >= 77 && height >= 20 {
+	d.panels.tiled = width >= 77 && height >= 20
+	if d.panels.tiled {
 		lines = append(lines, d.fleetPanels(width, fleet)...)
-		d.page = height - len(lines) - 1
-		body = d.devicePanels(width, d.page, fleet)
-	} else {
-		head, rows := d.compactResources(width, fleet)
-		lines = append(lines, head...)
-		d.page = height - len(lines) - 1
-		body = rows
+		lines = append(lines, d.devicePanels(width, height-len(lines)-1, fleet)...)
+		return strings.Join(append(lines, d.panelKeys(width)), "\r\n")
 	}
+	head, body := d.compactResources(width, fleet)
+	lines = append(lines, head...)
+	d.page = height - len(lines) - 1
 	last := max(0, len(body)-d.page)
 	d.overviewTop = min(d.overviewTop, last)
 	lines = append(lines, body[d.overviewTop:min(d.overviewTop+d.page, len(body))]...)

@@ -50,20 +50,6 @@ func centered(value string, size int) string {
 	return cell(strings.Repeat(" ", (size-uniseg.StringWidth(value))/2)+value, size)
 }
 
-// Color the empty space too, so neither a transparent terminal nor a light
-// theme changes the contrast between a label and its value. Each changed
-// row can be repainted in isolation without styling the caller's shell.
-func (d *dashboard) frame(width, height int) string {
-	output := d.render(width, height)
-	if !d.color {
-		return output
-	}
-	const base = "\x1b[" + canvas + "m"
-	const reset = "\x1b[0m"
-	output = strings.ReplaceAll(output, reset, base)
-	return base + strings.ReplaceAll(output, "\r\n", reset+"\r\n"+base) + reset
-}
-
 func priority(p domain.Priority) string {
 	value, _ := p.MarshalJSON()
 	return strings.Trim(string(value), "\"")
@@ -396,7 +382,7 @@ func (d *dashboard) heading(width, index, total int) []string {
 	return []string{header, d.paint(style, cell(info, width))}
 }
 
-func (d *dashboard) render(width, height int) string {
+func (d *dashboard) frame(width, height int) string {
 	width-- // Leave the wrap column unused, even in a full-width highlight.
 	if width < 23 || height < 12 {
 		return cell("Need 24×12 · q quit", max(1, width))

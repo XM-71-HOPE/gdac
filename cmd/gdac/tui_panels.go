@@ -179,7 +179,7 @@ func (d *dashboard) plot(s samples, width, height int) []string {
 	return out
 }
 
-func (d *dashboard) gpuPanel(width int, c cardReading) []string {
+func (d *dashboard) gpuPanel(width, height int, c cardReading) []string {
 	left := tableColumns(width).dispatchWidth() - 3
 	right := width - 4 - left - 3
 	metric := "GPU utilization"
@@ -203,6 +203,9 @@ func (d *dashboard) gpuPanel(width int, c cardReading) []string {
 		field("Plan peak", unit(peak), blue),
 		field("Capacity", unit(total), bright),
 		field("Sample", c.sample, ""),
+	}
+	for len(data) < height-2 {
+		data = append(data, strings.Repeat(" ", left))
 	}
 	plot := d.plot(c.history, right, len(data)-1)
 	end := "now"
@@ -260,7 +263,7 @@ func (d *dashboard) nodeMeter(size int, m memoryReading) string {
 	return groupGap + d.meter(share, size-len(groupGap)-8, green) + rightCell(share.text(), 8)
 }
 
-func (d *dashboard) nodePanel(w int, f fleetSummary) []string {
+func (d *dashboard) nodePanel(w int, f fleetSummary, v tableWindow) []string {
 	inner := w - 4
 	grid := tableColumns(w)
 	timeWidth := 0
@@ -278,7 +281,12 @@ func (d *dashboard) nodePanel(w int, f fleetSummary) []string {
 		metric = rightCell("RAM %", meterWidth)
 	}
 	rows := []string{d.paint(columnHead, row("NODE", "ROLE", "STATE", "GPUs", "RAM", "TOTAL", "PLAN PEAK", cell(metric, meterWidth), "SAMPLE"))}
-	for _, n := range f.nodes {
+	for _, n := range f.nodes[v.top:v.end()] {
+		if n.reason != "" {
+			prefix := cell(n.id, firstColumn-1) + " " + cell(n.role, grid.second) + cell(n.state, stateColumn)
+			rows = append(rows, prefix+d.paint(amber, cell("  "+n.reason, inner-firstColumn-grid.second-stateColumn)))
+			continue
+		}
 		used, total, peak := n.host.values()
 		count, sample := "—", "—"
 		if n.state == "ready" {
@@ -291,51 +299,34 @@ func (d *dashboard) nodePanel(w int, f fleetSummary) []string {
 			meter = rightCell(n.host.livePercent(), meterWidth)
 		}
 		rows = append(rows, row(n.id, n.role, n.state, count, used, total, peak, meter, sample))
-		if n.reason != "" {
-			rows = append(rows, d.paint(amber, cell("  "+n.reason, inner)))
-		}
 	}
 	if len(f.nodes) == 0 {
 		rows = append(rows, d.paint(dim, cell("Waiting for registered nodes", inner)))
 	}
-	return d.panel(w, "Nodes", fmt.Sprintf("%d ready", f.ready), rows, grid.memoryGroup(w))
+	return d.tablePanel(w, "Nodes", fmt.Sprintf("%d ready", f.ready), rows, grid.memoryGroup(w), v)
 }
 
-func (d *dashboard) allocationPanel(w, minHeight int, f fleetSummary) []string {
+func (d *dashboard) allocationPanel(w int, f fleetSummary, v tableWindow) []string {
 	inner := w - 4
 	g := tableColumns(w)
 	row := func(name, host, state, gpus, vram, ram, step string) string {
 		return cell(name, firstColumn-1) + " " + cell(host, g.second-1) + " " + cell(state, stateColumn) + rightCell(gpus, countColumn) + rightCell(vram, memoryColumn) + rightCell(ram, memoryColumn) + groupGap + cell(step, g.tail+peakColumn-len(groupGap))
 	}
 	rows := []string{d.paint(columnHead, row("JOB", "NODE", "STATE", "GPUs", "VRAM", "RAM", "PROGRESS"))}
-	for _, c := range f.claims {
+	for _, c := range f.claims[v.top:v.end()] {
 		rows = append(rows, row(c.name, c.node, c.state, fmt.Sprint(c.cards), gib(c.vram), gib(c.ram), c.progress))
 	}
-	for len(rows) < max(2, minHeight-2) {
-		rows = append(rows, strings.Repeat(" ", inner))
-	}
 	if len(f.claims) == 0 {
-		rows[len(rows)/2] = d.paint(dim, centered("No active allocations", inner))
+		rows = append(rows, d.paint(dim, centered("No active allocations", inner)))
 	}
 	group := g.memoryGroup(w)
 	group.width = 2 * memoryColumn // Only VRAM and RAM belong to this group.
-	return d.panel(w, "Allocations", fmt.Sprintf("%d running   %d queued", f.running, f.queued), rows, group)
-}
-
-func (d *dashboard) devicePanels(w, height int, f fleetSummary) []string {
-	var rows []string
-	if len(f.cards) == 1 {
-		rows = d.gpuPanel(w, f.cards[0])
-	} else if len(f.cards) > 1 {
-		rows = d.gpuTable(w, f.cards)
-	}
-	rows = append(rows, d.nodePanel(w, f)...)
-	return append(rows, d.allocationPanel(w, height-len(rows), f)...)
+	return d.tablePanel(w, "Allocations", fmt.Sprintf("%d running   %d queued", f.running, f.queued), rows, group, v)
 }
 
 // A shared table keeps multiple devices comparable without a full chart
 // per card. The rightmost sample is the newest observation.
-func (d *dashboard) gpuTable(w int, cards []cardReading) []string {
+func (d *dashboard) gpuTable(w int, cards []cardReading, v tableWindow) []string {
 	grid := tableColumns(w)
 	node, model, history := firstColumn, grid.second+stateColumn-4, grid.tail
 	row := func(host, id, name, busy, used, total, peak, trend string) string {
@@ -350,7 +341,10 @@ func (d *dashboard) gpuTable(w int, cards []cardReading) []string {
 		title = "LOAD"
 	}
 	rows := []string{d.paint(columnHead, row("NODE", "#", "MODEL", "BUSY", "VRAM", "TOTAL", "PLAN PEAK", cell(gap+title, history)))}
-	for _, c := range cards {
+	if len(cards) == 0 {
+		rows = append(rows, d.paint(dim, cell("No ready GPUs", w-4)))
+	}
+	for _, c := range cards[v.top:v.end()] {
 		used, total, peak := c.memory.values()
 		spark := c.history.spark(history - len(gap))
 		style := teal
@@ -365,5 +359,9 @@ func (d *dashboard) gpuTable(w int, cards []cardReading) []string {
 		graph := d.paint(style, rightCell(spark, history))
 		rows = append(rows, row(c.node, fmt.Sprint(c.number), strings.TrimPrefix(c.model, "NVIDIA "), c.busy, used, total, peak, graph))
 	}
-	return d.panel(w, "GPUs", fmt.Sprintf("%d cards", len(cards)), rows, grid.memoryGroup(w))
+	count := fmt.Sprintf("%d cards", len(cards))
+	if len(cards) == 1 {
+		count = "1 card"
+	}
+	return d.tablePanel(w, "GPUs", count, rows, grid.memoryGroup(w), v)
 }

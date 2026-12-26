@@ -26,7 +26,6 @@ import (
 )
 
 const (
-	canvas     = "0;38;5;253;48;2;15;20;29"
 	dim        = "38;5;146"
 	edge       = "38;5;60"
 	bright     = "1;38;5;231"
@@ -61,6 +60,7 @@ type dashboard struct {
 	listCursor
 	cursors     [2]listCursor
 	overviewTop int
+	panels      overviewPanels
 	history     map[cardKey]samples
 	dispatch    dispatchWindow
 	color       bool
@@ -276,23 +276,14 @@ func (d *dashboard) input(k rune) (*control.Action, bool) {
 		return nil, false
 	}
 	if d.tab == overviewTab {
-		switch k {
-		case 27, 'h', keyLeft:
-			d.switchTab(d.previous)
-		case keyUp, 'k':
-			d.overviewTop--
-		case keyDown, 'j':
-			d.overviewTop++
-		case keyPgUp, 'u':
-			d.overviewTop -= d.page
-		case keyPgDown, 'd':
-			d.overviewTop += d.page
-		case keyHome:
-			d.overviewTop = 0
-		case keyEnd:
-			d.overviewTop = 1 << 30
+		if d.panels.tiled && d.panels.input(k) {
+			return nil, false
 		}
-		d.overviewTop = max(0, d.overviewTop)
+		if k == 27 || k == 'h' || k == keyLeft {
+			d.switchTab(d.previous)
+		} else if !d.panels.tiled {
+			d.overviewTop = scrollOffset(k, d.overviewTop, d.page)
+		}
 		return nil, false
 	}
 	switch k {

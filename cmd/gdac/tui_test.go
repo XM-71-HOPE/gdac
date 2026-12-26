@@ -546,3 +546,102 @@ func checkOverviewColumns(t *testing.T, rows []string) {
 		}
 	}
 }
+
+func TestOverviewPanelScrolling(t *testing.T) {
+	d := multiCardDashboard()
+	for _, id := range []string{"lab-a", "lab-b", "lab-c"} {
+		f := d.view.Fleet[id]
+		for len(f.Hardware.GPUs) < 8 {
+			f.Hardware.GPUs = append(f.Hardware.GPUs, domain.GPU{UUID: fmt.Sprint(len(f.Hardware.GPUs)), Model: "test card", VRAM: 16 * domain.GiB})
+		}
+		d.view.Fleet[id] = f
+	}
+	before := checkedRows(t, &d, 120, 29)
+	if !strings.Contains(before[13], "1–5 / 24") || strings.Fields(before[8])[2] != "0" {
+		t.Fatal(before[8:14])
+	}
+	d.input(keyPgDown)
+	after := checkedRows(t, &d, 120, 29)
+	if !strings.Contains(after[13], "6–10 / 24") || strings.Fields(after[11])[2] != "0" {
+		t.Fatal(after[8:14])
+	}
+	for i := range before {
+		if (i < 8 || i > 13) && before[i] != after[i] {
+			t.Fatalf("row %d moved with GPU scroll", i)
+		}
+	}
+	d.input(keyEnd)
+	end := checkedRows(t, &d, 120, 29)
+	if !strings.Contains(end[13], "20–24 / 24") || strings.Fields(end[12])[2] != "7" {
+		t.Fatal(end[8:14])
+	}
+	d.input('\r')
+	zoom := strings.Join(checkedRows(t, &d, 120, 29), "\n")
+	if !strings.Contains(zoom, "6–24 / 24") || !strings.Contains(zoom, "Dispatch") || strings.Contains(zoom, "╭ Nodes") {
+		t.Fatal(zoom)
+	}
+	d.input(27)
+	if got := checkedRows(t, &d, 120, 29); strings.Join(got, "\n") != strings.Join(end, "\n") {
+		t.Fatal("restoring lost last card")
+	}
+	d.input('n')
+	d.input(keyEnd)
+	d.input('a')
+	d.input(keyHome)
+	if d.panels.focus != claimsPanel || d.panels.windows[cardsPanel].top != 19 {
+		t.Fatal(d.panels)
+	}
+	// Rotation and a disappearing node must not leave an invalid table offset.
+	checkedRows(t, &d, 38, 32)
+	delete(d.view.Fleet, "lab-c")
+	checkedRows(t, &d, 120, 29)
+	if d.panels.windows[cardsPanel].end() != 16 {
+		t.Fatal(d.panels)
+	}
+}
+
+func TestOverviewViewportResize(t *testing.T) {
+	d := multiCardDashboard()
+	for _, k := range []rune{'g', 'a', 'n'} {
+		d.input(k)
+		for _, sz := range [][2]int{{78, 20}, {80, 24}, {96, 24}, {100, 29}, {120, 29}} {
+			d.color = true
+			checkedRows(t, &d, sz[0], sz[1])
+			d.input(k)
+			d.input(keyEnd)
+			small := checkedRows(t, &d, sz[0], sz[1])
+			d.input('\r')
+			large := checkedRows(t, &d, sz[0], sz[1])
+			if !strings.Contains(large[len(large)-1], "q quit") {
+				t.Fatal("clipped controls")
+			}
+			d.input('\r')
+			back := checkedRows(t, &d, sz[0], sz[1])
+			if strings.Join(small, "\n") != strings.Join(back, "\n") {
+				t.Fatalf("lost position on %c at %v", k, sz)
+			}
+		}
+	}
+}
+
+func TestGPUOrdinalsAndBackground(t *testing.T) {
+	d := dashboardFixture()
+	d.input('3')
+	d.color = true
+	for _, width := range []int{38, 78, 120} {
+		frame := d.frame(width, 29)
+		if !strings.Contains(frame, "GPU 0") {
+			t.Fatal("missing first GPU", width)
+		}
+		for _, code := range ansiStyle.FindAllString(frame, -1) {
+			if strings.Contains(code, "48;") && code != "\x1b["+activeTab+"m" {
+				t.Fatalf("unexpected terminal background %q", code)
+			}
+		}
+	}
+	s := detailSheet{d: &d, width: 55}
+	s.node("box")
+	if !strings.Contains(strings.Join(s.lines, "\n"), "GPU 0") {
+		t.Fatal("inspector did not start at zero")
+	}
+}

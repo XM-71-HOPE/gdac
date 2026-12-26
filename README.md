@@ -166,9 +166,11 @@ snapshot. The dashboard never schedules work locally.
 | 1 / 2 / 3 | Open Jobs, Nodes or Overview |
 | Tab / Shift+Tab | Cycle through the views |
 | o | Open Overview or return to the last list |
+| g / n / a | In desktop Overview, focus GPUs, Nodes or Allocations |
+| Enter | Expand the focused Overview panel or restore all three |
 | ↑ / ↓ or k / j | Move the selection or scroll Overview |
 | l / → | Inspect the selected job or node. Press l again to close |
-| h / ← / Esc | Close details or return from Overview |
+| h / ← / Esc | Close details or return from Overview. Esc restores an expanded panel first |
 | u / d | Scroll details up or down, or page through Overview |
 | K / J | Scroll details up or down |
 | PgUp / PgDn / Home / End | Page or jump within details or Overview |
@@ -200,8 +202,19 @@ cards have budgets without hardware measurements. If any reading is missing,
 the corresponding fleet aggregate is also unknown. Each GPU trend keeps up
 to 60 distinct samples while the client is open.
 
-The desktop overview uses a detailed chart for a single GPU and one row
-per card for multiple GPUs. The ticks around **GiB** mark the memory
+In desktop Overview, the resource summary and table headings stay in
+place. Each table scrolls independently. A range such as **1–5 / 24**
+on the bottom border counts visible rows. Press **g**, then **End**, to
+see the last cards without losing the nodes and allocations. Press **Enter**
+for a larger view. A single GPU gets a detailed chart when space permits.
+
+GPU numbers start at **0** on each node, in the order reported to GDAC.
+The **#** column is local to that node's registered devices. If only a
+subset of the host's GPUs is registered, these numbers can differ from
+`nvidia-smi`. Inspect the node to check the UUID. A job sees its own
+device order through `CUDA_VISIBLE_DEVICES`.
+
+The ticks around **GiB** mark the memory
 columns. In the GPU and node tables, **VRAM** and **RAM** show observed
 usage. In **Allocations** those columns show each job's claim. **Busy**
 and load history show reported GPU utilization.
@@ -211,8 +224,9 @@ multi-card table has no measured load history.
 
 The minimum terminal size is 24 columns by 12 rows. Overview switches to
 stacked sections below 78 columns or 20 rows. Below 79 columns the inspector
-fills the list area. Column positions depend on terminal width. Set
-`NO_COLOR=1` to keep the terminal's own colors and background. Force
+fills the list area. Column positions depend on terminal width. GDAC
+keeps the terminal background, including any transparency. Only local
+highlights use a background color. Set `NO_COLOR=1` to disable colors. Force
 termination remains a CLI command.
 
 ## Deploy multiple nodes

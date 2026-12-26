@@ -146,6 +146,13 @@ start = "python -c 'import sys; assert sys.prefix != sys.base_prefix' && echo ve
                 fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", height, width, 0, 0))
                 dashboard.send_signal(signal.SIGWINCH)
                 expect(master, marker)
+                if width == 96:
+                    os.write(master, b"g\r")
+                    expect(master, b"Enter restore")
+                    os.write(master, b"n")
+                    expect(master, b"[n Nodes]")
+                    os.write(master, b"\r")
+                    expect(master, b"Enter expand")
             os.write(master, b"1l")
             expect(master, b"Job details")
             os.write(master, b"q")

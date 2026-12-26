@@ -201,7 +201,7 @@ func (s *detailSheet) node(id string) {
 	s.field("RAM peak", ram)
 
 	for i, g := range n.GPUs {
-		s.section(fmt.Sprintf("GPU %d", i+1))
+		s.section(fmt.Sprintf("GPU %d", i))
 		s.field("Model", g.Model)
 		s.field("VRAM", g.VRAM)
 		peak, used := "", ""

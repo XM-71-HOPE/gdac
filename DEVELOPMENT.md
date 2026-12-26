@@ -180,6 +180,13 @@ color up to 240 columns. `TestDispatchShareAcrossTime` and
 unknown attempts, interrupted observation and clipping to the last minute.
 These are client-side tests. No distributed GPU workload is required.
 
+`TestOverviewPanelScrolling` exercises a synthetic 24-card fleet, independent
+scrolling, pinned headers, expansion and node loss. `TestOverviewViewportResize`
+checks that restoring a panel preserves the scroll position across terminal
+sizes. `TestGPUOrdinalsAndBackground` checks zero-based node ordinals and
+the default terminal background. The PTY smoke test also switches panels
+while expanded and rotates back to the portrait view.
+
 `TestNestedPreemptionT31` launches three actual shell processes on a
 simulated 16 GiB device. A (12 GiB) yields to B (14 GiB) which yields to C
 (4 GiB). The test observes a 14 GiB peak, exactly one interrupt of A and B
