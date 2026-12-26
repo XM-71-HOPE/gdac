@@ -1,0 +1,166 @@
+package runtime
+
+import (
+	"fmt"
+	"gdac/internal/domain"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+func TestMain(m *testing.M) { HandleHelper(); os.Exit(m.Run()) }
+
+func waitStatus(t *testing.T, b Backend, id string, done bool) Status {
+	t.Helper()
+	end := time.Now().Add(15 * time.Second)
+	for time.Now().Before(end) {
+		status, err := b.InspectCommand(id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if status.Done || (!done && status.Started) {
+			return status
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	data, _, _ := b.LogsForCommand(id, 0)
+	status, _ := b.InspectCommand(id)
+	t.Fatalf("timeout waiting for %s: %+v, log: %s", id, status, data)
+	return Status{}
+}
+
+func startSession(t *testing.T) (Backend, Session) {
+	t.Helper()
+	if testing.Short() {
+		t.Skip("requires Linux namespaces")
+	}
+	if _, err := exec.LookPath("bwrap"); err != nil {
+		t.Skip("bubblewrap unavailable")
+	}
+	b := Backend{Root: t.TempDir(), Node: "test"}
+	p := t.TempDir()
+	if err := os.WriteFile(filepath.Join(p, "asset"), []byte("hello"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	s, err := b.OpenSession("job", "a1", "i1", "native", map[string]string{"data": p}, []string{"gpu1", "gpu2"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b, s
+}
+
+func TestDurableCommandT02T04(t *testing.T) {
+	b, s := startSession(t)
+	c := Command{ID: "main", Session: s, Script: `
+set -eu
+test "$GDAC_JOB_DIR" = "$PWD"
+test "$CUDA_VISIBLE_DEVICES" = "gpu1,gpu2"
+test -z "${GDAC_INTERRUPT_REASON:-}"
+if (echo changed > inputs/data/asset) 2>/dev/null; then exit 42; fi
+cat inputs/data/asset
+echo hello >>outputs/count
+(sleep 0.4; echo complete >outputs/child) &
+exit 0`}
+	if err := b.ExecCommand(c); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.ExecCommand(c); err != nil {
+		t.Fatal(err)
+	}
+	reborn := Backend{Root: b.Root, Node: b.Node}
+	v := waitStatus(t, reborn, "main", true)
+	data, _, _ := b.LogsForCommand("main", 0)
+	if v.Exit != 0 || !v.Started || string(data) != "hello" {
+		t.Fatalf("got %+v log %s", v, data)
+	}
+	for file, want := range map[string]string{"count": "hello\n", "child": "complete\n"} {
+		p, err := os.ReadFile(filepath.Join(s.Outputs, file))
+		if err != nil || string(p) != want {
+			t.Fatal(file, string(p), err)
+		}
+	}
+}
+
+func TestInterruptAndKillT17(t *testing.T) {
+	b, s := startSession(t)
+	for _, reason := range []string{"pause", "kill"} {
+		id := "main-" + reason
+		c := Command{ID: id, Session: s, Script: fmt.Sprintf("for i in $(seq 200); do test -f tmp/%s && break; sleep 0.05; done", reason)}
+		if err := b.ExecCommand(c); err != nil {
+			t.Fatal(err)
+		}
+		if v := waitStatus(t, b, id, false); !v.Started || v.Done {
+			data, _, _ := b.LogsForCommand(id, 0)
+			t.Fatalf("%+v %s", v, data)
+		}
+		if reason == "pause" {
+			stop := Command{ID: "interrupt", Reason: reason, Session: s, Script: `echo "$GDAC_INTERRUPT_REASON" >>outputs/stops; touch tmp/pause`}
+			for range 2 {
+				if err := b.ExecCommand(stop); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if v := waitStatus(t, b, stop.ID, true); v.Exit != 0 || !v.Started {
+				t.Fatal(v)
+			}
+			d, err := os.ReadFile(filepath.Join(s.Outputs, "stops"))
+			if err != nil || string(d) != "pause\n" {
+				t.Fatal(string(d), err)
+			}
+		} else if err := b.TerminateCommand(id); err != nil {
+			t.Fatal(err)
+		}
+		v := waitStatus(t, b, id, true)
+		if reason == "pause" && v.Exit != 0 || reason == "kill" && v.Exit != 137 {
+			t.Fatal(v)
+		}
+	}
+	if err := b.SealCommand("late", s.Attempt, "revoked"); err != nil {
+		t.Fatal(err)
+	}
+	err := b.ExecCommand(Command{ID: "late", Session: s, Script: "exit 0"})
+	if err == nil || !strings.Contains(err.Error(), "conflicting") {
+		t.Fatal("late delivery after seal")
+	}
+}
+
+func TestPrivateVenvAcrossAttempts(t *testing.T) {
+	b, s := startSession(t)
+	if _, err := exec.LookPath("uv"); err != nil {
+		t.Skip("uv unavailable")
+	}
+	i := Instance{ID: "i1", Job: s.Job, Env: domain.Environment{Runtime: "venv"}}
+	if err := b.PrepareInstance(t.Context(), i); err != nil {
+		t.Fatal(err)
+	}
+	for n, script := range []string{
+		`python -c 'import sys,pathlib; pathlib.Path(sys.prefix,"user.change").touch()'; touch tmp/old; echo progress >outputs/step`,
+		`set -e; test ! -e tmp/old; test -s outputs/step; python -c 'import sys,pathlib; assert pathlib.Path(sys.prefix,"user.change").exists()'`,
+	} {
+		if err := b.PrepareInstance(t.Context(), i); err != nil {
+			t.Fatal(err)
+		}
+		session, err := b.OpenSession(i.Job, fmt.Sprintf("a%d", n+1), i.ID, "venv", nil, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		id := "command-" + session.Attempt
+		if err := b.ExecCommand(Command{ID: id, Session: session, Script: script}); err != nil {
+			t.Fatal(err)
+		}
+		v := waitStatus(t, b, id, true)
+		if !v.Started || v.Exit != 0 {
+			data, _, _ := b.LogsForCommand(id, 0)
+			t.Fatalf("%+v %s", v, data)
+		}
+	}
+	if err := b.DestroyInstance(i.ID, i.Job); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(s.Outputs, "step")); err != nil {
+		t.Fatal(err)
+	}
+}

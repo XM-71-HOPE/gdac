@@ -9,7 +9,7 @@ describe the target.
 | Scheduling and resource graph | Weighted peak tested against all legal return orders on 254,253 small cases. Release preserves waits in T34 and T36. Offline planner and CLI tested on recovery, multidimensional commitments, priority and GPU matching (T18, T24, T29, T31–36, T38–49, T55–56, T63 scheduling cases). No runtime or cluster in these tests. |
 | Job lifecycle, dependencies and command grants | TOML spec validation, request deduplication, deterministic transitions and leader reconciliation tested with synthetic executor evidence. Includes T01, T03, T04, T15, T20–21, T50–54, T58, T60, T64, T66–67 paths. Process integration remains separate. |
 | Replicated state, authenticated node communication and failover | A three-member embedded etcd test with TLS and an entry-only client checks election, stale term and stale snapshot rejection, persistence of a simulated grant and minority loss of quorum. This exercises the store in one process. Daemon and workload failover tests still pending. |
-| Execution, supervision, reconciliation and device sampling | Planned |
+| Execution and supervision | Real Bubblewrap commands, duplicate delivery, explicit termination, adopted descendants, read-only inputs and uv instance reuse across attempts passed on Linux. Docker adapter unverified against a live engine. |
 | Package transfer, cleanup and isolated environments | Planned |
 | Terminal client and operations guide | Planned |
 
@@ -24,3 +24,13 @@ the outcome uncertain. Always reread and identify operations by ID.
 Use `go test -v ./internal/cluster` for the loopback cluster test. It creates
 temporary certificates and storage, with no permanent services or ports.
 `go test -short ./...` skips network integration tests.
+
+## Runtime choices
+
+The native and venv paths use a detached per-command watcher, a Linux
+Bubblewrap PID namespace and a child reaper. Command identity, request and
+exit evidence use private, fsynced node-local files with exclusive creation.
+The target requires a local filesystem and working unprivileged namespaces.
+The daemon does not need to be a systemd service. A lost watcher with no
+terminal evidence must be reconciled as unknown. The private journal never
+belongs in an input or writable job mount.
