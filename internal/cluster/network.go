@@ -1,0 +1,215 @@
+package cluster
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"maps"
+	"slices"
+	"time"
+
+	client "go.etcd.io/etcd/client/v3"
+)
+
+const networkKey = prefix + "network"
+const (
+	Active   = "active"
+	Invited  = "invited"
+	Adding   = "adding"
+	Learner  = "learner"
+	Removing = "removing"
+	Removed  = "removed"
+)
+
+type Participant struct {
+	API     string  `json:"api"`
+	Compute *Member `json:"compute,omitempty"`
+	Phase   string  `json:"phase"`
+}
+
+// Enrollment holds only sealed leaf credentials. The decryption key travels
+// separately, in a short-lived operator-provided invitation.
+type Enrollment struct {
+	Fingerprint string `json:"fingerprint"`
+	Expires     int64  `json:"expires"`
+	Sealed      []byte `json:"sealed"`
+	Claim       string `json:"claim,omitempty"`
+}
+
+type Network struct {
+	Nodes   map[string]Participant `json:"nodes"`
+	Tickets map[string]Enrollment  `json:"tickets,omitempty"`
+}
+
+func (n Network) Endpoints() map[string]string {
+	result := map[string]string{}
+	for id, p := range n.Nodes {
+		if p.Phase == Active {
+			result[id] = p.API
+		}
+	}
+	return result
+}
+
+func (n Network) Voters() []Member {
+	var members []Member
+	for _, id := range slices.Sorted(maps.Keys(n.Nodes)) {
+		p := n.Nodes[id]
+		if p.Compute != nil && (p.Phase == Active || p.Phase == Learner) {
+			members = append(members, *p.Compute)
+		}
+	}
+	return members
+}
+
+func (n Network) Changing() string {
+	for id, p := range n.Nodes {
+		switch p.Phase {
+		case Adding, Learner, Removing:
+			return id
+		}
+	}
+	return ""
+}
+
+func (s *Store) InitNetwork(ctx context.Context, n Network) error {
+	data, err := json.Marshal(n)
+	if err != nil {
+		return err
+	}
+	_, err = s.kv.Txn(ctx).If(client.Compare(client.Version(networkKey), "=", 0)).Then(client.OpPut(networkKey, string(data))).Commit()
+	return err
+}
+
+// Recheck the job state too: an assignment or transfer could have been
+// authorized since a removal was checked.
+func (s *Session) UpdateNetwork(ctx context.Context, v View) error {
+	data, err := json.Marshal(v.Network)
+	if err != nil {
+		return err
+	}
+	r, err := s.store.kv.Txn(ctx).If(s.live(), client.Compare(client.ModRevision(networkKey), "=", v.NetworkRev), client.Compare(client.ModRevision(stateKey), "=", v.Revision)).Then(client.OpPut(networkKey, string(data))).Commit()
+	if err != nil {
+		return err
+	}
+	if !r.Succeeded {
+		return ErrConflict
+	}
+	return nil
+}
+
+// Advance at most one membership change. Recover lost etcd replies by looking
+// up the reserved peer URL before doing anything. MemberPromote itself checks
+// that the learner has caught up with the current leader.
+func (s *Session) Advance(ctx context.Context, v View) error {
+	id := v.Network.Changing()
+	if id == "" || id == s.store.id {
+		return nil
+	}
+	p := v.Network.Nodes[id]
+	kv := s.store.kv
+	list, err := kv.MemberList(ctx)
+	if err != nil {
+		return err
+	}
+	var mid uint64
+	var learner, started bool
+	for _, m := range list.Members {
+		if p.Compute != nil && slices.Contains(m.PeerURLs, p.Compute.Peer) {
+			if m.Name != "" && m.Name != id {
+				return fmt.Errorf("unexpected member %s at %s", m.Name, p.Compute.Peer)
+			}
+			mid, learner, started = m.ID, m.IsLearner, m.Name == id
+		}
+	}
+	// A stale observer must never re-add a retired peer.
+	latest, err := kv.Get(ctx, networkKey, client.WithKeysOnly())
+	if err != nil {
+		return err
+	}
+	if len(latest.Kvs) != 1 || latest.Kvs[0].ModRevision != v.NetworkRev {
+		return ErrConflict
+	}
+	switch p.Phase {
+	case Adding:
+		if mid == 0 {
+			if _, err = kv.MemberAddAsLearner(ctx, []string{p.Compute.Peer}); err != nil {
+				return err
+			}
+		}
+		p.Phase = Learner
+	case Learner:
+		if !started {
+			return nil
+		}
+		if learner {
+			if _, err = kv.MemberPromote(ctx, mid); err != nil {
+				return err
+			}
+		}
+		p.Phase = Active
+	case Removing:
+		if mid != 0 {
+			if _, err = kv.MemberRemove(ctx, mid); err != nil {
+				return err
+			}
+		}
+		p.Phase = Removed
+	}
+	v.Network.Nodes[id] = p
+	return s.UpdateNetwork(ctx, v)
+}
+
+var ErrRetired = errors.New("node removed from network")
+
+func (s *Store) WaitForPromotion(ctx context.Context) error {
+	if s.server == nil {
+		return nil
+	}
+	select {
+	case <-s.server.Server.ReadyNotify():
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-s.server.Server.StopNotify():
+		return ErrRetired
+	}
+	if !s.server.Server.IsLearner() {
+		return nil
+	}
+	t := time.NewTicker(200 * time.Millisecond)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-s.server.Server.StopNotify():
+			return ErrRetired
+		case <-t.C:
+			if !s.server.Server.IsLearner() {
+				return nil
+			}
+		}
+	}
+}
+
+// Keep the entry-only process connected as the voter set evolves.
+func (s *Store) Follow(n Network) {
+	if s.server != nil {
+		return
+	}
+	var urls []string
+	for _, m := range n.Voters() {
+		urls = append(urls, m.Client)
+	}
+	if len(urls) > 0 && !slices.Equal(urls, s.kv.Endpoints()) {
+		s.kv.SetEndpoints(urls...)
+	}
+}
+
+func (s *Store) Stopped() <-chan struct{} {
+	if s.server == nil {
+		return nil
+	}
+	return s.server.Server.StopNotify()
+}

@@ -10,6 +10,7 @@ import (
 
 func enqueue(t *testing.T, s *State, v domain.Spec, request string) *Job {
 	t.Helper()
+	v.Name = request
 	j, err := s.Apply(Action{Kind: "submit", RequestID: request, Spec: &v})
 	if err != nil {
 		t.Fatal(err)
@@ -107,6 +108,7 @@ func TestPolicyMatrixT26T57(t *testing.T) {
 	for _, which := range []string{"interrupt", "resume"} {
 		s, _ := newState(t)
 		v := spec()
+		v.Name = which
 		if which == "interrupt" {
 			v.Commands.Interrupt = ""
 		} else {

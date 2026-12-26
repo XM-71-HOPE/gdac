@@ -126,7 +126,10 @@ func (r *rig) file(name, content string) string {
 	return path
 }
 func (r *rig) start(id string) {
-	cmd := exec.Command(r.dir+"/gdacd", "--dir", r.dir+"/deployment/nodes/"+id)
+	r.startDir(id, r.dir+"/deployment/nodes/"+id)
+}
+func (r *rig) startDir(id, dir string) {
+	cmd := exec.Command(r.dir+"/gdacd", "--dir", dir)
 	f, err := os.OpenFile(r.dir+"/"+id+".log", os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0600)
 	if err != nil {
 		r.t.Fatal(err)
@@ -199,42 +202,54 @@ finalize="echo done >outputs/final"
 	if st := r.wait("n0", func(s api.Status) bool { return true }); len(st.Jobs) != 0 {
 		t.Fatal("check submitted a job")
 	}
-	for range 2 {
-		if !strings.Contains(r.cli("--request-id", "same", "submit", file), "job-1") {
-			t.Fatal("request not deduplicated")
-		}
+	submit := func() string {
+		return strings.Fields(r.cli("--request-id", "same", "submit", file, "--name", "周期"))[0]
+	}
+	id1 := submit()
+	if len(id1) != 32 || submit() != id1 {
+		t.Fatal("request not deduplicated")
 	}
 	r.wait("n0", func(s api.Status) bool {
-		return s.Jobs["job-1"].Status() == "running" && s.Fleet["n0"].Progress["job-1-a1"] == "100%"
+		return s.Jobs[id1].Status() == "running" && s.Fleet["n0"].Progress[id1+"-a1"] == "100%"
 	})
-	r.cli("pause", "job-1")
-	r.wait("n0", func(s api.Status) bool { j := s.Jobs["job-1"]; return j.Status() == "paused" && j.Allocation == nil })
+	if live := r.cli("plan", "--live"); !strings.Contains(live, "Simulation only") {
+		t.Fatal(live)
+	}
+	snap := r.cli("snapshot")
+	if strings.Contains(snap, "commands") || strings.Contains(snap, "GDAC_PROGRESS") || !strings.Contains(snap, id1) {
+		t.Fatal("invalid snapshot", snap)
+	}
+	if plan := r.cli("plan", r.file("snap.json", snap)); !strings.Contains(plan, "Peak commitments") {
+		t.Fatal(plan)
+	}
+	r.cli("pause", "周期")
+	r.wait("n0", func(s api.Status) bool { j := s.Jobs[id1]; return j.Status() == "paused" && j.Allocation == nil })
 	if got := r.cli("gc", "--apply"); !strings.Contains(got, "still eligible") {
 		t.Fatal(got)
 	}
-	r.cli("resume", "job-1")
+	r.cli("resume", id1[:8])
 	st := r.wait("n0", func(s api.Status) bool {
-		j := s.Jobs["job-1"]
+		j := s.Jobs[id1]
 		return j.Result == control.Succeeded && j.Allocation == nil
 	})
-	j := st.Jobs["job-1"]
+	j := st.Jobs[id1]
 	if len(j.Attempts) != 2 || !j.Latest().Finalize.OK() || len(st.Jobs) != 1 {
 		t.Fatal(j)
 	}
 	if got := r.cli("gc", "--apply"); !strings.Contains(got, "removed instance") {
 		t.Fatal(got)
 	}
-	if data, err := os.ReadFile(r.dir + "/deployment/nodes/n0/work/outputs/job-1/final"); err != nil || string(data) != "done\n" {
+	if data, err := os.ReadFile(r.dir + "/deployment/nodes/n0/work/outputs/" + id1 + "/final"); err != nil || string(data) != "done\n" {
 		t.Fatal("output missing after gc", err)
 	}
-	r.cli("fetch", "job-1", r.dir+"/retrieved")
+	r.cli("fetch", id1, r.dir+"/retrieved")
 	if data, err := os.ReadFile(r.dir + "/retrieved/final"); err != nil || string(data) != "done\n" {
 		t.Fatal("missing fetch", err)
 	}
-	if err := r.client.Fetch(t.Context(), "n0", "job-1", r.dir+"/retrieved"); err == nil {
+	if err := r.client.Fetch(t.Context(), "n0", id1, r.dir+"/retrieved"); err == nil {
 		t.Fatal("overwrote output")
 	}
-	if got := r.cli("logs", "job-1"); got != "resumed\n" {
+	if got := r.cli("logs", id1); got != "resumed\n" {
 		t.Fatal(got)
 	}
 }
@@ -258,14 +273,14 @@ vram="8 GiB"
 start="echo started >> outputs/launches; for i in $(seq 1200); do test -f outputs/finish && break; sleep 0.05; done; cat outputs/launches"
 finalize="echo finalized > outputs/final"
 `, old))
-	r.cli("submit", file)
-	r.wait(other, func(s api.Status) bool { j := s.Jobs["job-1"]; return j != nil && j.Status() == "running" })
+	id1 := strings.Fields(r.cli("submit", file))[0]
+	r.wait(other, func(s api.Status) bool { j := s.Jobs[id1]; return j != nil && j.Status() == "running" })
 	r.stop(old)
 	st = r.wait(other, func(s api.Status) bool { return s.Leader != "" && s.Leader != old && len(s.Fleet) == 2 })
-	if len(st.Jobs["job-1"].Attempts) != 1 {
+	if len(st.Jobs[id1].Attempts) != 1 {
 		t.Fatal("unexpected relaunch")
 	}
-	path := r.dir + "/deployment/nodes/" + old + "/work/outputs/job-1/"
+	path := r.dir + "/deployment/nodes/" + old + "/work/outputs/" + id1 + "/"
 	if err := os.WriteFile(path+"finish", nil, 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -275,11 +290,11 @@ finalize="echo finalized > outputs/final"
 	}
 	r.start(old)
 	st = r.wait(other, func(s api.Status) bool {
-		j := s.Jobs["job-1"]
+		j := s.Jobs[id1]
 		return j.Result == control.Succeeded && j.Allocation == nil
 	})
 	launches, err := os.ReadFile(path + "launches")
-	if err != nil || string(launches) != "started\n" || len(st.Jobs["job-1"].Attempts) != 1 {
+	if err != nil || string(launches) != "started\n" || len(st.Jobs[id1].Attempts) != 1 {
 		t.Fatalf("launch count: %s %v", launches, err)
 	}
 }
@@ -307,12 +322,12 @@ corpus={name="datasets/corpus",version=">=1.3.0,<2.0.0"}
 [commands]
 start="cat inputs/corpus/data"
 `)
-	r.cli("submit", file, "--auto-transfer")
+	id1 := strings.Fields(r.cli("submit", file, "--auto-transfer"))[0]
 	r.wait("n0", func(st api.Status) bool {
-		j := st.Jobs["job-1"]
+		j := st.Jobs[id1]
 		return j != nil && j.Result == control.Succeeded && j.Allocation == nil
 	})
-	if r.cli("logs", "job-1") != "verified\n" {
+	if r.cli("logs", id1) != "verified\n" {
 		t.Fatal("wrong replica")
 	}
 	if got := r.cli("prune", "--node", "n1", "--auto", "--apply"); !strings.Contains(got, "writable") {
@@ -347,13 +362,13 @@ nvidia-smi --query-gpu=uuid --format=csv,noheader
 echo "$CUDA_VISIBLE_DEVICES"
 """
 `)
-	r.cli("submit", file)
+	id1 := strings.Fields(r.cli("submit", file))[0]
 	st := r.wait("n0", func(st api.Status) bool {
-		j := st.Jobs["job-1"]
+		j := st.Jobs[id1]
 		return j != nil && j.Result != "" && j.Allocation == nil
 	})
-	j := st.Jobs["job-1"]
-	log := r.cli("logs", "job-1")
+	j := st.Jobs[id1]
+	log := r.cli("logs", id1)
 	if j.Result != control.Succeeded || !strings.Contains(log, j.Latest().GPUs[0]+"\n"+j.Latest().GPUs[0]) {
 		t.Fatalf("device identity check: %s: %s", j.Result, log)
 	}
@@ -372,8 +387,8 @@ start="for i in $(seq 600); do test -f tmp/stop && break; sleep 0.05; done; echo
 interrupt="echo $GDAC_INTERRUPT_REASON; touch tmp/stop"
 resume="test -s outputs/step && echo resumed"
 `)
-	r.cli("submit", file)
-	r.wait("n0", func(st api.Status) bool { return st.Jobs["job-1"].Status() == "running" })
+	id1 := strings.Fields(r.cli("submit", file))[0]
+	r.wait("n0", func(st api.Status) bool { return st.Jobs[id1].Status() == "running" })
 	top := r.file("urgent.toml", `name="urgent"
 priority=3
 [requires]
@@ -383,16 +398,16 @@ vram="10 GiB"
 [commands]
 start="echo rendering; sleep 0.5"
 `)
-	r.cli("submit", top)
+	id2 := strings.Fields(r.cli("submit", top))[0]
 	st := r.wait("n0", func(st api.Status) bool {
-		j := st.Jobs["job-1"]
-		return j.Result == control.Succeeded && st.Jobs["job-2"].Result == control.Succeeded
+		j := st.Jobs[id1]
+		return j.Result == control.Succeeded && st.Jobs[id2].Result == control.Succeeded
 	})
-	j := st.Jobs["job-1"]
+	j := st.Jobs[id1]
 	if len(j.Attempts) != 2 || j.Attempts[0].Interrupted != "preempt" || len(j.Attempts[0].Stops) != 1 {
 		t.Fatalf("wrong handoff: %+v", j)
 	}
-	if got := r.cli("logs", "job-1", j.Attempts[0].Stop().ID); got != "preempt\n" {
+	if got := r.cli("logs", id1, j.Attempts[0].Stop().ID); got != "preempt\n" {
 		t.Fatal(got)
 	}
 }
@@ -432,10 +447,11 @@ func TestRevokedNodeAndClientFailoverT13(t *testing.T) {
 	}
 	// The default endpoint is down. The same receipt must survive failover.
 	file := r.file("tiny.toml", "name='tiny'\n[requires]\nram='1GiB'\n[requires.gpu]\nvram='1GiB'\n[commands]\nstart='true'\n")
+	var id1 string
 	for range 2 {
-		r.cli("--request-id", "survivor", "submit", file)
+		id1 = strings.Fields(r.cli("--request-id", "survivor", "submit", file))[0]
 	}
-	r.wait("", func(s api.Status) bool { return len(s.Jobs) == 1 && s.Jobs["job-1"].Result == control.Succeeded })
+	r.wait("", func(s api.Status) bool { return len(s.Jobs) == 1 && s.Jobs[id1].Result == control.Succeeded })
 }
 
 func TestRepairAfterPauseT61(t *testing.T) {
@@ -464,18 +480,18 @@ start="cat inputs/corpus/sample; for i in $(seq 600); do test -f tmp/stop && bre
 interrupt="touch tmp/stop"
 resume="cat inputs/corpus/sample"
 `)
-	r.cli("submit", job)
-	st := r.wait("n0", func(st api.Status) bool { return st.Jobs["job-1"].Status() == "running" })
-	input := st.Jobs["job-1"].Inputs["corpus"]
-	r.cli("pause", "job-1")
-	r.wait("n0", func(st api.Status) bool { j := st.Jobs["job-1"]; return j.Status() == "paused" && j.Allocation == nil })
+	id1 := strings.Fields(r.cli("submit", job))[0]
+	st := r.wait("n0", func(st api.Status) bool { return st.Jobs[id1].Status() == "running" })
+	input := st.Jobs[id1].Inputs["corpus"]
+	r.cli("pause", id1)
+	r.wait("n0", func(st api.Status) bool { j := st.Jobs[id1]; return j.Status() == "paused" && j.Allocation == nil })
 	dst := r.dir + "/deployment/nodes/n1/packages/objects/" + input.Digest + "/sample"
 	if err := os.WriteFile(dst, []byte("changed"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	r.cli("resume", "job-1")
-	st = r.wait("n0", func(st api.Status) bool { j := st.Jobs["job-1"]; return j.Result != "" && j.Allocation == nil })
-	j := st.Jobs["job-1"]
+	r.cli("resume", id1)
+	st = r.wait("n0", func(st api.Status) bool { j := st.Jobs[id1]; return j.Result != "" && j.Allocation == nil })
+	j := st.Jobs[id1]
 	if j.Result != control.Succeeded || j.Inputs["corpus"] != input || r.cli("logs", j.ID) != "clean\n" {
 		t.Fatalf("incorrect repair: %+v", j)
 	}
@@ -485,7 +501,7 @@ resume="cat inputs/corpus/sample"
 // checkpoint when B returns. Verify the strict rule with actual processes.
 func TestNestedPreemptionT31(t *testing.T) {
 	r := newRig(t, 1)
-	launch := func(name string, priority, memory int) {
+	launch := func(name string, priority, memory int) string {
 		file := r.file(name+".toml", fmt.Sprintf(`name="%s"
 priority=%d
 [requires]
@@ -497,7 +513,7 @@ start="for i in $(seq 1200); do test -f tmp/yield -o -f outputs/exit && exit 0; 
 interrupt="echo $GDAC_INTERRUPT_REASON >> outputs/yields; touch tmp/yield"
 resume="test ! -f tmp/yield || exit 3; for i in $(seq 1200); do test -f outputs/exit && exit 0; sleep 0.05; done; exit 2"
 `, name, priority, memory))
-		r.cli("submit", file)
+		return strings.Fields(r.cli("submit", file))[0]
 	}
 	end := func(id string) {
 		if err := os.WriteFile(r.dir+"/deployment/nodes/n0/work/outputs/"+id+"/exit", nil, 0600); err != nil {
@@ -507,13 +523,13 @@ resume="test ! -f tmp/yield || exit 3; for i in $(seq 1200); do test -f outputs/
 	await := func(id string) api.Status {
 		return r.wait("n0", func(st api.Status) bool { return st.Jobs[id] != nil && st.Jobs[id].Status() == "running" })
 	}
-	launch("A", 1, 12)
-	await("job-1")
-	launch("B", 2, 14)
-	await("job-2")
-	launch("C", 3, 4)
-	st := await("job-3")
-	for _, id := range []string{"job-1", "job-2"} {
+	id1 := launch("A", 1, 12)
+	await(id1)
+	id2 := launch("B", 2, 14)
+	await(id2)
+	id3 := launch("C", 3, 4)
+	st := await(id3)
+	for _, id := range []string{id1, id2} {
 		j := st.Jobs[id]
 		if !j.Suspended() || len(j.Attempts) != 1 || j.Allocation == nil || len(j.Allocation.WaitsFor) != 1 {
 			t.Fatalf("unprotected %s: %+v", id, j)
@@ -522,21 +538,21 @@ resume="test ! -f tmp/yield || exit 3; for i in $(seq 1200); do test -f outputs/
 	if peak := st.Plan.Nodes["n0"].Peak.VRAM["virtual-0"]; peak != 14*domain.GiB {
 		t.Fatal(peak)
 	}
-	end("job-3")
-	st = await("job-2")
-	if len(st.Jobs["job-1"].Attempts) != 1 || len(st.Jobs["job-2"].Attempts) != 2 {
+	end(id3)
+	st = await(id2)
+	if len(st.Jobs[id1].Attempts) != 1 || len(st.Jobs[id2].Attempts) != 2 {
 		t.Fatal("wrong recovery order")
 	}
-	end("job-2")
-	st = await("job-1")
-	if len(st.Jobs["job-1"].Attempts) != 2 || st.Jobs["job-2"].Result != control.Succeeded {
+	end(id2)
+	st = await(id1)
+	if len(st.Jobs[id1].Attempts) != 2 || st.Jobs[id2].Result != control.Succeeded {
 		t.Fatal("wrong return after B")
 	}
-	end("job-1")
+	end(id1)
 	r.wait("n0", func(st api.Status) bool {
-		return st.Jobs["job-1"].Result == control.Succeeded && st.Jobs["job-1"].Allocation == nil
+		return st.Jobs[id1].Result == control.Succeeded && st.Jobs[id1].Allocation == nil
 	})
-	for _, id := range []string{"job-1", "job-2"} {
+	for _, id := range []string{id1, id2} {
 		data, err := os.ReadFile(r.dir + "/deployment/nodes/n0/work/outputs/" + id + "/yields")
 		if err != nil || string(data) != "preempt\n" {
 			t.Fatal(id, string(data), err)

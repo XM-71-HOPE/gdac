@@ -25,6 +25,37 @@ Use `go test -v ./internal/cluster` for the loopback cluster test. It creates
 temporary certificates and storage, with no permanent services or ports.
 `go test -short ./...` skips network integration tests.
 
+## Enrollment and job references
+
+`TestLiveEnrollment` starts with one live compute daemon and an active shell
+job. Two compute learners join and are promoted, then an entry node connects.
+The test rejects a second claim and unsafe removal, checks that the original
+job ran once, stops the original voter and submits through a new endpoint.
+A new job reuses the closed name and binds a dependency to the old ID.
+The entry node leaves and the majority retires the offline member.
+`TestManualService` checks default path selection, duplicate starts and
+local shutdown and immediate restart. Both tests use temporary roots and
+loopback. A separate static-binary smoke run removed a live second voter,
+restarted the remaining voter and verified the retired member stayed removed.
+Normal shutdown attempts to revoke its own presence lease within one second.
+A crash or failed revocation leaves expiration to the cluster.
+
+The network directory and control record have separate revisions. Job writes
+compare both revisions. Retirement checks jobs and transfers against the same
+control revision. The membership worker checks the reserved peer URL in
+etcd to reconcile lost replies. Only promoted nodes can register as compute.
+A bootstrap TLS identity can redeem only its own ticket. The operator
+encrypts each node's two leaf key pairs locally, stores ciphertext with the
+network and supplies the key in the private invitation. The first claimant
+persists a retry secret locally. Its digest protects redelivery until the
+daemon joins. Removal and certificate revocation remain separate operations.
+
+`gdac snapshot` and live preview use the same scheduling input, including
+pre-placement waiting reasons. Integration tests pass an exported snapshot
+to the offline planner and exercise ID prefixes, name overrides and pause by
+a Unicode name. Receipt replay, dependency binding and name reuse are also
+covered in `internal/control/refs_test.go`.
+
 ## Runtime choices
 
 The native and venv paths use a detached per-command watcher, a Linux
@@ -139,10 +170,10 @@ concurrent allocations, selecting a stable minimum set of 16 victims.
 
 ## Operating limits and engineering choices
 
-- Hosts run the same daemon with a statically configured voter set. Entry
+- Hosts run the same daemon with a replicated membership directory. Entry
   nodes and voters have privileged control access. Deploy only in one trusted
   administrative domain. Network tests used loopback, not a public WAN or
-  rented hosts. No dynamic membership or automatic daemon restart is enabled.
+  rented hosts. Operators restart the daemon manually.
 - Control state uses a single replicated JSON snapshot and conditional writes.
   This makes grant, wait graph and lifecycle changes atomic. Job history and
   request receipts accumulate. The record must fit the embedded store's
@@ -162,8 +193,10 @@ concurrent allocations, selecting a stable minimum set of 16 victims.
 
 ## Local validation record
 
-The following checks passed on the Linux development host with temporary
-deployments. No system service was installed.
+The enrollment and job-reference update was checked with temporary roots,
+loopback networks and virtual GPU budgets. `make install` was exercised with
+a temporary prefix. The physical NVIDIA probe and coverage figures below
+are from the earlier baseline. No system service was installed.
 
 | Check | Observed result |
 | --- | --- |

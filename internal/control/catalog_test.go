@@ -23,6 +23,7 @@ func catalogSetup(t *testing.T) (*State, Fleet, *Job) {
 func TestAutoTransfersT22T30(t *testing.T) {
 	s, f, a := catalogSetup(t)
 	b := spec()
+	b.Name = "B"
 	b.Requires.Node.ID = "A"
 	b.Requires.GPU.Exclusive = domain.ExclusiveGPU
 	j, err := s.Apply(Action{RequestID: "B", Kind: "submit", Spec: &b})
@@ -46,6 +47,7 @@ func TestAutoTransfersT22T30(t *testing.T) {
 		t.Fatal("idle transfer not scheduled")
 	}
 	c := spec()
+	c.Name = "next"
 	c.Requires.Node.ID = "A"
 	other, err := s.Apply(Action{RequestID: "next", Kind: "submit", Spec: &c})
 	if err != nil {

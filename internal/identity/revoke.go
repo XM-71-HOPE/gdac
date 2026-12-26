@@ -68,7 +68,7 @@ func Revoke(offline Files, leaf Files, name string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	if cert.IsCA || cert.Subject.CommonName != name || cert.CheckSignatureFrom(root) != nil {
+	if cert.IsCA || !ControlMatches(cert, name) || cert.CheckSignatureFrom(root) != nil {
 		return nil, errors.New("incorrect revocation target")
 	}
 	data, err := os.ReadFile(offline.CRL)

@@ -31,7 +31,7 @@ func claim(attempt string, p domain.Priority, vram domain.Bytes, waits ...string
 }
 func plan(t *testing.T, nodes []Node, jobs ...Request) Plan {
 	t.Helper()
-	s := Snapshot{nodes, jobs}
+	s := Snapshot{Nodes: nodes, Queue: jobs}
 	before, _ := json.Marshal(s)
 	p, err := Schedule(s)
 	if err != nil {

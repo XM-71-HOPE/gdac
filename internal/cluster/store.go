@@ -6,6 +6,7 @@ package cluster
 import (
 	"context"
 	"crypto/tls"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
@@ -46,11 +47,12 @@ type Member struct {
 }
 
 type Config struct {
-	ID      string         `json:"id"`
-	Token   string         `json:"token"`
-	Dir     string         `json:"dir"`
-	Control identity.Files `json:"control"`
-	Members []Member       `json:"members"`
+	Existing bool           `json:"existing,omitempty"`
+	ID       string         `json:"id"`
+	Token    string         `json:"token"`
+	Dir      string         `json:"dir"`
+	Control  identity.Files `json:"control"`
+	Members  []Member       `json:"members"`
 }
 
 func (c Config) Validate() error {
@@ -84,7 +86,7 @@ func Open(c Config) (*Store, error) {
 	if err != nil {
 		return nil, err
 	}
-	if conf.Certificates[0].Leaf.Subject.CommonName != c.ID {
+	if !identity.ControlMatches(conf.Certificates[0].Leaf, c.ID) {
 		return nil, errors.New("control identity does not match node ID")
 	}
 	s := &Store{id: c.ID}
@@ -102,6 +104,9 @@ func Open(c Config) (*Store, error) {
 		cfg := embed.NewConfig()
 		cfg.Name, cfg.Dir = c.ID, c.Dir
 		cfg.InitialClusterToken = c.Token
+		if c.Existing {
+			cfg.ClusterState = embed.ClusterStateFlagExisting
+		}
 		cfg.InitialCluster = strings.Join(initial, ",")
 		peer, _ := url.Parse(local.Peer)
 		api, _ := url.Parse(local.Client)
@@ -114,7 +119,7 @@ func Open(c Config) (*Store, error) {
 			ClientCertAuth: true, MinVersion: tls.VersionTLS13, CRLFile: c.Control.CRL,
 		}
 		cfg.PeerTLSInfo = cfg.ClientTLSInfo
-		cfg.PeerTLSInfo.AllowedCNs = voters
+		cfg.PeerTLSInfo.AllowedCNs = append(voters, identity.ComputeCN)
 		cfg.EnableGRPCGateway = false
 		cfg.LogLevel = "error"
 		cfg.ZapLoggerBuilder = embed.NewZapLoggerBuilder(s.logger())
@@ -184,7 +189,17 @@ func (s *Store) Register(ctx context.Context, ttl int, info []byte) (*Session, e
 }
 
 func (s *Session) Done() <-chan struct{} { return s.lease.Done() }
-func (s *Session) Close() error          { return s.lease.Close() }
+
+// Close is also called after the daemon context has been cancelled. Give
+// just this process's registration a bounded, independent revoke attempt.
+// Jobs and grants are persisted separately and do not use this lease.
+func (s *Session) Close() error {
+	s.lease.Orphan()
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	_, err := s.store.kv.Revoke(ctx, s.lease.Lease())
+	return err
+}
 
 func (s *Session) live() client.Cmp {
 	return client.Compare(client.LeaseValue(activePrefix+s.store.id), "=", s.lease.Lease())
@@ -224,11 +239,13 @@ type Presence struct {
 }
 
 type View struct {
-	Leader   string
-	Term     int64
-	Revision int64
-	State    []byte
-	Active   map[string]Presence
+	Network    Network
+	NetworkRev int64
+	Leader     string
+	Term       int64
+	Revision   int64
+	State      []byte
+	Active     map[string]Presence
 }
 
 func (s *Store) Read(ctx context.Context) (View, error) {
@@ -242,11 +259,23 @@ func (s *Store) Read(ctx context.Context) (View, error) {
 		switch k {
 		case leaderKey:
 			v.Leader, v.Term = string(kv.Value), kv.CreateRevision
+		case networkKey:
+			v.NetworkRev = kv.ModRevision
+			if err := json.Unmarshal(kv.Value, &v.Network); err != nil {
+				return View{}, err
+			}
 		case stateKey:
 			v.Revision, v.State = kv.ModRevision, kv.Value
 		default:
 			if id, ok := strings.CutPrefix(k, activePrefix); ok {
 				v.Active[id] = Presence{kv.Value, kv.ModRevision}
+			}
+		}
+	}
+	if v.NetworkRev != 0 {
+		for id := range v.Active {
+			if v.Network.Nodes[id].Phase != Active {
+				delete(v.Active, id)
 			}
 		}
 	}
@@ -275,7 +304,10 @@ func (s *Session) Record(ctx context.Context, v View, state []byte) error {
 }
 
 func (s *Session) cas(ctx context.Context, v View, state []byte, conds []client.Cmp) error {
-	conds = append(conds, s.live(), client.Compare(client.ModRevision(stateKey), "=", v.Revision))
+	if v.NetworkRev != 0 && v.Network.Nodes[s.store.id].Phase != Active {
+		return ErrRetired
+	}
+	conds = append(conds, s.live(), client.Compare(client.ModRevision(networkKey), "=", v.NetworkRev), client.Compare(client.ModRevision(stateKey), "=", v.Revision))
 	r, err := s.store.kv.Txn(ctx).If(conds...).Then(client.OpPut(stateKey, string(state))).Commit()
 	if err != nil {
 		return err

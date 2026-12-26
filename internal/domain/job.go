@@ -8,6 +8,7 @@ import (
 	"maps"
 	"slices"
 	"strings"
+	"unicode"
 
 	"gdac/internal/identity"
 	"github.com/pelletier/go-toml/v2"
@@ -58,10 +59,19 @@ type Spec struct {
 	AutoTransfer bool            `json:"auto_transfer,omitempty"`
 }
 
-func ParseSpec(data []byte) (Spec, error) {
+func ParseSpec(data []byte) (Spec, error) { return ParseNamedSpec(data, nil) }
+
+func ValidJobName(name string) bool {
+	return name != "" && name == strings.TrimSpace(name) && !strings.Contains(name, ":") && !strings.HasPrefix(name, "@") && !strings.HasPrefix(name, "#") && strings.IndexFunc(name, unicode.IsControl) < 0
+}
+
+func ParseNamedSpec(data []byte, name *string) (Spec, error) {
 	var raw map[string]any
 	if err := toml.Unmarshal(data, &raw); err != nil {
 		return Spec{}, err
+	}
+	if name != nil {
+		raw["name"] = *name
 	}
 	if ref, ok := raw["environment"].(string); ok {
 		raw["environment"] = map[string]string{"package": ref}
@@ -80,8 +90,11 @@ func ParseSpec(data []byte) (Spec, error) {
 }
 
 func (s Spec) Validate() error {
-	if strings.TrimSpace(s.Name) == "" || strings.TrimSpace(s.Commands.Start) == "" {
-		return errors.New("name and commands.start are required")
+	if !ValidJobName(s.Name) {
+		return errors.New("set a job name without colons, control characters, surrounding whitespace or a leading @ or #")
+	}
+	if strings.TrimSpace(s.Commands.Start) == "" {
+		return errors.New("commands.start is required")
 	}
 	c := s.Commands
 	for _, cmd := range []string{c.Start, c.Resume, c.Finalize, c.Interrupt, c.OnFailure} {
@@ -138,13 +151,13 @@ func (s Spec) Validate() error {
 	}
 	for _, rule := range s.Require {
 		id, event := Dependency(rule)
-		if !identity.ValidName(id) || (event != "start" && event != "success" && event != "closed") {
+		if strings.TrimSpace(id) == "" || (event != "start" && event != "success" && event != "closed") {
 			return fmt.Errorf("invalid dependency %q", rule)
 		}
 	}
 	for _, rule := range s.When {
 		id, state, ok := strings.Cut(rule, ":")
-		if !ok || !identity.ValidName(id) || state != "running" {
+		if !ok || strings.TrimSpace(id) == "" || state != "running" {
 			return fmt.Errorf("expected JOB:running, got %q", rule)
 		}
 	}

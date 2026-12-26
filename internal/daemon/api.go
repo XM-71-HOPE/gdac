@@ -40,7 +40,11 @@ func readJSON(w http.ResponseWriter, r *http.Request, v any) bool {
 
 func (s *server) routes() http.Handler {
 	mux := http.NewServeMux()
+	mux.HandleFunc("GET /v1/network", s.network)
+	mux.HandleFunc("POST /v1/invite", s.network)
+	mux.HandleFunc("POST /v1/remove", s.network)
 	mux.HandleFunc("GET /v1/status", s.status)
+	mux.HandleFunc("GET /v1/snapshot", s.status)
 	mux.HandleFunc("GET /v1/outputs/{id}", s.outputs)
 	mux.HandleFunc("POST /v1/storage", s.storageAction)
 	mux.HandleFunc("GET /v1/logs/{id}", s.logs)
@@ -49,6 +53,14 @@ func (s *server) routes() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.TLS != nil && len(r.TLS.VerifiedChains) > 0 && r.Method == "GET" && strings.HasPrefix(r.URL.Path, "/v1/peer/") {
 			s.peer(w, r)
+			return
+		}
+		if r.TLS != nil && len(r.TLS.VerifiedChains) > 0 && r.Method == "POST" &&
+			((r.URL.Path == "/v1/join" && strings.HasPrefix(r.TLS.PeerCertificates[0].Subject.CommonName, "join-")) ||
+				(r.URL.Path == "/v1/leave" && r.TLS.PeerCertificates[0].Subject.CommonName == "node-"+s.cfg.ID)) {
+			ctx, cancel := context.WithTimeout(r.Context(), 8*time.Second)
+			defer cancel()
+			s.network(w, r.WithContext(ctx))
 			return
 		}
 		if r.TLS == nil || len(r.TLS.VerifiedChains) == 0 || r.TLS.PeerCertificates[0].Subject.CommonName != "operator" {
@@ -86,12 +98,16 @@ func (s *server) status(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), 500)
 		return
 	}
+	if r.URL.Path == "/v1/snapshot" {
+		respond(w, st.Snapshot(f))
+		return
+	}
 	p, err := st.Preview(f)
 	if err != nil {
 		http.Error(w, err.Error(), 500)
 		return
 	}
-	respond(w, api.Status{Leader: v.Leader, Term: v.Term, Jobs: st.Jobs, Fleet: f, Plan: p})
+	respond(w, api.Status{Endpoints: v.Network.Endpoints(), Leader: v.Leader, Term: v.Term, Jobs: st.Jobs, Fleet: f, Plan: p})
 }
 
 func (s *server) action(w http.ResponseWriter, r *http.Request) {
@@ -111,7 +127,7 @@ func (s *server) action(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if old, ok := st.Requests[a.RequestID]; !ok && a.Kind == "retry-cancel" {
-			j := st.Jobs[a.Job]
+			j, _ := control.ResolveJob(st.Jobs, a.Job)
 			if j != nil && j.Latest() != nil {
 				if _, live := v.Active[j.Latest().Node]; !live {
 					http.Error(w, "cannot confirm running attempt", 409)

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -11,6 +12,7 @@ import (
 	"slices"
 	"strings"
 
+	"gdac/internal/api"
 	"gdac/internal/config"
 	"gdac/internal/scheduler"
 )
@@ -19,23 +21,32 @@ const help = `GDAC Dispatches All Compute
 
 Usage: gdac [--dir CLIENT_DIR] [--node NODE] [--json] <command> [options]
 
-  init    Create a private deployment (--dir NEW_DIR)
+  init    Create a private deployment [--dir ROOT] or prepare with --join
+  start, stop  Manually manage the local daemon [--dir NODE_DIR]
+  network  Show membership (network create is an alias for init)
+  invite  Issue a private invitation (--id NODE --host IP --out FILE)
+  join    Enroll a new installation [--dir ROOT] INVITATION
+  remove  Retire NODE without deleting its files
+  leave   Retire this local node [--dir NODE_DIR]
   revoke  Revoke a node in the offline deployment (--dir DIR NODE)
   templates   List local TOML templates
-  submit  Submit FILE or @NAME [--auto-transfer] [--require JOB:EVENT]
+  submit  Submit FILE or @TEMPLATE [--name NAME] [--auto-transfer] [--require JOB:EVENT]
           [--when JOB:running] [--exclusive | --exclusive-node]
   check   Validate a job without submitting or running it
   tui     Open the interactive dashboard
   status  Show current jobs, nodes and waiting reasons
   fetch   Retrieve completed outputs (JOB NEW_DIR)
   logs    Read command output by job ID
+  rename  Rename an open job (JOB NAME)
+  JOB accepts a full ID, unique prefix or an open job name.
   link, import, verify, unlink, transfer              Manage packages
   storage, pin, allow-auto, prune                      Inspect and clean replicas
   gc      Preview private instance cleanup on a node [--apply]
   pause, resume, cancel, retry-cancel, kill, retry    Control a job
   priority, can-preempt, preemptible                  Change policy
 
-  plan    Simulate one scheduling round from a JSON snapshot
+  snapshot  Export the current scheduler input as JSON
+  plan    Simulate one scheduling round from a JSON snapshot or --live
   help    Show this help
 `
 
@@ -63,6 +74,19 @@ func run(args []string, in io.Reader, out io.Writer) error {
 		}
 		fmt.Fprintln(out, "Updated offline revocation lists. Distribute revoked.der to nodes and clients, then restart daemons. Voter membership is unchanged.")
 		return nil
+	case "start", "stop":
+		return service(args, out)
+	case "leave":
+		return leave(args[1:], out)
+	case "invite":
+		return invite(args[1:], out)
+	case "join":
+		return join(args[1:], out)
+	case "network":
+		if len(args) > 1 && args[1] == "create" {
+			return initialize(args[2:], out)
+		}
+		return remote(args, out)
 	case "init":
 		return initialize(args[1:], out)
 	case "plan":
@@ -75,15 +99,30 @@ func run(args []string, in io.Reader, out io.Writer) error {
 func simulate(args []string, in io.Reader, out io.Writer) error {
 	f := flag.NewFlagSet("plan", flag.ContinueOnError)
 	f.SetOutput(io.Discard)
+	live := f.Bool("live", false, "read the current scheduler input from GDAC")
 	asJSON := f.Bool("json", false, "print the complete target graph")
 	f.Usage = func() {
-		fmt.Fprintln(out, "Usage: gdac plan [--json] <snapshot.json|->\nRead a file or stdin (-). No jobs will run.")
+		fmt.Fprintln(out, "Usage: gdac plan [--json] <snapshot.json|-|--live>\nRead the network, a file or stdin (-). No jobs will run.")
 	}
 	if err := f.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return nil
 		}
 		return err
+	}
+	if *live {
+		if f.NArg() != 0 {
+			return errors.New("choose either --live or a snapshot file")
+		}
+		c, err := api.Open(config.ClientDir())
+		if err != nil {
+			return err
+		}
+		var snap scheduler.Snapshot
+		if err := c.Call(context.Background(), "", "/v1/snapshot", nil, &snap); err != nil {
+			return err
+		}
+		return showPlan(out, snap, *asJSON)
 	}
 	if f.NArg() != 1 {
 		return errors.New("plan expects a snapshot file or - for stdin")
@@ -108,11 +147,14 @@ func simulate(args []string, in io.Reader, out io.Writer) error {
 	if s.Nodes == nil {
 		return errors.New("snapshot needs a nodes array")
 	}
+	return showPlan(out, s, *asJSON)
+}
+func showPlan(out io.Writer, s scheduler.Snapshot, asJSON bool) error {
 	plan, err := scheduler.Schedule(s)
 	if err != nil {
 		return err
 	}
-	if *asJSON {
+	if asJSON {
 		enc := json.NewEncoder(out)
 		enc.SetIndent("", "  ")
 		return enc.Encode(plan)

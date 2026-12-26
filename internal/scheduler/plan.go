@@ -26,8 +26,9 @@ type Request struct {
 }
 
 type Snapshot struct {
-	Nodes []Node    `json:"nodes"`
-	Queue []Request `json:"queue"`
+	Waiting map[string]string `json:"waiting,omitempty"` // jobs blocked before placement
+	Nodes   []Node            `json:"nodes"`
+	Queue   []Request         `json:"queue"`
 }
 
 type Dispatch struct {
@@ -201,6 +202,7 @@ func Schedule(s Snapshot) (Plan, error) {
 		return Plan{}, err
 	}
 	p := Plan{Dispatches: []Dispatch{}, Waiting: map[string]string{}, Nodes: map[string]NodePlan{}}
+	maps.Copy(p.Waiting, s.Waiting)
 	for _, w := range work {
 		w.reserveRecoveries(&p)
 	}

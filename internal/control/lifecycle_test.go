@@ -61,6 +61,7 @@ func TestSubmissionAndGrantT01T03T15(t *testing.T) {
 		t.Fatal("accepted conflicting command")
 	}
 	v = spec()
+	v.Name = "another"
 	a.RequestID = "b"
 	if other, err := s.Apply(a); err != nil || other.ID == j.ID {
 		t.Fatal("different submissions merged")

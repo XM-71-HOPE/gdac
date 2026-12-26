@@ -121,11 +121,12 @@ start = "python -c 'import sys; assert sys.prefix != sys.base_prefix' && echo ve
             assert dashboard.wait(timeout=5) == 0
             assert termios.tcgetattr(slave) == before
         deadline = time.monotonic() + 10
-        while not json.loads(cli("--json", "status", "job-1"))["attempts"][-1]["released"]:
+        job_id, = json.loads(cli("--json", "status"))["jobs"]
+        while not json.loads(cli("--json", "status", job_id))["attempts"][-1]["released"]:
             if time.monotonic() > deadline:
                 raise RuntimeError("Output was never released")
             time.sleep(0.1)
-        cli("fetch", "job-1", work / "result")
+        cli("fetch", job_id[:8], work / "result")
         assert (work / "result/result").read_text() == "verified\n"
         print("Passed PTY, template submission, dry run, private venv and output verification")
 

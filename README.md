@@ -14,16 +14,30 @@ This first version targets a small fleet under one trusted operator.
 Use disposable inputs for initial trials. Test the real checkpoint and
 resume commands for each workload before relying on automated preemption.
 
+## Install
+
+On Linux with Go 1.26 or newer, run the following from the repository root.
+`make install` puts both programs under `~/.local/bin` by default. Make sure
+that directory is on your shell's `PATH`.
+
+```sh
+make install
+gdac help
+```
+
+For a checkout-only build use `make build` and
+`export PATH="$PWD/bin:$PATH"` in the current shell. The CLI locates
+`gdacd` beside its own executable when you run `gdac start`.
+
 ## Simulate a scheduling round
 
-Build with Go 1.26 or newer, then run either example without a GPU. The simulation reads a
+Run either example without a GPU or a daemon. The simulation reads a
 snapshot, prints a proposed plan and exits. It runs no commands, transfers no
 files, and reserves no devices.
 
 ```sh
-go build -o bin/gdac ./cmd/gdac
-bin/gdac plan examples/recovery.json
-bin/gdac plan --json examples/nested.json
+gdac plan examples/recovery.json
+gdac plan --json examples/nested.json
 ```
 
 In the first example, a 12 GiB training job can resume alongside a 4 GiB
@@ -41,6 +55,19 @@ claim from resuming or yielding. The snapshot carries resolved permissions
 resolved before scheduling. Use `--json` for the full target graph and
 attempt IDs. A simulated plan does not grant permission to start a process.
 
+With a live deployment, use `gdac plan --live` to inspect the current
+scheduling round. Save a snapshot to vary priorities or capacities offline.
+
+```sh
+gdac snapshot > round.json
+gdac plan --json round.json
+gdac snapshot | gdac plan -
+```
+
+A snapshot contains scheduler inputs and waiting reasons from one cluster
+read. It omits command definitions and grants. It can include private hardware
+details, job IDs and preparation errors. Treat it as private.
+
 ## Run a private development node
 
 Use Linux with `openat2`, unprivileged user namespaces, Bubblewrap (`bwrap`)
@@ -48,32 +75,38 @@ and `/bin/sh`. Pick a **new** directory for the deployment. The virtual device
 is a scheduling budget for testing. Commands still run on the host CPU.
 
 ```sh
-go build -o bin/ ./cmd/...
-bin/gdac init --dir "$HOME/gdac-demo" --virtual 16GiB
-bin/gdacd --dir "$HOME/gdac-demo/nodes/local"
+export GDAC_ROOT="$HOME/gdac-demo"
+gdac init --virtual 16GiB
+gdac start
+gdac status
+gdac check examples/job.toml
+gdac submit examples/job.toml --name demo
+gdac status demo
 ```
 
-In another terminal, from the repository root:
+Save the full ID printed by `submit`. While the example is running,
+try `gdac pause demo`, wait for `paused` and run `gdac resume demo`.
+The resumed attempt can read the original output. Use the ID from
+`gdac status` after the job closes. The output lives under
+`$GDAC_ROOT/nodes/local/work/outputs/FULL_ID`.
 
-```sh
-export GDAC_HOME="$HOME/gdac-demo/client"
-bin/gdac status
-bin/gdac check examples/job.toml
-bin/gdac --request-id first-demo submit examples/job.toml
-bin/gdac status job-1
-bin/gdac logs job-1
-```
+Use `gdac stop` to shut down the daemon. Its log is in the node directory
+as `daemon.log`. For foreground use, run `gdacd` instead of `gdac start`
+and stop with Ctrl+C. Restart manually. Stopping GDAC leaves running jobs
+alone. Use `gdac cancel JOB` for a cooperative stop or `gdac kill JOB` for
+a forced stop. A suspended job may need to resume before cancellation.
 
-While the example is running, try `bin/gdac pause job-1`, then wait for
-`paused` and run `bin/gdac resume job-1`. The resumed attempt can read the
-original output. Use `bin/gdac --json status job-1` for individual commands
-and their outcomes. The output directory for this example is
-`$HOME/gdac-demo/nodes/local/work/outputs/job-1`.
+| Location | Default | Explicit selection |
+| --- | --- | --- |
+| Deployment root | `~/.gdac` | `GDAC_ROOT` or `gdac init --dir ROOT` |
+| Operator credentials and templates | `$GDAC_ROOT/client` | `GDAC_HOME` or `gdac --dir CLIENT_DIR status` |
+| Local node files | `$GDAC_ROOT/nodes/ID` for a single host | `GDAC_NODE_DIR` or `gdacd --dir NODE_DIR` |
 
-Stop the daemon with Ctrl+C. Restart it manually using the same directory.
-Quitting the daemon does not cancel jobs. Use `cancel JOB` to request the
-configured cooperative stop, or `kill JOB` to explicitly force a stop.
-A suspended job may need to resume before cancellation.
+One-off flags do not update your shell. Use the same `GDAC_ROOT` in
+subsequent terminals. For older deployments and multi-node trees,
+select the directory explicitly with `gdac start --dir NODE_DIR` and
+`gdac stop --dir NODE_DIR`. Each node keeps its own packages in `packages/`
+and its environments, journals and job outputs under `work/`.
 
 The default loopback deployment uses ports 9870–9872. The new directory
 contains administrator credentials in `client/`, private node credentials
@@ -99,9 +132,9 @@ rejects symbolic links. A link leaves the external directory in place. An
 import copies its contents into managed storage.
 
 ```sh
-bin/gdac link "$HOME/gdac-demo/nodes/local/inbox/books" datasets/books@1.4.0
-bin/gdac verify datasets/books@1.4.0
-bin/gdac storage
+gdac link "$GDAC_ROOT/nodes/local/inbox/books" datasets/books@1.4.0
+gdac verify datasets/books@1.4.0
+gdac storage
 ```
 
 Add a package requirement to a job and refer to `inputs/books` in its commands.
@@ -122,7 +155,7 @@ alone cannot justify removing the last managed copy.
 
 ## Interactive dashboard
 
-With `GDAC_HOME` set to your client directory, run `bin/gdac tui`. The
+Run `gdac tui` from the operator host. The
 dashboard refreshes once per second. A connectivity error marks the last
 snapshot as disconnected. The dashboard never schedules work locally.
 
@@ -143,13 +176,71 @@ disable colors. Force termination remains an explicit CLI command.
 
 ## Deploy multiple nodes
 
-Start with an offline machine and a new directory. Replace the example IPs
-with addresses assigned to the hosts on your private network. All three
+Replace the example IPs with addresses on your private network. All
 compute hosts need to reach one another on TCP ports 9870 (GDAC), 9871
 (control client) and 9872 (voter replication). Operator clients only use
 9870. Keep clocks synchronized. Every control-plane host, including any
 entry-only host, must be trusted with cluster state and job execution.
 This release targets one administrative domain.
+
+### Add a node to a running network
+
+For a new network, choose an IP that the other nodes can reach from the
+start. The default `127.0.0.1` supports local tests on separate ports.
+On the first host, use a fresh root and run the following.
+
+```sh
+gdac init --id home --host 10.0.0.11
+gdac start
+gdac invite --id worker --host 10.0.0.12 --out worker.invite
+```
+
+`gdac network create` is an alias for `gdac init`. Issue invitations from
+the original deployment root with its operator credentials and signing keys.
+For a custom location, use `gdac invite --dir ROOT ...`. The issuing CLI
+needs access to a live majority. It signs locally. Keep the entire root
+private and send only the invitation file over a trusted channel. Whoever
+redeems the invitation first receives node access. Its default lifetime is
+30 minutes. Set `--ttl 10m` to shorten it. Use `--entry-only` for a
+non-voting API node, or `--virtual 16GiB` for a simulated compute node.
+
+On the worker, with a fresh root, run the following.
+
+```sh
+gdac join worker.invite
+gdac start
+```
+
+You can run `gdac init --join` first to create a join-ready directory.
+A plain `gdac init` creates a separate deployment. Join refuses to merge
+deployments or replace existing history. After an interrupted claim, retry
+with the same directory and invitation before expiry. Delete the private
+invitation after enrollment. The new host receives its own credentials.
+Run operator commands on the administrator host.
+
+```sh
+gdac network
+gdac status
+```
+
+A compute node synchronizes as a non-voting learner, then joins the voter
+set. Finish one membership change before starting the next. A two-voter
+network needs both for new decisions. Add a third voter for single-host
+failure tolerance. The CLI remembers active endpoints after `status` or
+`network`. Refresh each operator client before retiring its only known
+endpoint. Local storage operations still target the selected node.
+
+Before retiring a worker, finish its jobs and transfers, fetch any outputs
+and preserve needed packages. Use `gdac leave` on the running worker or
+`gdac remove worker` from the operator host. Keep a majority online until
+`gdac network` reports `removed`. Use `remove` to withdraw an unused
+invitation or an abandoned learner too. Retired node IDs stay reserved.
+Retirement leaves files on disk and does not revoke certificates.
+Follow the separate revocation procedure below when withdrawing trust.
+
+### Bootstrap a complete topology
+
+For an offline bootstrap, create a new directory from a machine list.
 
 ```json
 [
@@ -160,14 +251,13 @@ This release targets one administrative domain.
 ```
 
 Save the list in `machines.json`, then run
-`bin/gdac init --dir ./deployment --topology machines.json`. Distribute
+`gdac init --dir ./deployment --topology machines.json`. Distribute
 only the matching `nodes/ID` directory to each machine. Start
 `gdacd --dir /path/to/ID` on each machine. Keep `offline/` and its signing
 keys offline. Give the operator the `client/` directory. Use
 `gdac --dir /path/to/client status` to confirm all three nodes are visible.
 Add `"entry_only":true` at initialization to run an additional API endpoint
-outside the voter set. Membership is static. Two voters require both to
-dispatch. Three require two.
+outside the voter set. Later additions can use the invitation workflow.
 
 By default, status, checks and job actions try the next endpoint after
 connection failure. Job actions reuse their original request ID. Use
@@ -237,25 +327,41 @@ shared caches and package directories in place.
 The Docker adapter is experimental. Set `runtime = "docker"` and specify
 `image` in `[environment.config]`. It needs a working Docker CLI and
 engine, GPU support for physical cards, and an image with a shell, sleep
-and ln. Build a static helper with `CGO_ENABLED=0 go build -o bin/gdacd ./cmd/gdacd`
-when using a different container userspace. A preserved container requires
+and ln. Use the static build from `make build` for a different container
+userspace. A preserved container requires
 unchanged device and input bindings on resume.
 
 ## Reuse a job and follow its progress
 
-Keep a TOML file in `$GDAC_HOME/templates/train.toml`. Use `gdac templates`
-to list local definitions. Run `gdac check @train`, then
-`gdac submit @train` or enter `@train` at the dashboard submission prompt.
+Keep a TOML file in the client directory under `templates/train.toml`.
+Use `gdac templates` to list local definitions. Run `gdac check @train`,
+then `gdac submit @train` or enter `@train` at the dashboard submission prompt.
 Each submission snapshots a new job. Supply a stable `--request-id` before
 the command when retrying an uncertain request.
 
+Each job gets a permanent, random 32-digit hexadecimal ID. The table displays
+a unique prefix. Use the full ID for scripts and historical records.
+Older `job-N` IDs keep working. `--name` overrides the TOML name for one
+submission or supplies a missing name. Names are case-sensitive and unique
+among open jobs in the network, including paused and preempted jobs.
+Success, failure and cancellation release the name. Historical jobs retain
+their display names and remain accessible by ID.
+
 ```sh
-bin/gdac priority job-1 10
-bin/gdac preemptible job-1 false
-bin/gdac can-preempt job-1 false
-bin/gdac submit evaluate.toml --require job-1:success
-bin/gdac fetch job-1 ./results-1
+gdac submit @train --name cqa
+gdac priority cqa 10
+gdac preemptible cqa false
+gdac can-preempt cqa false
+gdac submit evaluate.toml --require cqa:success
+gdac rename cqa cqa-first
 ```
+
+Use an open name, a full ID, or an unambiguous ID prefix in job commands.
+If a name overlaps another ID prefix, use `@name` for the job name or
+quote `'#prefix'` to select by ID. In the file position, `@train` still
+means a template. Dependencies bind to permanent IDs at submission, so
+renaming or reusing a name leaves existing dependencies unchanged.
+After closure, use `gdac logs ID` and `gdac fetch ID ./results-1`.
 
 Priority can be `min`, an integer, or `max`. Ties keep their original
 enqueue order. A higher priority can interrupt only jobs with a lower
@@ -268,7 +374,7 @@ count and named-card matching.
 Multiple `--require` conditions must all hold. An omitted event means
 `closed`, including failure and cancellation. Use `start` after actual
 launch, `success` for successful completion including foreground finalize,
-or `--when job-1:running` for a live check at first launch only. A dependency
+or `--when cqa:running` for a live check at first launch only. A dependency
 does not copy outputs to another node.
 
 Write a short UTF-8 message (up to 256 bytes) to `$GDAC_PROGRESS` from a

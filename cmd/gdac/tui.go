@@ -167,7 +167,7 @@ func (d *dashboard) frame(width, height int) string {
 				style = dim
 			}
 			p, _ := json.Marshal(j.Priority)
-			label = cell(id, 12) + cell(j.Spec.Name, nameWidth) + cell(strings.Trim(string(p), "\""), 11) + cell(state, 15) + node
+			label = cell(shortID(d.view.Jobs, id), 12) + cell(j.Spec.Name, nameWidth) + cell(strings.Trim(string(p), "\""), 11) + cell(state, 15) + node
 		}
 		if id == d.selected {
 			line(highlight, "› "+label)

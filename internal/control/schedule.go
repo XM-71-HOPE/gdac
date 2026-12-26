@@ -218,15 +218,15 @@ func (s *State) Build(f Fleet) (scheduler.Snapshot, map[string]string) {
 	return snap, waiting
 }
 
-func (s *State) Preview(f Fleet) (scheduler.Plan, error) {
+func (s *State) Snapshot(f Fleet) scheduler.Snapshot {
 	snap, waiting := s.Build(f)
-	p, err := scheduler.Schedule(snap)
-	if err != nil {
-		return p, err
+	if snap.Nodes == nil {
+		snap.Nodes = []scheduler.Node{}
 	}
-	maps.Copy(p.Waiting, waiting)
-	return p, nil
+	snap.Waiting = waiting
+	return snap
 }
+func (s *State) Preview(f Fleet) (scheduler.Plan, error) { return scheduler.Schedule(s.Snapshot(f)) }
 
 // valid rechecks every new wait, including indirect victims whose priority
 // or protection could have changed since the handoff was planned.

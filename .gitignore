@@ -8,3 +8,7 @@
 **/key.pem
 **/revoked.der
 **/__pycache__/
+/.gdac/
+*.invite
+*.invite.json
+**/join.json

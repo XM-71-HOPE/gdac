@@ -4,7 +4,6 @@ package api
 import (
 	"bytes"
 	"context"
-
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -14,8 +13,10 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"time"
 
+	"gdac/internal/cluster"
 	"gdac/internal/config"
 	"gdac/internal/control"
 	"gdac/internal/identity"
@@ -24,11 +25,12 @@ import (
 )
 
 type Status struct {
-	Leader string                  `json:"leader"`
-	Term   int64                   `json:"term"`
-	Jobs   map[string]*control.Job `json:"jobs"`
-	Fleet  control.Fleet           `json:"fleet"`
-	Plan   scheduler.Plan          `json:"preview"`
+	Endpoints map[string]string       `json:"endpoints,omitempty"`
+	Leader    string                  `json:"leader"`
+	Term      int64                   `json:"term"`
+	Jobs      map[string]*control.Job `json:"jobs"`
+	Fleet     control.Fleet           `json:"fleet"`
+	Plan      scheduler.Plan          `json:"preview"`
 }
 
 type Log struct {
@@ -37,8 +39,10 @@ type Log struct {
 }
 
 type Client struct {
-	cfg  config.Client
-	keys identity.Files
+	cache string
+	known atomic.Pointer[map[string]string]
+	cfg   config.Client
+	keys  identity.Files
 }
 
 func Open(dir string) (*Client, error) {
@@ -49,7 +53,36 @@ func Open(dir string) (*Client, error) {
 	if err := local.Read(dir+"/config.json", &c.cfg); err != nil {
 		return nil, err
 	}
+	c.cache = dir + "/endpoints.json"
+	var cached map[string]string
+	if err := local.Read(c.cache, &cached); err == nil && len(cached) > 0 {
+		c.known.Store(&cached)
+	}
 	return c, nil
+}
+
+func (c *Client) endpoints() map[string]string {
+	if p := c.known.Load(); p != nil {
+		return *p
+	}
+	return c.cfg.Endpoints
+}
+
+// Cache only discovery hints. Peer authorization always uses the original
+// client trust root and the exact requested node identity.
+func (c *Client) remember(out any) {
+	var endpoints map[string]string
+	switch v := out.(type) {
+	case *Status:
+		endpoints = v.Endpoints
+	case *map[string]cluster.Participant:
+		endpoints = cluster.Network{Nodes: *v}.Endpoints()
+	}
+	if len(endpoints) > 0 && !maps.Equal(endpoints, c.endpoints()) {
+		copy := maps.Clone(endpoints)
+		c.known.Store(&copy)
+		_ = local.Write(c.cache, copy)
+	}
 }
 
 func (c *Client) Call(ctx context.Context, node, path string, in, out any) error {
@@ -59,10 +92,12 @@ func (c *Client) Call(ctx context.Context, node, path string, in, out any) error
 	// Storage paths and logs belong to one node. Replicated actions carry
 	// the exact same request ID across attempts.
 	err := c.call(ctx, c.cfg.Default, path, in, out)
-	if path != "/v1/status" && path != "/v1/actions" && path != "/v1/check" {
+	switch path {
+	case "/v1/snapshot", "/v1/status", "/v1/actions", "/v1/check", "/v1/network", "/v1/invite", "/v1/join", "/v1/remove":
+	default:
 		return err
 	}
-	for _, other := range slices.Sorted(maps.Keys(c.cfg.Endpoints)) {
+	for _, other := range slices.Sorted(maps.Keys(c.endpoints())) {
 		if other == c.cfg.Default {
 			continue
 		}
@@ -77,9 +112,18 @@ func (c *Client) Call(ctx context.Context, node, path string, in, out any) error
 var errUnavailable = errors.New("endpoint unavailable")
 
 func (c *Client) call(ctx context.Context, node, path string, in, out any) error {
-	addr := c.cfg.Endpoints[node]
+	addr := c.endpoints()[node]
+	if addr == "" && node != "" && node != c.cfg.Default {
+		var nodes map[string]cluster.Participant
+		if err := c.Call(ctx, "", "/v1/network", nil, &nodes); err != nil {
+			return err
+		}
+		if p := nodes[node]; p.Phase == cluster.Active {
+			addr = p.API
+		}
+	}
 	if addr == "" {
-		return fmt.Errorf("unknown endpoint %q", node)
+		return fmt.Errorf("%w: unknown endpoint %q", errUnavailable, node)
 	}
 	cfg, err := c.keys.TLS()
 	if err != nil {
@@ -121,7 +165,11 @@ func (c *Client) call(ctx context.Context, node, path string, in, out any) error
 		}
 		return fmt.Errorf("%s: %s", resp.Status, bytes.TrimSpace(b))
 	}
-	return json.NewDecoder(resp.Body).Decode(out)
+	if err := json.NewDecoder(resp.Body).Decode(out); err != nil {
+		return err
+	}
+	c.remember(out)
+	return nil
 }
 
 type StorageAction struct {
@@ -139,4 +187,10 @@ type Cleanup struct {
 	Ref    string `json:"ref"`
 	Reason string `json:"reason"`
 	Bytes  int64  `json:"bytes"`
+}
+
+func Leave(ctx context.Context, dir string, n config.Node) error {
+	c := &Client{cfg: config.Client{Default: n.ID, Endpoints: n.Endpoints}, keys: identity.In(dir + "/api")}
+	var result any
+	return c.Call(ctx, n.ID, "/v1/leave", struct{}{}, &result)
 }

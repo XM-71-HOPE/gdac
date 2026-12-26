@@ -30,13 +30,17 @@ func (s *server) peer(w http.ResponseWriter, r *http.Request) {
 		log.Printf("denied replica request from %q for %q", cn, r.URL.Path)
 		http.Error(w, "no matching transfer or verification authorization", 403)
 	}
-	if !ok || s.cfg.Endpoints[target] == "" {
+	if !ok {
 		deny()
 		return
 	}
-	st, _, err := s.state(r.Context())
+	st, view, err := s.state(r.Context())
 	if err != nil {
 		http.Error(w, err.Error(), 503)
+		return
+	}
+	if _, ok := view.Active[target]; !ok {
+		deny()
 		return
 	}
 	kind, id, ok := strings.Cut(strings.TrimPrefix(r.URL.Path, "/v1/peer/"), "/")
@@ -108,7 +112,11 @@ func (s *server) peer(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *server) peerGet(ctx context.Context, node, action string) (io.ReadCloser, error) {
-	remote := s.cfg.Endpoints[node]
+	view, err := s.db.Read(ctx)
+	if err != nil {
+		return nil, err
+	}
+	remote := view.Network.Endpoints()[node]
 	if remote == "" {
 		return nil, errors.New("unknown remote node")
 	}

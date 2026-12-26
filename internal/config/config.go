@@ -32,6 +32,7 @@ type Machine struct {
 }
 
 type Node struct {
+	Existing bool `json:"existing,omitempty"`
 	Machine
 	Token     string            `json:"token"`
 	Members   []cluster.Member  `json:"voters"`
@@ -124,7 +125,7 @@ func Bootstrap(dir string, nodes []Machine) error {
 		if _, err := api.Issue(filepath.Join(root, "api"), "node-"+m.ID, m.Host); err != nil {
 			return err
 		}
-		if err := local.Write(filepath.Join(root, "config.json"), Node{m, token, voters, endpoints}); err != nil {
+		if err := local.Write(filepath.Join(root, "config.json"), Node{Machine: m, Token: token, Members: voters, Endpoints: endpoints}); err != nil {
 			return err
 		}
 	}
@@ -138,7 +139,7 @@ func ParseMachines(data []byte) ([]Machine, error) {
 }
 
 func (n Node) Cluster(dir string) cluster.Config {
-	return cluster.Config{ID: n.ID, Token: n.Token, Dir: filepath.Join(dir, "etcd"), Control: identity.In(filepath.Join(dir, "control")), Members: n.Members}
+	return cluster.Config{Existing: n.Existing, ID: n.ID, Token: n.Token, Dir: filepath.Join(dir, "etcd"), Control: identity.In(filepath.Join(dir, "control")), Members: n.Members}
 }
 
 // RevokeNode updates the offline deployment tree. It never changes the
@@ -155,11 +156,21 @@ func RevokeNode(dir, id string) error {
 	if err := unix.Flock(int(lock.Fd()), unix.LOCK_EX); err != nil {
 		return err
 	}
-	var c Client
-	if err := local.Read(filepath.Join(dir, "client", "config.json"), &c); err != nil {
+	nodes, err := os.ReadDir(filepath.Join(dir, "nodes"))
+	if err != nil {
 		return err
 	}
-	if c.Endpoints[id] == "" {
+	known := make(map[string]bool)
+	for _, n := range nodes {
+		if !n.IsDir() {
+			continue
+		}
+		if !identity.ValidName(n.Name()) {
+			return errors.New("invalid deployment node")
+		}
+		known[n.Name()] = true
+	}
+	if !known[id] {
 		return errors.New("unknown node")
 	}
 	for _, plane := range []string{"control", "api"} {
@@ -171,10 +182,7 @@ func RevokeNode(dir, id string) error {
 		if err != nil {
 			return err
 		}
-		for node := range c.Endpoints {
-			if !identity.ValidName(node) {
-				return errors.New("invalid deployment node")
-			}
+		for node := range known {
 			if err := local.WriteBytes(identity.In(filepath.Join(dir, "nodes", node, plane)).CRL, b); err != nil {
 				return err
 			}

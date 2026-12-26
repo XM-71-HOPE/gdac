@@ -116,6 +116,32 @@ func (a *Authority) Save(dir string) error {
 }
 
 func (a *Authority) Issue(dir, name string, hosts ...string) (Files, error) {
+	return a.IssueFor(dir, name, 365*24*time.Hour, false, hosts...)
+}
+
+// The role CN contains a space and cannot collide with any static node ID.
+// The CA binds each dynamic voter's own ID in its organizational unit.
+const ComputeCN = "GDAC compute"
+
+func ControlMatches(cert *x509.Certificate, id string) bool {
+	s := cert.Subject
+	return s.CommonName == id || s.CommonName == ComputeCN && len(s.OrganizationalUnit) == 1 && s.OrganizationalUnit[0] == id
+}
+
+func LoadAuthority(dir string) (*Authority, error) {
+	files := In(dir)
+	pair, err := tls.LoadX509KeyPair(files.CA, files.Key)
+	if err != nil {
+		return nil, err
+	}
+	key, ok := pair.PrivateKey.(ed25519.PrivateKey)
+	if !ok || !pair.Leaf.IsCA {
+		return nil, errors.New("invalid deployment authority")
+	}
+	return &Authority{cert: pair.Leaf, key: key}, nil
+}
+
+func (a *Authority) IssueFor(dir, name string, lifetime time.Duration, voter bool, hosts ...string) (Files, error) {
 	files := In(dir)
 	if !ValidName(name) {
 		return files, errors.New("invalid certificate name")
@@ -124,9 +150,13 @@ func (a *Authority) Issue(dir, name string, hosts ...string) (Files, error) {
 	if err != nil {
 		return files, err
 	}
-	t, err := template(name, 365*24*time.Hour)
+	t, err := template(name, lifetime)
 	if err != nil {
 		return files, err
+	}
+	if voter {
+		t.Subject.CommonName = ComputeCN
+		t.Subject.OrganizationalUnit = []string{name}
 	}
 	t.ExtKeyUsage = []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth}
 	if len(hosts) > 0 {

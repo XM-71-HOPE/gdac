@@ -180,6 +180,7 @@ func Decode(data []byte) (*State, error) {
 }
 
 type Action struct {
+	Name        string           `json:"name,omitempty"`
 	RequestID   string           `json:"request_id"`
 	Kind        string           `json:"kind"`
 	Job         string           `json:"job,omitempty"`
@@ -214,19 +215,28 @@ func (s *State) Apply(a Action) (*Job, error) {
 		if err := a.Spec.Validate(); err != nil {
 			return nil, err
 		}
-		for _, rule := range append(append([]string{}, a.Spec.Require...), a.Spec.When...) {
-			id, _ := domain.Dependency(rule)
-			if s.Jobs[id] == nil {
-				return nil, fmt.Errorf("unknown dependency %q", id)
-			}
+		spec := *a.Spec
+		if err := s.availableName(spec.Name, ""); err != nil {
+			return nil, err
+		}
+		if spec.Require, err = s.bind(spec.Require); err != nil {
+			return nil, err
+		}
+		if spec.When, err = s.bind(spec.When); err != nil {
+			return nil, err
 		}
 		s.Sequence++
-		j = &Job{ID: fmt.Sprintf("job-%d", s.Sequence), Spec: *a.Spec, Intent: Run, Rank: domain.Rank{Priority: a.Spec.Priority, Sequence: s.Sequence}}
+		j = &Job{ID: s.newID(), Spec: spec, Intent: Run, Rank: domain.Rank{Priority: spec.Priority, Sequence: s.Sequence}}
 		s.Jobs[j.ID] = j
 	} else {
-		j = s.Jobs[a.Job]
-		if j == nil {
-			return nil, fmt.Errorf("unknown job %q", a.Job)
+		j, err = ResolveJob(s.Jobs, a.Job)
+		if err != nil {
+			return nil, err
+		}
+		if a.Kind == "rename" {
+			if err := s.availableName(a.Name, j.ID); err != nil {
+				return nil, err
+			}
 		}
 		if err := j.change(a); err != nil {
 			return nil, err
@@ -256,6 +266,8 @@ func (j *Job) change(a Action) error {
 		return errors.New("job is closing or already closed")
 	}
 	switch a.Kind {
+	case "rename":
+		j.Spec.Name = a.Name
 	case "policy":
 		if a.Priority != nil {
 			j.Priority = *a.Priority

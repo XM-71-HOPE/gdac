@@ -9,22 +9,28 @@ import (
 	"io"
 	"maps"
 	"os"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
 	"text/tabwriter"
 
 	"gdac/internal/api"
+	"gdac/internal/cluster"
 	"gdac/internal/config"
 	"gdac/internal/control"
 	"gdac/internal/domain"
+	"gdac/internal/local"
 	"gdac/internal/scheduler"
 )
 
 func initialize(args []string, out io.Writer) error {
 	f := flag.NewFlagSet("init", flag.ContinueOnError)
 	f.SetOutput(out)
-	root := f.String("dir", "", "new deployment directory")
+	id := f.String("id", "local", "initial node ID")
+	host := f.String("host", "127.0.0.1", "initial node IP address")
+	pending := f.Bool("join", false, "initialize for enrollment only")
+	root := f.String("dir", config.Root(), "new deployment directory")
 	topology := f.String("topology", "", "path to a JSON machine list")
 	virtual := f.String("virtual", "", "single simulated GPU capacity (e.g. 16GiB)")
 	port := f.Int("port", 9870, "first of three local ports")
@@ -32,16 +38,21 @@ func initialize(args []string, out io.Writer) error {
 		return err
 	}
 	if *root == "" || f.NArg() != 0 || *topology != "" && *virtual != "" {
-		return errors.New("usage: gdac init --dir NEW_DIR [--virtual 16GiB | --topology FILE]")
+		return errors.New("usage: gdac init [--dir NEW_DIR] [--virtual 16GiB | --topology FILE | --join]")
 	}
-	nodes := []config.Machine{{ID: "local", Host: "127.0.0.1", Port: *port}}
-	if *virtual != "" {
-		var size domain.Bytes
-		if err := size.UnmarshalText([]byte(*virtual)); err != nil || size == 0 {
-			return errors.New("invalid virtual GPU capacity")
+	if *pending {
+		if *topology != "" || *virtual != "" || *id != "local" || *host != "127.0.0.1" || *port != 9870 {
+			return errors.New("node settings come from the invitation")
 		}
-		nodes[0].Virtual = true
-		nodes[0].Hardware = scheduler.Node{RAM: 64 * domain.GiB, Concurrent: true, GPUs: []domain.GPU{{UUID: "virtual-0", Name: "gpu0", Model: "simulated", VRAM: size}}}
+		if err := initJoin(*root); err != nil {
+			return err
+		}
+		fmt.Fprintln(out, "Ready for gdac join in", *root)
+		return nil
+	}
+	nodes := []config.Machine{{ID: *id, Host: *host, Port: *port}}
+	if err := virtualGPU(&nodes[0], *virtual); err != nil {
+		return err
 	}
 	if *topology != "" {
 		b, err := os.ReadFile(*topology)
@@ -55,6 +66,11 @@ func initialize(args []string, out io.Writer) error {
 	}
 	if err := config.Bootstrap(*root, nodes); err != nil {
 		return err
+	}
+	if len(nodes) == 1 {
+		if err := local.Write(filepath.Join(*root, "local.json"), nodes[0].ID); err != nil {
+			return err
+		}
 	}
 	fmt.Fprintf(out, "Created %d node directories in %s/nodes. Keep %s/offline private.\n", len(nodes), *root, *root)
 	fmt.Fprintf(out, "Client directory: %s/client\n", *root)
@@ -72,7 +88,7 @@ func remote(args []string, out io.Writer) error {
 	flags := flag.NewFlagSet("gdac", flag.ContinueOnError)
 	flags.SetOutput(out)
 	var o commonOptions
-	flags.StringVar(&o.dir, "dir", os.Getenv("GDAC_HOME"), "client credentials directory")
+	flags.StringVar(&o.dir, "dir", config.ClientDir(), "client credentials directory")
 	flags.StringVar(&o.node, "node", "", "API endpoint to contact")
 	flags.BoolVar(&o.json, "json", false, "print JSON")
 	flags.StringVar(&o.request, "request-id", config.ID(), "idempotency key")
@@ -96,6 +112,44 @@ func remote(args []string, out io.Writer) error {
 			return errors.New("usage: gdac templates")
 		}
 		return listTemplates(o.dir, o.json, out)
+	case "network", "remove":
+		var nodes map[string]cluster.Participant
+		if args[0] == "network" {
+			if len(args) != 1 {
+				return errors.New("usage: gdac network")
+			}
+			if err := c.Call(ctx, o.node, "/v1/network", nil, &nodes); err != nil {
+				return err
+			}
+		} else {
+			if len(args) != 2 {
+				return errors.New("usage: gdac remove NODE")
+			}
+			if err := c.Call(ctx, o.node, "/v1/remove", args[1], &nodes); err != nil {
+				return err
+			}
+		}
+		if o.json {
+			return printJSON(out, nodes)
+		}
+		for _, id := range slices.Sorted(maps.Keys(nodes)) {
+			p := nodes[id]
+			role := "compute"
+			if p.Compute == nil {
+				role = "entry"
+			}
+			fmt.Fprintf(out, "%s  %s  %s  %s\n", id, role, p.Phase, p.API)
+		}
+		return nil
+	case "snapshot":
+		if len(args) != 1 {
+			return errors.New("usage: gdac snapshot")
+		}
+		var snap scheduler.Snapshot
+		if err := c.Call(ctx, o.node, "/v1/snapshot", nil, &snap); err != nil {
+			return err
+		}
+		return printJSON(out, snap)
 	case "tui":
 		return tui(c, o.node, o.dir, out)
 	case "fetch", "status", "logs":
@@ -107,8 +161,11 @@ func remote(args []string, out io.Writer) error {
 			if len(args) != 3 {
 				return errors.New("usage: gdac fetch JOB NEW_DIR")
 			}
-			j := st.Jobs[args[1]]
-			if j == nil || j.Latest() == nil {
+			j, err := control.ResolveJob(st.Jobs, args[1])
+			if err != nil {
+				return err
+			}
+			if j.Latest() == nil {
 				return errors.New("no job output")
 			}
 			if err := c.Fetch(ctx, j.Latest().Node, j.ID, args[2]); err != nil {
@@ -124,13 +181,14 @@ func remote(args []string, out io.Writer) error {
 			return errors.New("usage: gdac status [JOB]")
 		}
 		if len(args) == 2 {
-			j := st.Jobs[args[1]]
-			if j == nil {
-				return errors.New("unknown job")
+			j, err := control.ResolveJob(st.Jobs, args[1])
+			if err != nil {
+				return err
 			}
 			if o.json {
 				return printJSON(out, j)
 			}
+			fmt.Fprintln(out, "Job ID:", j.ID)
 			st.Jobs = map[string]*control.Job{j.ID: j}
 		}
 		if o.json {
@@ -144,36 +202,61 @@ func remote(args []string, out io.Writer) error {
 		if len(args) < 2 {
 			return errors.New("expected a job TOML file")
 		}
-		b, err := jobFile(o.dir, args[1])
-		if err != nil {
-			return err
-		}
-		spec, err := domain.ParseSpec(b)
-		if err != nil {
-			return err
-		}
-		for i := 2; i < len(args); i++ {
+		var file string
+		var opts domain.Spec
+		var name *string
+		for i := 1; i < len(args); i++ {
 			switch args[i] {
+			case "--name":
+				if i+1 >= len(args) || name != nil {
+					return errors.New("expected one --name NAME")
+				}
+				i++
+				name = &args[i]
 			case "--exclusive":
-				spec.Requires.GPU.Exclusive = domain.ExclusiveGPU
+				opts.Requires.GPU.Exclusive = domain.ExclusiveGPU
 			case "--exclusive-node":
-				spec.Requires.GPU.Exclusive = domain.ExclusiveNode
+				opts.Requires.GPU.Exclusive = domain.ExclusiveNode
 			case "--auto-transfer":
-				spec.AutoTransfer = true
+				opts.AutoTransfer = true
 			case "--require", "--when":
 				if i+1 >= len(args) {
 					return fmt.Errorf("%s needs a job condition", args[i])
 				}
 				if args[i] == "--require" {
-					spec.Require = append(spec.Require, args[i+1])
+					opts.Require = append(opts.Require, args[i+1])
 				} else {
-					spec.When = append(spec.When, args[i+1])
+					opts.When = append(opts.When, args[i+1])
 				}
 				i++
 			default:
-				return fmt.Errorf("unknown option %q", args[i])
+				if value, ok := strings.CutPrefix(args[i], "--name="); ok && name == nil {
+					name = &value
+					continue
+				}
+				if strings.HasPrefix(args[i], "-") || file != "" {
+					return fmt.Errorf("unexpected argument %q", args[i])
+				}
+				file = args[i]
 			}
 		}
+		if file == "" {
+			return errors.New("expected a job TOML file or @template")
+		}
+		b, err := jobFile(o.dir, file)
+		if err != nil {
+			return err
+		}
+		spec, err := domain.ParseNamedSpec(b, name)
+		if err != nil {
+			return err
+		}
+		if opts.Requires.GPU.Exclusive != "" {
+			spec.Requires.GPU.Exclusive = opts.Requires.GPU.Exclusive
+		}
+		spec.AutoTransfer = spec.AutoTransfer || opts.AutoTransfer
+		spec.Require = append(spec.Require, opts.Require...)
+		spec.When = append(spec.When, opts.When...)
 		a.Kind, a.Spec = "submit", &spec
 		if args[0] == "check" {
 			var report map[string]string
@@ -182,6 +265,11 @@ func remote(args []string, out io.Writer) error {
 			}
 			return printJSON(out, report)
 		}
+	case "rename":
+		if len(args) != 3 {
+			return errors.New("usage: gdac rename JOB NAME")
+		}
+		a.Job, a.Name = args[1], args[2]
 	case "priority", "preemptible", "can-preempt":
 		if len(args) != 3 {
 			return fmt.Errorf("usage: gdac %s JOB VALUE", args[0])
@@ -219,7 +307,7 @@ func remote(args []string, out io.Writer) error {
 	if o.json {
 		return printJSON(out, j)
 	}
-	fmt.Fprintf(out, "%s  %s  %s\n", j.ID, j.Spec.Name, j.Status())
+	fmt.Fprintf(out, "%s  %s  %s\n", j.ID, clean(j.Spec.Name), j.Status())
 	if j.Intent == control.Cancel && j.Suspended() {
 		fmt.Fprintln(out, "Cancellation requires resuming on the original device. The job is still open.")
 	}
@@ -249,7 +337,7 @@ func status(out io.Writer, st api.Status) error {
 		j := st.Jobs[id]
 		node, state, why := jobLine(st, j)
 		p, _ := json.Marshal(j.Priority)
-		fmt.Fprintf(t, "%s\t%s\t%s\t%s\t%s\t%s\t%s\n", id, clean(j.Spec.Name), p, state, node, progress(st, j), clean(why))
+		fmt.Fprintf(t, "%s\t%s\t%s\t%s\t%s\t%s\t%s\n", shortID(st.Jobs, id), clean(j.Spec.Name), p, state, node, progress(st, j), clean(why))
 	}
 	return t.Flush()
 }
@@ -282,8 +370,11 @@ func logs(ctx context.Context, c *api.Client, st api.Status, args []string, out 
 	if len(args) < 1 || len(args) > 2 {
 		return errors.New("usage: gdac logs JOB [COMMAND_ID]")
 	}
-	j := st.Jobs[args[0]]
-	if j == nil || j.Latest() == nil {
+	j, err := control.ResolveJob(st.Jobs, args[0])
+	if err != nil {
+		return err
+	}
+	if j.Latest() == nil {
 		return errors.New("job has no attempts")
 	}
 	node, id := j.Latest().Node, j.Latest().Main.ID
@@ -336,4 +427,16 @@ func jobLine(st api.Status, j *control.Job) (string, string, string) {
 	}
 
 	return node, state, why
+}
+
+func shortID(jobs map[string]*control.Job, id string) string {
+	if len(id) != 32 {
+		return id
+	}
+	for i := 8; i < len(id); i++ {
+		if j, err := control.ResolveJob(jobs, id[:i]); err == nil && j.ID == id {
+			return id[:i]
+		}
+	}
+	return id
 }

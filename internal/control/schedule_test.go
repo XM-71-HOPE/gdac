@@ -37,6 +37,7 @@ func TestFullHandoffT20T21T23(t *testing.T) {
 	}
 	confirm(t, j, main, Running, 0)
 	spec2 := spec()
+	spec2.Name = "B"
 	spec2.Requires.GPU.VRAM = 8 * domain.GiB
 	spec2.Priority = 5
 	spec2.Require = []string{j.ID + ":start"}
@@ -128,6 +129,7 @@ func TestWhenProtectsUntilGrant(t *testing.T) {
 	round(t, s, f)
 	start(t, s, a, &a.Latest().Main)
 	h := spec()
+	h.Name = "first"
 	h.Requires.Node.ID = "B"
 	h.Priority = 10
 	h.When = []string{a.ID + ":running"}
@@ -136,6 +138,7 @@ func TestWhenProtectsUntilGrant(t *testing.T) {
 		t.Fatal(err)
 	}
 	x := spec()
+	x.Name = "last"
 	x.Priority = 5
 	x.Requires.Node.ID = "A"
 	last, err := s.Apply(Action{RequestID: "last", Kind: "submit", Spec: &x})
