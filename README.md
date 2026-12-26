@@ -6,7 +6,7 @@ See [implementation status](DEVELOPMENT.md), [design](DESIGN.md) and
 
 ## Simulate a scheduling round
 
-Build with Go, then run either example without a GPU. The simulation reads a
+Build with Go 1.26 or newer, then run either example without a GPU. The simulation reads a
 snapshot, prints a proposed plan and exits. It runs no commands, transfers no
 files, and reserves no devices.
 

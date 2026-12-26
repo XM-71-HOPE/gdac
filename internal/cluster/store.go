@@ -1,0 +1,283 @@
+// Package cluster maintains a replicated control record and ephemeral
+// node registrations. All decisions use linearizable reads and conditional
+// writes. Only the scheduling leader may approve new commands.
+package cluster
+
+import (
+	"context"
+	"crypto/tls"
+	"errors"
+	"fmt"
+	"maps"
+	"net/url"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	"gdac/internal/identity"
+	"go.etcd.io/etcd/client/pkg/v3/transport"
+	client "go.etcd.io/etcd/client/v3"
+	"go.etcd.io/etcd/client/v3/concurrency"
+	"go.etcd.io/etcd/server/v3/embed"
+	"go.uber.org/zap"
+)
+
+const (
+	prefix       = "/gdac/v1/"
+	leaderKey    = prefix + "leader"
+	stateKey     = prefix + "state"
+	activePrefix = prefix + "active/"
+)
+
+var (
+	ErrConflict  = errors.New("cluster state changed, reload before retrying")
+	ErrNotLeader = errors.New("not the current scheduling leader")
+	ErrNoSession = errors.New("node registration expired")
+)
+
+// All members are compute voters. Entry-only nodes connect as clients, never
+// join the Raft group, and cannot become scheduling leader.
+type Member struct {
+	ID     string `json:"id"`
+	Peer   string `json:"peer"`
+	Client string `json:"client"`
+}
+
+type Config struct {
+	ID      string         `json:"id"`
+	Token   string         `json:"token"`
+	Dir     string         `json:"dir"`
+	Control identity.Files `json:"control"`
+	Members []Member       `json:"members"`
+}
+
+func (c Config) Validate() error {
+	if !identity.ValidName(c.ID) || c.Token == "" || c.Dir == "" || len(c.Members) == 0 {
+		return errors.New("missing node ID, cluster token, directory or voters")
+	}
+	seen := map[string]bool{}
+	for _, m := range c.Members {
+		if !identity.ValidName(m.ID) || seen[m.ID] {
+			return fmt.Errorf("invalid or duplicate voter %q", m.ID)
+		}
+		seen[m.ID] = true
+		for _, s := range []string{m.Peer, m.Client} {
+			u, err := url.Parse(s)
+			if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.Port() == "" || u.User != nil || u.Path != "" || u.RawQuery != "" || u.Fragment != "" || seen[s] {
+				return fmt.Errorf("invalid or duplicate HTTPS endpoint for %s", m.ID)
+			}
+			seen[s] = true
+		}
+	}
+	return nil
+}
+
+// Open starts the local voter if applicable. It returns before the cluster
+// is ready so members can start in any order, including on one host.
+func Open(c Config) (*Store, error) {
+	if err := c.Validate(); err != nil {
+		return nil, err
+	}
+	conf, err := c.Control.TLS()
+	if err != nil {
+		return nil, err
+	}
+	if conf.Certificates[0].Leaf.Subject.CommonName != c.ID {
+		return nil, errors.New("control identity does not match node ID")
+	}
+	s := &Store{id: c.ID}
+	var initial, endpoints, voters []string
+	var local Member
+	for _, m := range c.Members {
+		initial = append(initial, m.ID+"="+m.Peer)
+		endpoints = append(endpoints, m.Client)
+		voters = append(voters, m.ID)
+		if m.ID == c.ID {
+			local = m
+		}
+	}
+	if local.ID != "" {
+		cfg := embed.NewConfig()
+		cfg.Name, cfg.Dir = c.ID, c.Dir
+		cfg.InitialClusterToken = c.Token
+		cfg.InitialCluster = strings.Join(initial, ",")
+		peer, _ := url.Parse(local.Peer)
+		api, _ := url.Parse(local.Client)
+		cfg.ListenPeerUrls = []url.URL{*peer}
+		cfg.AdvertisePeerUrls = []url.URL{*peer}
+		cfg.ListenClientUrls = []url.URL{*api}
+		cfg.AdvertiseClientUrls = []url.URL{*api}
+		cfg.ClientTLSInfo = transport.TLSInfo{
+			CertFile: c.Control.Cert, KeyFile: c.Control.Key, TrustedCAFile: c.Control.CA,
+			ClientCertAuth: true, MinVersion: tls.VersionTLS13, CRLFile: c.Control.CRL,
+		}
+		cfg.PeerTLSInfo = cfg.ClientTLSInfo
+		cfg.PeerTLSInfo.AllowedCNs = voters
+		cfg.EnableGRPCGateway = false
+		cfg.LogLevel = "error"
+		cfg.AutoCompactionMode = "periodic"
+		cfg.AutoCompactionRetention = "1h"
+		s.server, err = embed.StartEtcd(cfg)
+		if err != nil {
+			return nil, err
+		}
+		// A partitioned member must not treat its own stale cache as a
+		// majority. Its local etcd endpoint must complete each transaction.
+		endpoints = []string{local.Client}
+	}
+	s.kv, err = client.New(client.Config{Endpoints: endpoints, TLS: conf, DialTimeout: 3 * time.Second, Logger: zap.NewNop()})
+	if err != nil {
+		if s.server != nil {
+			s.server.Close()
+		}
+		return nil, err
+	}
+	return s, nil
+}
+
+type Store struct {
+	id     string
+	server *embed.Etcd
+	kv     *client.Client
+}
+
+func (s *Store) Voter() bool { return s.server != nil }
+func (s *Store) Close() {
+	s.kv.Close()
+	if s.server != nil {
+		s.server.Close()
+	}
+}
+
+type Session struct {
+	store *Store
+	lease *concurrency.Session
+	mu    sync.Mutex
+}
+
+// Register ties presence to a lease. It never overwrites another instance of
+// the same node. Keep ctx alive until the daemon stops or the lease expires.
+func (s *Store) Register(ctx context.Context, ttl int, info []byte) (*Session, error) {
+	if ttl < 2 {
+		return nil, errors.New("node lease must be at least two seconds")
+	}
+	lease, err := concurrency.NewSession(s.kv, concurrency.WithTTL(ttl), concurrency.WithContext(ctx))
+	if err != nil {
+		return nil, err
+	}
+	k := activePrefix + s.id
+	res, err := s.kv.Txn(ctx).If(client.Compare(client.Version(k), "=", 0)).
+		Then(client.OpPut(k, string(info), client.WithLease(lease.Lease()))).Commit()
+	if err != nil || !res.Succeeded {
+		lease.Orphan()
+		if err != nil {
+			return nil, err
+		}
+		return nil, fmt.Errorf("node %s is already registered", s.id)
+	}
+	return &Session{store: s, lease: lease}, nil
+}
+
+func (s *Session) Done() <-chan struct{} { return s.lease.Done() }
+func (s *Session) Close() error          { return s.lease.Close() }
+
+func (s *Session) live() client.Cmp {
+	return client.Compare(client.LeaseValue(activePrefix+s.store.id), "=", s.lease.Lease())
+}
+
+// Campaign competes for a single leased key. Its creation revision fences
+// old leaders, even after the same node wins a second election.
+func (s *Session) Campaign(ctx context.Context) (bool, error) {
+	if !s.store.Voter() {
+		return false, ErrNotLeader
+	}
+	res, err := s.store.kv.Txn(ctx).If(s.live(), client.Compare(client.Version(leaderKey), "=", 0)).
+		Then(client.OpPut(leaderKey, s.store.id, client.WithLease(s.lease.Lease()))).Commit()
+	if err != nil {
+		return false, err
+	}
+	return res.Succeeded, nil
+}
+
+func (s *Session) Publish(ctx context.Context, info []byte) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	res, err := s.store.kv.Txn(ctx).If(s.live()).
+		Then(client.OpPut(activePrefix+s.store.id, string(info), client.WithLease(s.lease.Lease()))).Commit()
+	if err != nil {
+		return err
+	}
+	if !res.Succeeded {
+		return ErrNoSession
+	}
+	return nil
+}
+
+type Presence struct {
+	Data     []byte
+	revision int64
+}
+
+type View struct {
+	Leader   string
+	Term     int64
+	Revision int64
+	State    []byte
+	Active   map[string]Presence
+}
+
+func (s *Store) Read(ctx context.Context) (View, error) {
+	r, err := s.kv.Get(ctx, prefix, client.WithPrefix())
+	if err != nil {
+		return View{}, err
+	}
+	v := View{Active: map[string]Presence{}}
+	for _, kv := range r.Kvs {
+		k := string(kv.Key)
+		switch k {
+		case leaderKey:
+			v.Leader, v.Term = string(kv.Value), kv.CreateRevision
+		case stateKey:
+			v.Revision, v.State = kv.ModRevision, kv.Value
+		default:
+			if id, ok := strings.CutPrefix(k, activePrefix); ok {
+				v.Active[id] = Presence{kv.Value, kv.ModRevision}
+			}
+		}
+	}
+	return v, nil
+}
+
+// Commit approves a scheduling decision. The durable state (including grants)
+// never inherits a node lease. A missing reply does not imply a failed write.
+func (s *Session) Commit(ctx context.Context, v View, state []byte) error {
+	if v.Leader != s.store.id || v.Term == 0 || !s.store.Voter() {
+		return ErrNotLeader
+	}
+	conds := []client.Cmp{
+		client.Compare(client.CreateRevision(leaderKey), "=", v.Term),
+		client.Compare(client.LeaseValue(leaderKey), "=", s.lease.Lease()),
+	}
+	for _, id := range slices.Sorted(maps.Keys(v.Active)) {
+		conds = append(conds, client.Compare(client.ModRevision(activePrefix+id), "=", v.Active[id].revision))
+	}
+	return s.cas(ctx, v, state, conds)
+}
+
+// Record accepts user intents and observed facts. It must never issue a grant.
+func (s *Session) Record(ctx context.Context, v View, state []byte) error {
+	return s.cas(ctx, v, state, nil)
+}
+
+func (s *Session) cas(ctx context.Context, v View, state []byte, conds []client.Cmp) error {
+	conds = append(conds, s.live(), client.Compare(client.ModRevision(stateKey), "=", v.Revision))
+	r, err := s.store.kv.Txn(ctx).If(conds...).Then(client.OpPut(stateKey, string(state))).Commit()
+	if err != nil {
+		return err
+	}
+	if !r.Succeeded {
+		return ErrConflict
+	}
+	return nil
+}
