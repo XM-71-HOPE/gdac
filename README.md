@@ -101,3 +101,24 @@ to disable automatic transfer of all versions of the package. Preview cleanup
 with `gdac prune --node NODE --auto --unused-for 7d`. Applying the preview
 requires repeating the selection with `--apply`. A writable external link
 alone cannot justify removing the last managed copy.
+
+## Interactive dashboard
+
+With `GDAC_HOME` set to your client directory, run `bin/gdac tui`. The
+dashboard refreshes once per second. A connectivity error marks the last
+snapshot as disconnected. The dashboard never schedules work locally.
+
+| Key | Action |
+| --- | --- |
+| Tab | Switch between jobs and nodes |
+| ↑ / ↓ or k / j | Move the selection |
+| / | Filter job names and IDs. Submit an empty filter to clear it |
+| s | Submit a TOML job from a local path |
+| p / r | Pause or resume the selected job |
+| + | Enter a new priority, including min or max |
+| c | Request cancellation after typing yes |
+| Esc | Dismiss a prompt |
+| q / Ctrl+C | Quit without stopping the daemon |
+
+Use a terminal of at least 51 columns and 12 rows. Set `NO_COLOR=1` to
+disable colors. Force termination remains an explicit CLI command.

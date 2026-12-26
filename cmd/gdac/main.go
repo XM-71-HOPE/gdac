@@ -21,6 +21,7 @@ Usage: gdac [--dir CLIENT_DIR] [--node NODE] [--json] <command> [options]
   init    Create a private deployment (--dir NEW_DIR)
   submit  Submit a TOML job [--auto-transfer] [--require JOB:EVENT]
   check   Validate a job without submitting or running it
+  tui     Open the interactive dashboard
   status  Show current jobs, nodes and waiting reasons
   logs    Read command output by job ID
   link, import, verify, unlink, transfer              Manage packages

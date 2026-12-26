@@ -91,6 +91,8 @@ func remote(args []string, out io.Writer) error {
 	switch args[0] {
 	case "link", "import", "transfer", "verify", "unlink", "pin", "allow-auto", "storage", "prune":
 		return storage(ctx, c, o.node, args, out)
+	case "tui":
+		return tui(c, o.node, out)
 	case "status", "logs":
 		var st api.Status
 		if err := c.Call(ctx, o.node, "/v1/status", nil, &st); err != nil {
@@ -219,22 +221,7 @@ func status(out io.Writer, st api.Status) error {
 	slices.SortFunc(ids, func(x, y string) int { return st.Jobs[x].Rank.Compare(st.Jobs[y].Rank) })
 	for _, id := range ids {
 		j := st.Jobs[id]
-		node, state, why := "-", j.Status(), st.Plan.Waiting[id]
-		if j.Problem != "" {
-			why = j.Problem
-		}
-		if a := j.Latest(); a != nil {
-			node = a.Node
-			if _, online := st.Fleet[node]; !online && !a.Released && j.Result == "" {
-				state, why = "unknown", "node offline"
-			}
-			if a.Uncertain != "" {
-				why = a.Uncertain
-			}
-			if a.OnFailure != nil && a.OnFailure.Done() && !a.OnFailure.OK() {
-				why += " (failure hook failed)"
-			}
-		}
+		node, state, why := jobLine(st, j)
 		p, _ := json.Marshal(j.Priority)
 		fmt.Fprintf(t, "%s\t%s\t%s\t%s\t%s\t%s\n", id, clean(j.Spec.Name), p, state, node, clean(why))
 	}
@@ -286,4 +273,26 @@ func logs(ctx context.Context, c *api.Client, st api.Status, args []string, out 
 		}
 		offset = result.Next
 	}
+}
+
+func jobLine(st api.Status, j *control.Job) (string, string, string) {
+	id := j.ID
+	node, state, why := "-", j.Status(), st.Plan.Waiting[id]
+	if j.Problem != "" {
+		why = j.Problem
+	}
+	if a := j.Latest(); a != nil {
+		node = a.Node
+		if _, online := st.Fleet[node]; !online && !a.Released && j.Result == "" {
+			state, why = "unknown", "node offline"
+		}
+		if a.Uncertain != "" {
+			why = a.Uncertain
+		}
+		if a.OnFailure != nil && a.OnFailure.Done() && !a.OnFailure.OK() {
+			why += " (failure hook failed)"
+		}
+	}
+
+	return node, state, why
 }
