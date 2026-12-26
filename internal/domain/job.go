@@ -1,0 +1,162 @@
+package domain
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"maps"
+	"slices"
+	"strings"
+
+	"gdac/internal/identity"
+	"github.com/pelletier/go-toml/v2"
+)
+
+type Commands struct {
+	Start     string `json:"start"`
+	Interrupt string `json:"interrupt,omitempty"`
+	Resume    string `json:"resume,omitempty"`
+	Finalize  string `json:"finalize,omitempty"`
+	OnFailure string `json:"on_failure,omitempty"`
+}
+
+type PackageRequirement struct {
+	Name    string `json:"name"`
+	Version string `json:"version"`
+}
+
+type JobRequirements struct {
+	Requirements
+	Packages map[string]PackageRequirement `json:"package,omitempty"`
+}
+
+type Environment struct {
+	Package string            `json:"package,omitempty"`
+	Runtime string            `json:"runtime,omitempty"`
+	Config  EnvironmentConfig `json:"config,omitempty"`
+}
+
+type EnvironmentConfig struct {
+	Manager      string   `json:"manager,omitempty"`
+	Dependencies []string `json:"dependencies,omitempty"`
+	Project      string   `json:"project,omitempty"`
+	Image        string   `json:"image,omitempty"`
+}
+
+type Spec struct {
+	Name         string          `json:"name"`
+	Commands     Commands        `json:"commands"`
+	Requires     JobRequirements `json:"requires"`
+	Prefers      Preference      `json:"prefers,omitempty"`
+	Environment  Environment     `json:"environment,omitempty"`
+	Priority     Priority        `json:"priority"`
+	CanPreempt   *bool           `json:"can_preempt,omitempty"`
+	Preemptible  *bool           `json:"preemptible,omitempty"`
+	Require      []string        `json:"require,omitempty"`
+	When         []string        `json:"when,omitempty"`
+	AutoTransfer bool            `json:"auto_transfer,omitempty"`
+}
+
+func ParseSpec(data []byte) (Spec, error) {
+	var raw map[string]any
+	if err := toml.Unmarshal(data, &raw); err != nil {
+		return Spec{}, err
+	}
+	if ref, ok := raw["environment"].(string); ok {
+		raw["environment"] = map[string]string{"package": ref}
+	}
+	b, err := json.Marshal(raw)
+	if err != nil {
+		return Spec{}, err
+	}
+	d := json.NewDecoder(bytes.NewReader(b))
+	d.DisallowUnknownFields()
+	var spec Spec
+	if err := d.Decode(&spec); err != nil {
+		return Spec{}, err
+	}
+	return spec, spec.Validate()
+}
+
+func (s Spec) Validate() error {
+	if strings.TrimSpace(s.Name) == "" || strings.TrimSpace(s.Commands.Start) == "" {
+		return errors.New("name and commands.start are required")
+	}
+	c := s.Commands
+	for _, cmd := range []string{c.Start, c.Resume, c.Finalize, c.Interrupt, c.OnFailure} {
+		if strings.ContainsRune(cmd, 0) || (cmd != "" && strings.TrimSpace(cmd) == "") {
+			return errors.New("invalid empty command or NUL byte")
+		}
+	}
+	if (c.Interrupt == "") != (c.Resume == "") {
+		return errors.New("interrupt and resume must be specified together")
+	}
+	if err := s.Requires.Validate(); err != nil {
+		return err
+	}
+	for _, alias := range slices.Sorted(maps.Keys(s.Requires.Packages)) {
+		if !identity.ValidName(alias) || alias == "gdac-environment" {
+			return fmt.Errorf("invalid input alias %q", alias)
+		}
+		if err := s.Requires.Packages[alias].Validate(); err != nil {
+			return err
+		}
+	}
+	e := s.Environment
+	if e.Package != "" {
+		name, version, ok := strings.Cut(e.Package, "@")
+		if !ok || !PackageName(name) || !ValidVersion(version) || e.Runtime != "" || e.Config.Manager != "" || len(e.Config.Dependencies) > 0 || e.Config.Project != "" || e.Config.Image != "" {
+			return errors.New("an environment package must be a single name@version")
+		}
+	}
+	switch e.Runtime {
+	case "", "native":
+		if e.Config.Manager != "" || len(e.Config.Dependencies) > 0 || e.Config.Project != "" || e.Config.Image != "" {
+			return errors.New("native jobs do not accept runtime configuration")
+		}
+	case "venv":
+		if e.Config.Manager != "" && e.Config.Manager != "uv" || e.Config.Image != "" {
+			return errors.New("venv requires uv and no container image")
+		}
+		if p := e.Config.Project; p != "" {
+			if _, ok := s.Requires.Packages[p]; !ok || len(e.Config.Dependencies) > 0 {
+				return errors.New("venv project must be one input alias, without inline dependencies")
+			}
+		}
+		for _, dep := range e.Config.Dependencies {
+			if strings.TrimSpace(dep) == "" || strings.HasPrefix(strings.TrimSpace(dep), "-") {
+				return errors.New("invalid venv dependency")
+			}
+		}
+	case "docker":
+		if e.Config.Image == "" || strings.HasPrefix(e.Config.Image, "-") || e.Config.Project != "" || e.Config.Manager != "" || len(e.Config.Dependencies) > 0 {
+			return errors.New("docker requires an image and no venv configuration")
+		}
+	default:
+		return fmt.Errorf("unsupported runtime %q", e.Runtime)
+	}
+	for _, rule := range s.Require {
+		id, event := Dependency(rule)
+		if !identity.ValidName(id) || (event != "start" && event != "success" && event != "closed") {
+			return fmt.Errorf("invalid dependency %q", rule)
+		}
+	}
+	for _, rule := range s.When {
+		id, state, ok := strings.Cut(rule, ":")
+		if !ok || !identity.ValidName(id) || state != "running" {
+			return fmt.Errorf("expected JOB:running, got %q", rule)
+		}
+	}
+	return nil
+}
+
+func Dependency(rule string) (string, string) {
+	id, event, ok := strings.Cut(rule, ":")
+	if !ok {
+		event = "closed"
+	}
+	return id, event
+}
+
+func Enabled(p *bool) bool { return p == nil || *p }

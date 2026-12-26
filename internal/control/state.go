@@ -1,0 +1,348 @@
+// Package control implements durable job transitions. Callers edit a fresh
+// snapshot, then atomically commit it or discard it on a revision conflict.
+package control
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
+
+	"gdac/internal/domain"
+	"gdac/internal/identity"
+	"gdac/internal/scheduler"
+)
+
+type Intent string
+
+const (
+	Run    Intent = "run"
+	Pause  Intent = "pause"
+	Cancel Intent = "cancel"
+)
+
+type Outcome string
+
+const (
+	Succeeded Outcome = "succeeded"
+	Failed    Outcome = "failed"
+	Cancelled Outcome = "cancelled"
+)
+
+type Phase string
+
+const (
+	Planned Phase = "planned" // No right to execute.
+	Ready   Phase = "ready"   // Local preflight succeeded for this executor.
+	Granted Phase = "granted" // Alternate launches are now forbidden.
+	Running Phase = "running"
+	Exited  Phase = "exited" // The complete execution unit has stopped.
+	Sealed  Phase = "sealed" // Proven never started, with late execution fenced.
+)
+
+type Command struct {
+	ID     string `json:"id"`
+	Kind   string `json:"kind"`
+	Reason string `json:"reason,omitempty"`
+	Phase  Phase  `json:"phase"`
+	Owner  string `json:"owner,omitempty"`
+	Code   int    `json:"code,omitempty"`
+	Detail string `json:"detail,omitempty"`
+}
+
+func (c Command) Done() bool    { return c.Phase == Exited || c.Phase == Sealed }
+func (c Command) Begun() bool   { return c.Phase == Running || c.Phase == Exited }
+func (c Command) Pending() bool { return c.Phase == Planned || c.Phase == Ready }
+func (c Command) OK() bool      { return c.Phase == Exited && c.Code == 0 }
+
+type Input struct {
+	Name    string `json:"name"`
+	Version string `json:"version"`
+	Digest  string `json:"digest"`
+}
+
+type Attempt struct {
+	ID          string     `json:"id"`
+	Node        string     `json:"node"`
+	GPUs        []string   `json:"gpus"`
+	Main        Command    `json:"main"`
+	Stops       []*Command `json:"stops,omitempty"`
+	Finalize    *Command   `json:"finalize,omitempty"`
+	OnFailure   *Command   `json:"on_failure,omitempty"`
+	StopFailed  bool       `json:"stop_failed,omitempty"` // failed while main was still alive
+	Interrupted string     `json:"interrupted,omitempty"`
+	Kill        bool       `json:"kill,omitempty"`
+	Released    bool       `json:"released,omitempty"` // local resource verification
+	Uncertain   string     `json:"uncertain,omitempty"`
+}
+
+func (a *Attempt) Stop() *Command {
+	if len(a.Stops) == 0 {
+		return nil
+	}
+	return a.Stops[len(a.Stops)-1]
+}
+func (a *Attempt) Commands() []*Command {
+	cmds := []*Command{&a.Main}
+	cmds = append(cmds, a.Stops...)
+	if a.Finalize != nil {
+		cmds = append(cmds, a.Finalize)
+	}
+	if a.OnFailure != nil {
+		cmds = append(cmds, a.OnFailure)
+	}
+	return cmds
+}
+
+type Job struct {
+	ID   string      `json:"id"`
+	Spec domain.Spec `json:"spec"`
+	domain.Rank
+	Intent     Intent                `json:"intent"`
+	Started    bool                  `json:"started"`
+	Result     Outcome               `json:"result,omitempty"`
+	Problem    string                `json:"problem,omitempty"`
+	Attempts   []*Attempt            `json:"attempts,omitempty"`
+	Inputs     map[string]Input      `json:"inputs,omitempty"`
+	Instance   string                `json:"instance,omitempty"`
+	Allocation *scheduler.Allocation `json:"allocation,omitempty"`
+	Rejected   map[string]string     `json:"rejected,omitempty"`
+	Revision   uint64                `json:"revision"`
+}
+
+func (j *Job) Latest() *Attempt {
+	if len(j.Attempts) == 0 {
+		return nil
+	}
+	return j.Attempts[len(j.Attempts)-1]
+}
+
+func (j *Job) Suspended() bool {
+	a := j.Latest()
+	return a != nil && a.Interrupted != "" && j.Result == ""
+}
+
+func (j *Job) Status() string {
+	a := j.Latest()
+	switch {
+	case j.Result != "":
+		return string(j.Result)
+	case a != nil && a.Uncertain != "":
+		return "unknown"
+	case a != nil && a.Finalize != nil:
+		return "finalizing"
+	case j.Intent == Cancel:
+		return "cancelling"
+	case a != nil && a.Stop() != nil && !a.Stop().Done():
+		return "interrupting"
+	case a != nil && a.Main.Phase == Running:
+		return "running"
+	case a != nil && !a.Main.Done():
+		return "starting"
+	case j.Intent == Pause:
+		return "paused"
+	case j.Suspended() && j.Allocation != nil:
+		return "preempted"
+	default:
+		return "queued"
+	}
+}
+
+type Receipt struct {
+	Fingerprint string `json:"fingerprint"`
+	Job         string `json:"job"`
+}
+
+type State struct {
+	Handoffs map[string]*Handoff `json:"handoffs,omitempty"`
+	Sequence uint64              `json:"sequence"`
+	Jobs     map[string]*Job     `json:"jobs"`
+	Requests map[string]Receipt  `json:"requests"`
+}
+
+func Decode(data []byte) (*State, error) {
+	s := &State{Jobs: map[string]*Job{}, Requests: map[string]Receipt{}}
+	if len(data) > 0 {
+		if err := json.Unmarshal(data, s); err != nil {
+			return nil, err
+		}
+		if s.Jobs == nil || s.Requests == nil {
+			return nil, errors.New("incomplete control record")
+		}
+	}
+	return s, nil
+}
+
+type Action struct {
+	RequestID   string           `json:"request_id"`
+	Kind        string           `json:"kind"`
+	Job         string           `json:"job,omitempty"`
+	Spec        *domain.Spec     `json:"spec,omitempty"`
+	Priority    *domain.Priority `json:"priority,omitempty"`
+	Preemptible *bool            `json:"preemptible,omitempty"`
+	CanPreempt  *bool            `json:"can_preempt,omitempty"`
+}
+
+// Apply deduplicates user actions across retries, including submissions.
+func (s *State) Apply(a Action) (*Job, error) {
+	if !identity.ValidName(a.RequestID) {
+		return nil, errors.New("invalid request ID")
+	}
+	data, err := json.Marshal(a)
+	if err != nil {
+		return nil, err
+	}
+	hash := sha256.Sum256(data)
+	key := hex.EncodeToString(hash[:])
+	if r, ok := s.Requests[a.RequestID]; ok {
+		if r.Fingerprint != key {
+			return nil, errors.New("request ID already used for different parameters")
+		}
+		return s.Jobs[r.Job], nil
+	}
+	var j *Job
+	if a.Kind == "submit" {
+		if a.Spec == nil || a.Job != "" {
+			return nil, errors.New("submit requires a job specification")
+		}
+		if err := a.Spec.Validate(); err != nil {
+			return nil, err
+		}
+		for _, rule := range append(append([]string{}, a.Spec.Require...), a.Spec.When...) {
+			id, _ := domain.Dependency(rule)
+			if s.Jobs[id] == nil {
+				return nil, fmt.Errorf("unknown dependency %q", id)
+			}
+		}
+		s.Sequence++
+		j = &Job{ID: fmt.Sprintf("job-%d", s.Sequence), Spec: *a.Spec, Intent: Run, Rank: domain.Rank{Priority: a.Spec.Priority, Sequence: s.Sequence}}
+		s.Jobs[j.ID] = j
+	} else {
+		j = s.Jobs[a.Job]
+		if j == nil {
+			return nil, fmt.Errorf("unknown job %q", a.Job)
+		}
+		if err := j.change(a); err != nil {
+			return nil, err
+		}
+	}
+	j.Revision++
+	s.Requests[a.RequestID] = Receipt{key, j.ID}
+	return j, nil
+}
+
+func (j *Job) change(a Action) error {
+	t := j.Latest()
+	if a.Kind == "cancel" && j.Intent == Cancel {
+		return nil
+	}
+	if a.Kind == "kill" {
+		if t == nil || t.Released || t.AllDone() {
+			return errors.New("no active execution to kill")
+		}
+		t.Kill = true
+		if t.Finalize == nil && t.OnFailure == nil {
+			j.Intent = Cancel
+		}
+		return nil
+	}
+	if j.Result != "" || (t != nil && (t.Finalize != nil || t.OnFailure != nil)) {
+		return errors.New("job is closing or already closed")
+	}
+	switch a.Kind {
+	case "policy":
+		if a.Priority != nil {
+			j.Priority = *a.Priority
+		}
+		if a.CanPreempt != nil {
+			j.Spec.CanPreempt = a.CanPreempt
+		}
+		if a.Preemptible != nil {
+			j.Spec.Preemptible = a.Preemptible
+		}
+	case "retry":
+		if len(j.Rejected) == 0 {
+			return errors.New("no rejected preparations to retry")
+		}
+		j.Rejected = nil
+		j.Problem = ""
+	case "retry-cancel":
+		if j.Intent != Cancel || t == nil || !t.StopFailed || t.Stop() == nil || t.Stop().Reason != "cancel" || t.Main.Phase != Running || t.Uncertain != "" || t.Kill {
+			return errors.New("no failed cancellation on a confirmed running attempt")
+		}
+		t.StopFailed = false
+		j.Problem = ""
+		j.interrupt("cancel")
+	case "pause", "resume", "cancel":
+		if j.Intent == Cancel {
+			return errors.New("cannot undo cancellation")
+		}
+		if a.Kind != "resume" && t != nil && !t.Main.Pending() && !t.Main.Done() && j.Spec.Commands.Interrupt == "" {
+			return errors.New("this job has no interrupt and resume commands")
+		}
+		switch a.Kind {
+		case "resume":
+			j.Intent = Run
+		case "pause":
+			j.Intent = Pause
+		case "cancel":
+			j.Intent = Cancel
+		}
+		if t != nil && t.Main.Pending() && j.Intent != Run && !(j.Started && j.Intent == Cancel) {
+			t.Main.Phase = Sealed
+			t.Main.Detail = "withdrawn before grant"
+			if j.Started {
+				t.Interrupted = "pause"
+			}
+		}
+		if j.Intent == Cancel && !j.Started && (t == nil || t.Main.Phase == Sealed) {
+			j.Result = Cancelled
+		}
+	default:
+		return fmt.Errorf("unknown action %q", a.Kind)
+	}
+	return nil
+}
+
+// WaitingFor checks monotone events and the current, verified state for when.
+// Only existing jobs can be referenced at submission, so edges point backward.
+func (s *State) WaitingFor(j *Job, live func(string) bool) string {
+	if j.Started {
+		return ""
+	}
+	for _, rule := range j.Spec.Require {
+		id, event := domain.Dependency(rule)
+		p := s.Jobs[id]
+		if p == nil {
+			return "missing dependency " + id
+		}
+		switch event {
+		case "start":
+			if p.Started {
+				continue
+			}
+		case "closed":
+			if p.Result != "" {
+				continue
+			}
+		case "success":
+			if p.Result == Succeeded {
+				continue
+			}
+		}
+		if p.Result != "" {
+			return "blocked by " + id + ":" + event
+		}
+		return "waiting for " + id + ":" + event
+	}
+	for _, rule := range j.Spec.When {
+		id, _, _ := strings.Cut(rule, ":")
+		p := s.Jobs[id]
+		if p == nil || p.Status() != "running" || !live(p.Latest().Node) {
+			return "waiting for " + rule
+		}
+	}
+	return ""
+}

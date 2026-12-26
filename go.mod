@@ -3,6 +3,7 @@ module gdac
 go 1.26.0
 
 require (
+	github.com/pelletier/go-toml/v2 v2.4.3
 	go.etcd.io/etcd/client/pkg/v3 v3.7.5
 	go.etcd.io/etcd/client/v3 v3.7.5
 	go.etcd.io/etcd/server/v3 v3.7.5
