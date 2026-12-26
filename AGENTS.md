@@ -17,16 +17,23 @@ design documents and maintainer discussions are primarily in Chinese.
 
 ## Design sources
 
-- Start with [DESIGN.md](DESIGN.md). [ENGINEERING.md](ENGINEERING.md) describes
-  the proposed architecture. Check actual implementation status before relying
-  on a proposed library or command.
-- [SCHEDULER.md](SCHEDULER.md) and [PREEMPTION.md](PREEMPTION.md) specify
-  placement, strict recovery, and accounting.
-- [TASK_DEPENDENCIES.md](TASK_DEPENDENCIES.md) covers events, concurrent
-  intents, and hooks. [RUNTIME.md](RUNTIME.md) covers execution evidence.
-- [FILES_AND_ENVIRONMENT.md](FILES_AND_ENVIRONMENT.md) specifies versions,
-  transfer, cleanup, and environment isolation.
-- Map behavior tests to [the acceptance scenarios](DESIGN_REVIEW.md#验收计划).
+Keep design documents and reviews together in [docs/design](docs/design/README.md).
+Update the index when adding or moving a document.
+
+- Start with [DESIGN.md](docs/design/DESIGN.md).
+  [ENGINEERING.md](docs/design/ENGINEERING.md) describes the proposed
+  architecture. Check actual implementation status before relying on a
+  proposed library or command.
+- [SCHEDULER.md](docs/design/SCHEDULER.md) and
+  [PREEMPTION.md](docs/design/PREEMPTION.md) specify placement, strict
+  recovery, and accounting.
+- [TASK_DEPENDENCIES.md](docs/design/TASK_DEPENDENCIES.md) covers events,
+  concurrent intents, and hooks. [RUNTIME.md](docs/design/RUNTIME.md)
+  covers execution evidence.
+- [FILES_AND_ENVIRONMENT.md](docs/design/FILES_AND_ENVIRONMENT.md) specifies
+  versions, transfer, cleanup, and environment isolation.
+- Map behavior tests to the
+  [acceptance scenarios](docs/design/DESIGN_REVIEW.md#验收计划).
   Earlier review proposals are historical where they conflict with confirmed
   behavior. Document material deviations.
 

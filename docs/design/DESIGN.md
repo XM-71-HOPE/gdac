@@ -1,5 +1,7 @@
 # GDAC 设计文档
 
+[设计文档目录](README.md) · [使用说明](../../README.md) · [实现与验证记录](../../DEVELOPMENT.md)
+
 GDAC（GDAC Dispatches All Compute）协调多台设备的算力，决定各设备当前执行哪些任务，并负责派发、中断、恢复和结束任务。
 
 [工程设计与技术选型草案](ENGINEERING.md)记录推荐实现、备选方案和验证条件。行为约定仍以本页和各模块的设计为准。
@@ -19,7 +21,7 @@ GDAC（GDAC Dispatches All Compute）协调多台设备的算力，决定各设�
 
 `compute`、`voter`、`entry` 都能直接访问控制存储，只部署在可信主机上。`worker` 通过受限接口取回本机的准备请求、执行授权和传输信息，汇报本机状态。它不持有控制存储凭据，也不接受集群管理请求。用户仍需信任执行机器能接触所派任务的命令、文件和输出，以及如实报告执行结果。
 
-首台设备用 `gdac init` 创建独立网络。管理员用 `gdac invite` 为指定设备签发限时邀请，新设备用 `gdac join` 领取自己的凭据，再由用户启动 `gdacd`。可以预先用 `gdac init --join` 准备新目录。已有网络的历史和本地文件不会自动合并。跨主机部署需要设备间地址可达，具体操作见[动态入网](README.md#add-a-node-to-a-running-network)。
+首台设备用 `gdac init` 创建独立网络。管理员用 `gdac invite` 为指定设备签发限时邀请，新设备用 `gdac join` 领取自己的凭据，再由用户启动 `gdacd`。可以预先用 `gdac init --join` 准备新目录。已有网络的历史和本地文件不会自动合并。跨主机部署需要设备间地址可达，具体操作见[动态入网](../../README.md#add-a-node-to-a-running-network)。
 
 ```mermaid
 flowchart LR

@@ -7,7 +7,7 @@ so that a new scheduler can reconcile work after a crash.
 
 Start with [one virtual device](#run-a-private-development-node), the
 [terminal dashboard](#interactive-dashboard) or a [multi-node setup](#deploy-multiple-nodes).
-See [validation and limits](DEVELOPMENT.md), [design](DESIGN.md) and
+See [validation and limits](DEVELOPMENT.md), [design docs](docs/design/README.md) and
 [contributing](CONTRIBUTING.md).
 
 This first version targets a small fleet under one trusted operator.
@@ -457,7 +457,7 @@ enqueue order. A higher priority can interrupt only jobs with a lower
 priority, both stop and resume commands, and permission to yield. The
 incoming job also needs permission to preempt. GDAC prefers a free fit.
 `--exclusive` requests the selected GPUs exclusively. Use `--exclusive-node`
-for the entire machine. See [GPU requests](SCHEDULER.md) for model, label,
+for the entire machine. See [GPU requests](docs/design/SCHEDULER.md) for model, label,
 count and named-card matching.
 
 Multiple `--require` conditions must all hold. An omitted event means

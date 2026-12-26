@@ -1,6 +1,6 @@
 # GDAC 工程设计与技术选型草案
 
-本文把[行为设计](DESIGN.md)落实到进程、存储和测试。**GDAC 崩溃后由用户手动重启**已经确认。下面的语言、库、部署方式和实现顺序是首轮建议，实际进度见 [DEVELOPMENT.md](DEVELOPMENT.md)。
+本文把[行为设计](DESIGN.md)落实到进程、存储和测试。**GDAC 崩溃后由用户手动重启**已经确认。下面的语言、库、部署方式和实现顺序是首轮建议，实际进度见 [DEVELOPMENT.md](../../DEVELOPMENT.md)。
 
 ## 从一个故障看架构
 
@@ -135,7 +135,7 @@ Linux 上可用 [cgroup v2 的 populated](https://docs.kernel.org/admin-guide/cg
 
 ## 独立复核与首批验证
 
-下面把独立会话发现的六个场景变成工程检查项。P0 优先于启用对应功能，P1 在对应模块定稿前验证。下表记录设计和测试目标，实际已验证的范围见 [DEVELOPMENT.md](DEVELOPMENT.md)。
+下面把独立会话发现的六个场景变成工程检查项。P0 优先于启用对应功能，P1 在对应模块定稿前验证。下表记录设计和测试目标，实际已验证的范围见 [DEVELOPMENT.md](../../DEVELOPMENT.md)。
 
 | 优先级 | 场景 | 拟验证的结果 |
 |---|---|---|

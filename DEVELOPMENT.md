@@ -1,8 +1,8 @@
 # GDAC development status
 
-The [acceptance plan](DESIGN_REVIEW.md#验收计划) defines the release criteria.
-An entry here describes what has actually been exercised. Design documents
-describe the target.
+The [design index](docs/design/README.md) links to the specifications and
+reviews. The [acceptance plan](docs/design/DESIGN_REVIEW.md#验收计划) defines
+the release criteria. This page records what has actually been tested.
 
 | Area | Status |
 | --- | --- |
