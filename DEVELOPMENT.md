@@ -179,6 +179,14 @@ an existing destination.
 
 ## Additional end-to-end checks
 
+`TestHelpCoversDispatchedCommands` checks the help index against the
+command switches in `main.go` and `client.go`, then compares both help
+forms for each command. Report tests cover display widths from 32 to 120
+columns, Unicode alignment, offline jobs, absent telemetry, template
+diagnostics and machine output. The PTY test below also checks terminal
+colors, `NO_COLOR`, `TERM=dumb`, JSON, compact reports, local help,
+the scheduler preview and the storage and cleanup summaries.
+
 After building both commands, run `python3 integration/terminal.py`. It
 uses a real pseudo-terminal, a temporary loopback deployment, an imported
 environment package, uv without third-party dependencies, and a client-side

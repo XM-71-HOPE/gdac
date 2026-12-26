@@ -1,0 +1,146 @@
+package main
+
+import (
+	"fmt"
+	"io"
+	"strings"
+)
+
+type helpTopic struct {
+	syntax, summary, detail string
+}
+
+const (
+	summaries     = "Use -s or --short for a compact list, --shortstat for just the totals."
+	submitOptions = "Options: --name NAME, --auto-transfer, --require JOB[:start|closed|success],\n--when JOB:running, --exclusive or --exclusive-node."
+	nodeDir       = "Use --dir NODE_DIR or GDAC_NODE_DIR to select a local node explicitly."
+)
+
+// Top-level help, command help and the dashboard all use the same entries.
+// Keep each command on its own line so it can be found with a simple search.
+var helpGroups = []struct {
+	title  string
+	topics []helpTopic
+}{
+	{"Local setup", []helpTopic{
+		{"init [--dir ROOT] [--id NODE] [--host IP] [--port PORT]", "Create a private network", "Use --role compute (default) or voter. Use --virtual 16GiB for a simulated GPU,\n--topology FILE for multiple nodes, or --join to prepare for enrollment only."},
+		{"start [--dir NODE_DIR]", "Start the local gdacd in the background", nodeDir + "\nThe log is written to daemon.log in that directory.\nFor foreground use, run gdacd --dir NODE_DIR."},
+		{"stop [--dir NODE_DIR]", "Stop the local gdacd without cancelling jobs", nodeDir},
+		{"help [COMMAND]", "Show all commands or help for one command", "Examples: gdac help start, gdac status --help"},
+	}},
+	{"Jobs and scheduling", []helpTopic{
+		{"tui [--overview]", "Open the dashboard", "Press : for commands. Use --overview to start on the resource page."},
+		{"status [JOB | --short | --shortstat]", "Show resources, jobs and reasons for waiting", summaries + "\nUse gdac status JOB for one job. Planned VRAM is the scheduler's peak estimate."},
+		{"new [FILE | @TEMPLATE | --from JOB]", "Edit and preview a job before submitting", "Editor order: GDAC_EDITOR, VISUAL, EDITOR, vi"},
+		{"check FILE|@TEMPLATE [options]", "Check a job without submitting it", submitOptions},
+		{"submit FILE|@TEMPLATE [options]", "Submit a job from a file or template", submitOptions},
+		{"logs JOB [COMMAND_ID]", "Read output from a job command", "Defaults to the main command of the latest attempt."},
+		{"fetch JOB NEW_DIR", "Copy job outputs into a new directory", ""},
+		{"plan [--json] <snapshot.json | - | --live>", "Simulate one scheduling round", "Read the network with --live, a file, or stdin with -. No jobs will run."},
+		{"snapshot", "Export the scheduler input as JSON", "Example: gdac snapshot > snapshot.json"},
+	}},
+	{"Local templates", []helpTopic{
+		{"templates [--short | --shortstat]", "List saved templates and their requirements", summaries},
+		{"template [list | ACTION]", "Create, edit, copy or remove a template", "gdac template new|edit|show|remove NAME\ngdac template copy SOURCE NAME\ngdac template save JOB NAME\nUse @NAME with new, check or submit."},
+	}},
+	{"Job control", []helpTopic{
+		{"rename JOB NAME", "Rename an open job", "Job names should be unique among open jobs."},
+		{"priority JOB VALUE", "Change a job's priority", "VALUE is an integer, min or max. Higher values rank earlier."},
+		{"can-preempt JOB true|false", "Allow a job to interrupt lower-priority jobs", ""},
+		{"preemptible JOB true|false", "Allow higher-priority jobs to interrupt this job", "The job needs interrupt and resume commands to yield resources."},
+		{"pause JOB", "Pause a job until resumed", ""},
+		{"resume JOB", "Return a paused job to the queue", ""},
+		{"retry JOB", "Retry rejected preparations", ""},
+		{"cancel JOB", "Request cancellation", "A suspended job may need to resume on the original device first."},
+		{"retry-cancel JOB", "Retry a failed cancellation", "The original command must still be running."},
+		{"kill JOB", "Force a running job to stop", ""},
+	}},
+	{"Network and nodes", []helpTopic{
+		{"network [--short | --shortstat]", "List members, roles and endpoints", summaries + "\nThe command gdac network create is an alias for gdac init."},
+		{"node NODE [SETTING VALUE]", "Inspect or edit node settings", "Settings: sharing on|off, backfill on|off, auto-transfer on|off, labels LIST.\nUse a comma-separated list, or an empty string to clear the labels."},
+		{"invite [--dir ROOT] --id NODE --host IP --out FILE [options]", "Create a private invitation", "Use the joining node's IP. Options: --port PORT, --ttl 30m, --virtual 16GiB,\n--role compute (default), worker, voter or entry. --entry-only selects entry."},
+		{"join [--dir ROOT] INVITATION", "Join a network using an invitation file", "Run gdac start after enrollment."},
+		{"leave [--dir NODE_DIR]", "Retire the local node", nodeDir},
+		{"remove NODE", "Retire a member without deleting its files", ""},
+		{"revoke --dir DEPLOYMENT_DIR NODE", "Update offline certificate revocation lists", "Distribute revoked.der to nodes and clients, then restart daemons.\nVoter membership is unchanged."},
+	}},
+	{"Packages and storage", []helpTopic{
+		{"storage [NAME@VERSION] [--node NODE] [--auto] [--unused-for 7d]", "Show package replicas and transfers", ""},
+		{"link /node/path NAME@VERSION", "Register an external package directory", ""},
+		{"import /node/path NAME@VERSION", "Copy a package into managed storage", ""},
+		{"verify NAME@VERSION", "Check the contents of a local replica", ""},
+		{"unlink NAME@VERSION", "Remove a link to an external directory", ""},
+		{"transfer NAME@VERSION --to NODE", "Request a copy on another node", "Use gdac storage to check the transfer."},
+		{"pin NAME@VERSION true|false", "Protect a replica from cleanup", ""},
+		{"allow-auto NAME@VERSION true|false", "Set automatic transfer policy for a package", "Applies to every version of this package."},
+		{"prune [NAME@VERSION | --auto] [--node NODE] [--unused-for 7d] [--apply]", "Preview replica cleanup (--apply to remove)", "Review the preview before adding --apply. An explicit selection is required to apply."},
+		{"gc [--apply]", "Preview instance cleanup (--apply to remove)", "Use gdac --node NODE gc to select a node. The default is a dry run."},
+	}},
+}
+
+func helpFlag(arg string) bool { return arg == "--help" || arg == "-h" }
+
+func lookupTopic(name string) (helpTopic, bool) {
+	for _, group := range helpGroups {
+		for _, topic := range group.topics {
+			verb, _, _ := strings.Cut(topic.syntax, " ")
+			if verb == name {
+				return topic, true
+			}
+		}
+	}
+	return helpTopic{}, false
+}
+
+func showHelp(out io.Writer, args []string) error {
+	if len(args) > 1 {
+		return fmt.Errorf("usage: gdac help [COMMAND]")
+	}
+	r := terminalReport(out)
+	if r == nil {
+		r = &report{Writer: out}
+	}
+	if len(args) == 1 {
+		name := args[0]
+		topic, ok := lookupTopic(name)
+		if !ok {
+			return fmt.Errorf("unknown command %q. See gdac help", name)
+		}
+		r.heading("Usage: gdac " + topic.syntax)
+		r.line(0, "", topic.summary+".")
+		if topic.detail != "" {
+			fmt.Fprintln(r)
+			for line := range strings.SplitSeq(topic.detail, "\n") {
+				r.line(0, "", line)
+			}
+		}
+		if strings.Contains(topic.syntax, "JOB") || name == "template" {
+			fmt.Fprintln(r)
+			r.line(0, "2", jobReference)
+		}
+		return nil
+	}
+	r.heading("GDAC Dispatches All Compute")
+	r.line(0, "", "Usage: gdac [client options] <command> [options]")
+	r.line(0, "2", "Client options: --dir CLIENT_DIR, --node NODE, --json, --request-id ID")
+	for _, group := range helpGroups {
+		fmt.Fprintln(r)
+		r.heading(group.title)
+		for _, topic := range group.topics {
+			name, _, _ := strings.Cut(topic.syntax, " ")
+			if r.width > 0 && r.width < 55 {
+				r.line(2, "1", name)
+				r.line(4, "", topic.summary)
+			} else {
+				r.line(2, "", fmt.Sprintf("%-13s %s", name, topic.summary))
+			}
+		}
+	}
+	fmt.Fprintln(r)
+	r.line(0, "", jobReference)
+	r.line(0, "", "Use -s, --short or --shortstat with status, network or templates.")
+	r.line(0, "", "Use \"gdac help <command>\" for details. Try \"gdac help start\".")
+	return nil
+}
+
+const jobReference = "JOB accepts a full ID, a unique prefix or an open job name."

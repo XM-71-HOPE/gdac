@@ -102,6 +102,12 @@ func invite(args []string, out io.Writer) error {
 	if err = c.Call(ctx, "", "/v1/invite", admission, &n.Nodes); err != nil {
 		return fmt.Errorf("could not confirm invitation registration: %w", err)
 	}
+	if v := terminalReport(out); v != nil {
+		v.heading("Invitation for " + m.ID)
+		v.fields([2]string{"Role", string(m.Kind())}, [2]string{"File", *dest}, [2]string{"Expires", time.Unix(ticket.Expires, 0).UTC().Format(time.RFC3339)})
+		v.line(2, "33", "Send only the invitation file to the new host.")
+		return nil
+	}
 	fmt.Fprintf(out, "Private invitation for %s expires at %s. Send only %s to the new host.\n", m.ID, time.Unix(ticket.Expires, 0).UTC().Format(time.RFC3339), clean(*dest))
 	return nil
 }
@@ -177,6 +183,11 @@ func join(args []string, out io.Writer) error {
 		if len(w.Sealed) > 0 {
 			if err = i.Materialize(*root, w); err != nil {
 				return err
+			}
+			if v := terminalReport(out); v != nil {
+				v.heading("Enrolled " + i.ID)
+				v.startHint(filepath.Join(*root, "nodes", i.ID))
+				return nil
 			}
 			fmt.Fprintf(out, "Enrolled %s. Start gdacd --dir %s to connect.\n", i.ID, clean(filepath.Join(*root, "nodes", i.ID)))
 			return nil

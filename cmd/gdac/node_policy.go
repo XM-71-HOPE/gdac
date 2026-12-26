@@ -38,6 +38,15 @@ func nodePolicy(ctx context.Context, c *api.Client, o commonOptions, args []stri
 		if o.json {
 			return printJSON(out, n)
 		}
+		if v := terminalReport(out); v != nil {
+			v.heading("Node " + id)
+			labels := strings.Join(n.Hardware.Labels, ", ")
+			if labels == "" {
+				labels = "none"
+			}
+			v.fields([2]string{"Sharing", onOff(n.Hardware.Concurrent)}, [2]string{"Backfill", onOff(n.Hardware.Backfill)}, [2]string{"Auto-transfer", onOff(!n.DeclineAuto)}, [2]string{"Labels", labels})
+			return nil
+		}
 		fmt.Fprintf(out, "%s  Sharing %s  Backfill %s  Auto-transfer %s  Labels [%s]\n", clean(id), onOff(n.Hardware.Concurrent), onOff(n.Hardware.Backfill), onOff(!n.DeclineAuto), safeText(strings.Join(n.Hardware.Labels, ", ")))
 		return nil
 	}

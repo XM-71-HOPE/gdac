@@ -76,6 +76,15 @@ func initialize(args []string, out io.Writer) error {
 			return err
 		}
 	}
+	if v := terminalReport(out); v != nil {
+		v.heading("Initialized " + counted(len(nodes), "node"))
+		v.fields([2]string{"Nodes", filepath.Join(*root, "nodes")}, [2]string{"Client", filepath.Join(*root, "client")})
+		v.line(2, "33", "Keep "+filepath.Join(*root, "offline")+" private.")
+		if len(nodes) == 1 {
+			v.startHint(filepath.Join(*root, "nodes", nodes[0].ID))
+		}
+		return nil
+	}
 	fmt.Fprintf(out, "Created %d node directories in %s/nodes. Keep %s/offline private.\n", len(nodes), *root, *root)
 	fmt.Fprintf(out, "Client directory: %s/client\n", *root)
 	return nil
@@ -92,6 +101,7 @@ type commonOptions struct {
 func (o *commonOptions) parseFlags(args []string, out io.Writer) ([]string, error) {
 	flags := flag.NewFlagSet("gdac", flag.ContinueOnError)
 	flags.SetOutput(out)
+	flags.Usage = func() { _ = showHelp(out, nil) }
 	flags.StringVar(&o.dir, "dir", o.dir, "client credentials directory")
 	flags.StringVar(&o.node, "node", o.node, "API endpoint to contact")
 	flags.BoolVar(&o.json, "json", false, "print JSON")
@@ -110,17 +120,45 @@ func (o commonOptions) remote(ctx context.Context, args []string, in io.Reader, 
 	if len(args) == 0 {
 		return errors.New("missing command")
 	}
+	if len(args) == 2 && helpFlag(args[1]) {
+		return showHelp(out, args[:1])
+	}
+	switch args[0] {
+	case "help":
+		return showHelp(out, args[1:])
+	case "plan":
+		return o.simulate(ctx, args[1:], in, out)
+	}
 	if o.fromTUI && args[0] == "tui" {
 		return errors.New("already in the dashboard")
+	}
+	args, mode, err := reportOptions(args, o.json)
+	if err != nil {
+		return err
+	}
+	v := terminalReport(out)
+	if mode != fullReport && v == nil {
+		v = &report{Writer: out}
 	}
 	switch args[0] {
 	case "templates":
 		if len(args) != 1 {
-			return errors.New("usage: gdac templates")
+			return errors.New("usage: gdac templates [--short | --shortstat]")
+		}
+		if mode != fullReport {
+			names, err := templateNames(o.dir)
+			if err != nil {
+				return err
+			}
+			v.templates(o.dir, names, mode)
+			return nil
 		}
 		return listTemplates(o.dir, o.json, out)
 	case "new", "template":
 		return o.author(ctx, args, in, out)
+	}
+	if _, known := lookupTopic(args[0]); !known {
+		return fmt.Errorf("unknown command %q. See gdac help", args[0])
 	}
 	c, err := api.Open(o.dir)
 	if err != nil {
@@ -130,12 +168,12 @@ func (o commonOptions) remote(ctx context.Context, args []string, in io.Reader, 
 	case "node":
 		return nodePolicy(ctx, c, o, args, out)
 	case "gc", "link", "import", "transfer", "verify", "unlink", "pin", "allow-auto", "storage", "prune":
-		return storage(ctx, c, o.node, args, out)
+		return storage(ctx, c, o.node, args, out, o.json)
 	case "network", "remove":
 		var nodes map[string]cluster.Participant
 		if args[0] == "network" {
 			if len(args) != 1 {
-				return errors.New("usage: gdac network")
+				return errors.New("usage: gdac network [--short | --shortstat]")
 			}
 			if err := c.Call(ctx, o.node, "/v1/network", nil, &nodes); err != nil {
 				return err
@@ -150,6 +188,10 @@ func (o commonOptions) remote(ctx context.Context, args []string, in io.Reader, 
 		}
 		if o.json {
 			return printJSON(out, nodes)
+		}
+		if v != nil {
+			v.network(nodes, mode)
+			return nil
 		}
 		for _, id := range slices.Sorted(maps.Keys(nodes)) {
 			p := nodes[id]
@@ -200,7 +242,7 @@ func (o commonOptions) remote(ctx context.Context, args []string, in io.Reader, 
 			return logs(ctx, c, st, args[1:], out)
 		}
 		if len(args) > 2 {
-			return errors.New("usage: gdac status [JOB]")
+			return errors.New("usage: gdac status [JOB | --short | --shortstat]")
 		}
 		if len(args) == 2 {
 			j, err := control.ResolveJob(st.Jobs, args[1])
@@ -210,11 +252,19 @@ func (o commonOptions) remote(ctx context.Context, args []string, in io.Reader, 
 			if o.json {
 				return printJSON(out, j)
 			}
+			if v != nil {
+				v.job(st, j)
+				return nil
+			}
 			fmt.Fprintln(out, "Job ID:", j.ID)
 			st.Jobs = map[string]*control.Job{j.ID: j}
 		}
 		if o.json {
 			return printJSON(out, st)
+		}
+		if v != nil {
+			v.jobs(st, mode)
+			return nil
 		}
 		return status(out, st)
 	}
@@ -285,6 +335,19 @@ func (o commonOptions) remote(ctx context.Context, args []string, in io.Reader, 
 			if err := c.Call(ctx, o.node, "/v1/check", a, &report); err != nil {
 				return err
 			}
+			if v != nil && !o.json {
+				v.heading("Job check · " + spec.Name)
+				if len(report) == 0 {
+					v.line(2, "", "No nodes reported.")
+				}
+				var checks []reportRow
+				for _, id := range slices.Sorted(maps.Keys(report)) {
+					checks = append(checks, row(id, report[id]))
+				}
+				v.table([]string{"Node", "Result"}, checks, true)
+				v.hint("dry run only, no job submitted")
+				return nil
+			}
 			return printJSON(out, report)
 		}
 	case "rename":
@@ -332,6 +395,10 @@ func (o commonOptions) action(ctx context.Context, c *api.Client, a control.Acti
 	}
 	if o.json {
 		return printJSON(out, j)
+	}
+	if v := terminalReport(out); v != nil {
+		v.action(a, &j)
+		return nil
 	}
 	fmt.Fprintf(out, "%s  %s  %s\n", j.ID, clean(j.Spec.Name), j.Status())
 	if j.Intent == control.Cancel && j.Suspended() {

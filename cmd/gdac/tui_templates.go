@@ -73,26 +73,49 @@ func (d *dashboard) describeTemplate(name string) templateSummary {
 	if fields, ok := d.templateInfo[name]; ok {
 		return fields
 	}
-	fields := templateSummary{job: "Invalid template", count: "!"}
-	if data, err := jobFile(d.home, name); err == nil {
-		if spec, err := domain.ParseSpec(data); err == nil {
-			g := spec.Requires.GPU
-			count := fmt.Sprint(max(1, int(g.Count), len(g.Cards)))
-			if g.Count == domain.All {
-				count = "all"
-			}
-			env := spec.Environment.Package
-			if env == "" {
-				env = spec.Environment.Runtime
-			}
-			if env == "" {
-				env = "native"
-			}
-			fields = templateSummary{spec.Name, count, g.VRAM.String(), spec.Requires.RAM.String(), priority(spec.Priority), env}
-		}
+	fields, err := readTemplateSummary(d.home, name)
+	if err != nil {
+		fields = templateSummary{job: "Invalid template", count: "!"}
 	}
 	d.templateInfo[name] = fields
 	return fields
+}
+
+func readTemplateSummary(home, name string) (templateSummary, error) {
+	data, err := jobFile(home, name)
+	if err != nil {
+		return templateSummary{}, err
+	}
+	spec, err := domain.ParseSpec(data)
+	if err != nil {
+		// A hand-written template may leave the name to submit --name.
+		if spec.Name == "" {
+			fallback := strings.TrimPrefix(name, "@")
+			if named, overrideErr := domain.ParseNamedSpec(data, &fallback); overrideErr == nil {
+				fields := describeSpec(named)
+				fields.job = "(set --name)"
+				return fields, nil
+			}
+		}
+		return templateSummary{}, err
+	}
+	return describeSpec(spec), nil
+}
+
+func describeSpec(spec domain.Spec) templateSummary {
+	g := spec.Requires.GPU
+	count := fmt.Sprint(max(1, int(g.Count), len(g.Cards)))
+	if g.Count == domain.All {
+		count = "all"
+	}
+	env := spec.Environment.Package
+	if env == "" {
+		env = spec.Environment.Runtime
+	}
+	if env == "" {
+		env = "native"
+	}
+	return templateSummary{spec.Name, count, g.VRAM.String(), spec.Requires.RAM.String(), priority(spec.Priority), env}
 }
 
 func (d *dashboard) templateRow(name string, width int) string {

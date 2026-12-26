@@ -550,7 +550,9 @@ func tui(c *api.Client, node, home string, out io.Writer, start dashboardTab) er
 		if b := d.command; b != nil && b.pending != nil {
 			args := b.pending
 			b.pending = nil
-			go func() { results <- dashboardCommand(ctx, home, node, args) }()
+			width, _, _ := term.GetSize(fd)
+			inner := commandPanelWidth(width-1) - 4
+			go func() { results <- dashboardCommand(ctx, home, node, args, inner) }()
 		}
 		if view := d.currentLog(); view != nil && view.pending {
 			if stopLog != nil {

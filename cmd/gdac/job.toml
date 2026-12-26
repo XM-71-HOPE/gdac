@@ -1,7 +1,8 @@
-# GDAC job · Saving this draft does not submit it.
-# Fill in name and start, then check the memory requests below.
+# GDAC job
+# Please enter a name and a start command. Saving this file
+# does not submit the job.
 
-# Your job name should be unique among open jobs.
+# Job names should be unique among open jobs.
 name = ""
 priority = 0        # Higher values rank earlier. Ties follow queue order.
 
@@ -15,14 +16,14 @@ priority = 0        # Higher values rank earlier. Ties follow queue order.
 
 [commands]
 # GDAC runs commands via /bin/sh -c in /job on the selected node.
-# inputs/ is read-only. Use outputs/ for files you need across attempts
-# and tmp/ for files you need only during this attempt.
+# inputs/ is read-only. Files in outputs/ persist across attempts.
+# Each attempt gets a fresh tmp/ directory.
 # Example command: echo hello > outputs/result
 start = ""
 
 # To support interruption, define both interrupt and resume.
-# For a pause or preemption, your interrupt script should report success
-# only when your job can safely resume.
+# On pause or preemption, interrupt should return success only when
+# the job can safely resume.
 # interrupt = "bash inputs/code/interrupt.sh"
 # resume = "bash inputs/code/resume.sh"
 
@@ -37,7 +38,7 @@ count = 1           # Number of GPUs on a single node, or "all".
 vram = "8 GiB"      # Memory per GPU.
 # exclusive = "gpu" # "none" (default), "gpu" or "node".
 
-# These aliases let your commands read from inputs/code and inputs/data.
+# These packages appear under inputs/code and inputs/data.
 # [requires.package]
 # code = { name = "projects/train", version = "1.0.0" }
 # data = { name = "datasets/books", version = "1.4.0" }

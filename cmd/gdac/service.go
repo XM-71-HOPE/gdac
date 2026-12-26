@@ -89,6 +89,12 @@ func service(args []string, out io.Writer) error {
 			conn, err := tls.DialWithDialer(&net.Dialer{Timeout: 500 * time.Millisecond}, "tcp", n.Address(0), probe)
 			if err == nil {
 				conn.Close()
+				if v := terminalReport(out); v != nil {
+					v.heading(fmt.Sprintf("Started gdacd (PID %d)", owner))
+					v.line(2, "", "Log  "+path)
+					v.hint(`use "gdac network" on an operator host to check membership`)
+					return nil
+				}
 				fmt.Fprintf(out, "Started gdacd (PID %d). Log: %s\n", owner, clean(path))
 				return nil
 			}

@@ -252,6 +252,10 @@ func (o commonOptions) author(ctx context.Context, args []string, in io.Reader, 
 	if in == nil {
 		in = strings.NewReader("")
 	}
+	v := terminalReport(out)
+	if v == nil {
+		v = &report{Writer: out}
+	}
 	scanner := bufio.NewScanner(in)
 	var failure error
 	for {
@@ -270,19 +274,23 @@ func (o commonOptions) author(ctx context.Context, args []string, in io.Reader, 
 		// Keep the reason next to the edit prompt, even for long job files.
 		switch {
 		case b.invalid != nil:
-			fmt.Fprintln(out, "Invalid draft:", safeText(b.invalid.Error()))
+			v.line(0, "31", "Invalid draft: "+b.invalid.Error())
 			fmt.Fprint(out, "[e] Edit again  [q] Discard > ")
 		case failure != nil:
-			fmt.Fprintln(out, safeText(failure.Error()))
+			v.line(0, "31", failure.Error())
 			fmt.Fprint(out, "[e] Edit again  ")
 			if b.target == "" {
 				fmt.Fprint(out, "[s] Submit  ")
 			}
 			fmt.Fprint(out, "[t] Save as template  [q] Discard > ")
 		default:
-			fmt.Fprintln(out, "Job preview")
+			v.heading("Job preview")
 			for line := range strings.SplitSeq(b.preview, "\n") {
-				fmt.Fprintln(out, safeText(line))
+				if strings.HasPrefix(line, "[") {
+					fmt.Fprintln(out, v.style("1", safeText(line)))
+				} else {
+					fmt.Fprintln(out, safeText(line))
+				}
 			}
 			fmt.Fprint(out, "[s] Submit  [e] Edit  [t] Save as template  [q] Discard > ")
 		}

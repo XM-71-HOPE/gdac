@@ -56,6 +56,10 @@ func listTemplates(home string, json bool, out io.Writer) error {
 	if json {
 		return printJSON(out, names)
 	}
+	if v := terminalReport(out); v != nil {
+		v.templates(home, names, fullReport)
+		return nil
+	}
 	if len(names) == 0 {
 		fmt.Fprintln(out, "No templates yet. Create one with gdac template new NAME.")
 	}

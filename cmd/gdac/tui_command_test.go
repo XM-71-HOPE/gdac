@@ -39,7 +39,7 @@ func TestDashboardCommands(t *testing.T) {
 		{"plan -", "no stdin", true},
 		{"--node box tui --overview", "already in the dashboard", true},
 	} {
-		got := dashboardCommand(context.Background(), t.TempDir(), "unused", strings.Fields(tc.line))
+		got := dashboardCommand(context.Background(), t.TempDir(), "unused", strings.Fields(tc.line), 80)
 		if got.failed != tc.fail || !strings.Contains(got.output, tc.want) {
 			t.Fatal(tc.line, got)
 		}

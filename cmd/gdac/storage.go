@@ -11,9 +11,10 @@ import (
 	"time"
 
 	"gdac/internal/api"
+	"gdac/internal/control"
 )
 
-func storage(ctx context.Context, c *api.Client, node string, args []string, out io.Writer) error {
+func storage(ctx context.Context, c *api.Client, node string, args []string, out io.Writer, asJSON bool) error {
 	a := api.StorageAction{Kind: args[0]}
 	args = args[1:]
 	switch a.Kind {
@@ -95,6 +96,28 @@ func storage(ctx context.Context, c *api.Client, node string, args []string, out
 		a.Target = node
 	}
 	var result any
+	v := terminalReport(out)
+	if v != nil && !asJSON {
+		switch a.Kind {
+		case "storage":
+			result = new(control.Catalog)
+		case "gc", "prune":
+			result = new([]api.Cleanup)
+		case "transfer":
+			result = new(control.Transfer)
+		case "import", "link", "unlink":
+			result = new(control.Version)
+		case "verify", "pin":
+			result = new(control.Replica)
+		case "allow-auto":
+			result = new(bool)
+		}
+		if err := c.Call(ctx, node, "/v1/storage", a, result); err != nil {
+			return err
+		}
+		v.storageResult(a, result)
+		return nil
+	}
 	if err := c.Call(ctx, node, "/v1/storage", a, &result); err != nil {
 		return err
 	}

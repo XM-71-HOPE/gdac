@@ -17,47 +17,13 @@ import (
 	"gdac/internal/scheduler"
 )
 
-const help = `GDAC Dispatches All Compute
-
-Usage: gdac [--dir CLIENT_DIR] [--node NODE] [--json] <command> [options]
-
-  init    Create a private deployment [--dir ROOT] or prepare with --join
-  start, stop  Manually manage the local daemon [--dir NODE_DIR]
-  network  Show membership (network create is an alias for init)
-  node    Inspect or edit NODE [sharing|backfill|auto-transfer on|off | labels LIST]
-  invite  Issue a private invitation (--id NODE --host IP --out FILE)
-          --role compute (default), worker (jobs only), voter (votes only), entry (API only)
-  join    Enroll a new installation [--dir ROOT] INVITATION
-  remove  Retire NODE without deleting its files
-  leave   Retire this local node [--dir NODE_DIR]
-  revoke  Revoke a node in the offline deployment (--dir DIR NODE)
-  new     Edit and preview a new job [FILE | @TEMPLATE | --from JOB]
-          Editor order: GDAC_EDITOR, VISUAL, EDITOR, vi
-  templates   List local TOML templates
-  template    new|edit|show|remove NAME, copy SOURCE NAME, save JOB NAME
-  submit  Submit FILE or @TEMPLATE [--name NAME] [--auto-transfer] [--require JOB:EVENT]
-          [--when JOB:running] [--exclusive | --exclusive-node]
-  check   Validate a job without submitting or running it
-  tui     Open the interactive dashboard [--overview]. Press : for commands
-  status  Show current jobs, nodes and waiting reasons
-  fetch   Retrieve completed outputs (JOB NEW_DIR)
-  logs    Read command output by job ID
-  rename  Rename an open job (JOB NAME)
-  JOB accepts a full ID, unique prefix or an open job name.
-  link, import, verify, unlink, transfer              Manage packages
-  storage, pin, allow-auto, prune                      Inspect and clean replicas
-  gc      Preview private instance cleanup on a node [--apply]
-  pause, resume, cancel, retry-cancel, kill, retry    Control a job
-  priority, can-preempt, preemptible                  Change policy
-
-  snapshot  Export the current scheduler input as JSON
-  plan    Simulate one scheduling round from a JSON snapshot or --live
-  help    Show this help
-`
-
 func main() {
 	if err := run(os.Args[1:], os.Stdin, os.Stdout); err != nil && !errors.Is(err, flag.ErrHelp) {
-		fmt.Fprintln(os.Stderr, "gdac:", err)
+		if v := terminalReport(os.Stderr); v != nil {
+			fmt.Fprintln(v, v.style("1;31", "gdac:")+" "+safeText(err.Error()))
+		} else {
+			fmt.Fprintln(os.Stderr, "gdac:", err)
+		}
 		os.Exit(1)
 	}
 }
@@ -72,10 +38,12 @@ func (o commonOptions) run(ctx context.Context, args []string, in io.Reader, out
 	if len(args) == 0 {
 		args = []string{"help"}
 	}
+	if len(args) == 2 && helpFlag(args[1]) && !strings.HasPrefix(args[0], "-") {
+		return showHelp(out, args[:1])
+	}
 	switch args[0] {
 	case "help", "--help", "-h":
-		_, err := fmt.Fprint(out, help)
-		return err
+		return showHelp(out, args[1:])
 	case "revoke":
 		if len(args) != 4 || args[1] != "--dir" || args[2] == "" {
 			return errors.New("usage: gdac revoke --dir DEPLOYMENT_DIR NODE")
@@ -111,7 +79,7 @@ func (o commonOptions) simulate(ctx context.Context, args []string, in io.Reader
 	f := flag.NewFlagSet("plan", flag.ContinueOnError)
 	f.SetOutput(io.Discard)
 	live := f.Bool("live", false, "read the current scheduler input from GDAC")
-	asJSON := f.Bool("json", false, "print the complete target graph")
+	asJSON := f.Bool("json", o.json, "print the complete target graph")
 	f.Usage = func() {
 		fmt.Fprintln(out, "Usage: gdac plan [--json] <snapshot.json|-|--live>\nRead the network, a file or stdin (-). No jobs will run.")
 	}
@@ -172,6 +140,10 @@ func showPlan(out io.Writer, s scheduler.Snapshot, asJSON bool) error {
 		enc := json.NewEncoder(out)
 		enc.SetIndent("", "  ")
 		return enc.Encode(plan)
+	}
+	if v := terminalReport(out); v != nil {
+		v.plan(plan)
+		return nil
 	}
 	var b strings.Builder
 	fmt.Fprintln(&b, "Simulation only. No jobs will run.")

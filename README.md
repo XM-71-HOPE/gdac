@@ -29,6 +29,35 @@ For a checkout-only build use `make build` and
 `export PATH="$PWD/bin:$PATH"` in the current shell. The CLI locates
 `gdacd` beside its own executable when you run `gdac start`.
 
+## Help and terminal reports
+
+Use `gdac help` for the command index. Both `gdac help start` and
+`gdac start --help` show the local startup options without starting a
+daemon. The same help is available with `:help start` in the dashboard.
+
+```sh
+gdac status                 # Resource budgets, open jobs and history
+gdac status --short         # Job ID, name, state and assigned node
+gdac status --shortstat     # One line of resource and job counts
+gdac network -s             # Member, role and membership state
+gdac templates --shortstat  # Number of local templates
+gdac --json status          # Complete machine-readable status
+```
+
+`status`, `network` and `templates` each accept `-s` (or `--short`) and
+`--shortstat`. Choose one output format per invocation. The status summary
+counts nodes in the current fleet report. The network summary counts registered
+members, including entry nodes and outstanding invitations.
+
+In the terminal, `status` lists open jobs first. `Planned` is the peak VRAM
+commitment in the scheduler preview. `Load` is sampled GPU utilization.
+Columns with no readings disappear. An `unknown` job state still appears
+when execution cannot be confirmed. Use `gdac status JOB` for details.
+
+Set `NO_COLOR=1` for plain text with the same layout. Redirected output
+retains its original data format unless a summary is requested. GDAC adds
+no colors to pipes, JSON, raw job logs or `template show` output.
+
 ## Simulate a scheduling round
 
 Run either example without a GPU or a daemon. The simulation reads a

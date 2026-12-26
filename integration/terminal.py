@@ -65,6 +65,25 @@ def smoke(work):
     def cli(*args):
         return subprocess.check_output([BIN / "gdac", *args], env=env, timeout=20, text=True)
 
+    def terminal_output(*args, color=False, term="xterm-256color"):
+        # Only stdout is a terminal. Keep stdin closed so help cannot prompt.
+        settings = dict(env, TERM=term)
+        if color:
+            settings.pop("NO_COLOR")
+        with ExitStack() as streams:
+            master, slave = pty.openpty()
+            streams.callback(os.close, master)
+            streams.callback(os.close, slave)
+            fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 24, 120, 0, 0))
+            subprocess.run([BIN / "gdac", *args], stdin=subprocess.DEVNULL,
+                           stdout=slave, env=settings, timeout=10, check=True)
+            data = b""
+            while select.select([master], [], [], 0.05)[0]:
+                data += os.read(master, 8192)
+            return data.decode().replace("\r\n", "\n")
+
+    assert "gdacd in the background" in terminal_output("start", "--help")
+    assert "daemon.log" in terminal_output("help", "start")
     cli("init", "--dir", root, "--port", str(free_ports()), "--virtual", "16GiB")
     node = root / "nodes/local"
     env_dir = node / "inbox/python"
@@ -162,7 +181,7 @@ start = "python -c 'import sys; assert sys.prefix != sys.base_prefix' && echo ve
             os.write(master, b":plan --live\r")
             expect(master, b"Simulation only. No jobs will run.")
             os.write(master, b":gdac node local\r")
-            expect(master, b"Backfill On")
+            expect(master, b"Backfill       On")
             os.write(master, b"ho")
             expect(master, b"[1 Jobs")
             os.write(master, b"q")
@@ -197,6 +216,25 @@ start = "python -c 'import sys; assert sys.prefix != sys.base_prefix' && echo ve
             time.sleep(0.1)
         cli("fetch", job_id[:8], work / "result")
         assert (work / "result/result").read_text() == "verified\n"
+        # Check the same daemon through interactive, redirected and machine output.
+        highlighted = terminal_output("status", color=True)
+        assert "\x1b[32msucceeded" in highlighted, highlighted
+        plain = terminal_output("status")
+        assert "\x1b" not in plain and "Jobs (1)  1 succeeded" in plain, plain
+        assert terminal_output("status", color=True, term="dumb") == plain
+        assert json.loads(terminal_output("--json", "status", color=True))["jobs"][job_id]
+        assert "Job terminal-smoke" in terminal_output("status", job_id[:8])
+        assert cli("status", "--shortstat") == "1 node, 1 GPU · 1 job · 1 succeeded\n"
+        assert cli("status", "-s").split() == [job_id[:8], "terminal-smoke", "succeeded", "local"]
+        assert cli("templates", "--short") == "@smoke\n"
+        assert "VRAM/GPU" in terminal_output("templates")
+        assert "1 member · 1 active" in terminal_output("network", "--shortstat")
+        assert "envs/python@1.0.0" in terminal_output("storage")
+        assert "Instance cleanup preview" in terminal_output("gc")
+        assert "dry run only" in terminal_output("check", "@smoke")
+        assert "No jobs will run" in terminal_output("plan", "--live")
+        assert "Stop the local gdacd" in terminal_output("stop", "-h")
+        assert server.poll() is None
         # Leave this job queued by asking for more than the virtual GPU.
         (templates / "waiting.toml").write_text(
             'name = "waiting"\n[requires]\nram = "1 GiB"\n[requires.gpu]\nvram = "32 GiB"\n'

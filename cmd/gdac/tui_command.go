@@ -81,6 +81,9 @@ func commandConfirmation(args []string) string {
 	if err != nil || len(rest) == 0 {
 		return ""
 	}
+	if len(rest) == 2 && helpFlag(rest[1]) {
+		return ""
+	}
 	switch rest[0] {
 	case "kill", "cancel", "retry-cancel", "remove", "unlink":
 		if len(rest) == 2 {
@@ -94,9 +97,6 @@ func commandConfirmation(args []string) string {
 			return "yes"
 		}
 	case "leave", "stop", "revoke":
-		if len(rest) == 2 && (rest[1] == "--help" || rest[1] == "-h") {
-			return ""
-		}
 		return "yes"
 	case "gc", "prune":
 		if slices.Contains(rest, "--apply") {
@@ -132,10 +132,10 @@ type commandResult struct {
 	failed, truncated bool
 }
 
-func dashboardCommand(ctx context.Context, home, node string, args []string) commandResult {
+func dashboardCommand(ctx context.Context, home, node string, args []string, width int) commandResult {
 	var out commandOutput
 	opts := commonOptions{dir: home, node: node, fromTUI: true}
-	err := opts.run(ctx, args, nil, &out)
+	err := opts.run(ctx, args, nil, &report{Writer: &out, width: width})
 	failed := err != nil && !errors.Is(err, flag.ErrHelp) && !errors.Is(err, errOutputLimit)
 	if failed {
 		out.buf.Reset()
@@ -217,7 +217,7 @@ func (d *dashboard) commandInput(k rune) {
 		}
 		b.index = len(d.historyLines)
 		b.confirm, b.hint, b.answer = "", "", lineEditor{}
-		if editorCommand(args) {
+		if editorCommand(args) && !(len(args) == 2 && helpFlag(args[1])) {
 			if err := d.openEditor(args...); err != nil {
 				b.hint = err.Error()
 			} else {
@@ -307,9 +307,11 @@ func (d *dashboard) drawCommand(lines []string, width int) {
 	lines[row+1] = d.paint(style, cell(hint, width))
 }
 
+func commandPanelWidth(width int) int { return min(132, max(23, width*9/10)) }
+
 func (d *dashboard) drawCommandResult(lines []string, width int) {
 	b := d.command
-	w := min(132, max(23, width*9/10))
+	w := commandPanelWidth(width)
 	inner := w - 4
 	if b.rows == nil || b.wrapWidth != inner {
 		b.rows, b.wrapWidth = commandRows(b.result.output, inner), inner
