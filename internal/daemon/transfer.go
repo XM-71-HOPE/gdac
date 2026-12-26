@@ -112,7 +112,7 @@ func (s *server) peer(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *server) peerGet(ctx context.Context, node, action string) (io.ReadCloser, error) {
-	view, err := s.db.Read(ctx)
+	_, view, err := s.state(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -192,24 +192,9 @@ func (s *server) copyTick(ctx context.Context, st *control.State) {
 				return
 			}
 		}
-		t.Done = true
-		err := s.finished.err
-		if err == nil {
-			origin := "manual"
-			if t.Job != "" {
-				origin = "auto"
-			}
-			err = c.Register(t.Target, t.Ref, t.Digest, c.Versions[t.Ref].Size, control.Replica{Origin: origin, LastUsed: time.Now().Unix()})
-		}
-		if err != nil {
-			t.Error = err.Error()
-			if j := st.Jobs[t.Job]; j != nil && j.Result == "" {
-				if j.Rejected == nil {
-					j.Rejected = map[string]string{}
-				}
-				j.Rejected[t.Target] = "transfer: " + t.Error
-				j.Problem = "transfer failed: " + t.Error
-			}
+		// Workers report the outcome and wait for the gateway to register it.
+		if s.worker == nil {
+			finishCopy(st, t, s.finished.err)
 		}
 		return
 	}
@@ -285,4 +270,27 @@ func (s *server) removeReplica(ctx context.Context, ref string, before time.Time
 		}
 	}
 	return "removed replica", finish(true)
+}
+
+func finishCopy(st *control.State, t *control.Transfer, err error) {
+	c := &st.Catalog
+	t.Done = true
+
+	if err == nil {
+		origin := "manual"
+		if t.Job != "" {
+			origin = "auto"
+		}
+		err = c.Register(t.Target, t.Ref, t.Digest, c.Versions[t.Ref].Size, control.Replica{Origin: origin, LastUsed: time.Now().Unix()})
+	}
+	if err != nil {
+		t.Error = err.Error()
+		if j := st.Jobs[t.Job]; j != nil && j.Result == "" {
+			if j.Rejected == nil {
+				j.Rejected = map[string]string{}
+			}
+			j.Rejected[t.Target] = "transfer: " + t.Error
+			j.Problem = "transfer failed: " + t.Error
+		}
+	}
 }

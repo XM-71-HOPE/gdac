@@ -25,6 +25,7 @@ import (
 )
 
 type Status struct {
+	Gateways  map[string]string       `json:"gateways,omitempty"`
 	Endpoints map[string]string       `json:"endpoints,omitempty"`
 	Leader    string                  `json:"leader"`
 	Term      int64                   `json:"term"`
@@ -39,10 +40,11 @@ type Log struct {
 }
 
 type Client struct {
-	cache string
-	known atomic.Pointer[map[string]string]
-	cfg   config.Client
-	keys  identity.Files
+	nextGateway atomic.Uint64
+	cache       string
+	known       atomic.Pointer[map[string]string]
+	cfg         config.Client
+	keys        identity.Files
 }
 
 func Open(dir string) (*Client, error) {
@@ -74,9 +76,12 @@ func (c *Client) remember(out any) {
 	var endpoints map[string]string
 	switch v := out.(type) {
 	case *Status:
-		endpoints = v.Endpoints
+		endpoints = v.Gateways
+		if endpoints == nil {
+			endpoints = v.Endpoints
+		}
 	case *map[string]cluster.Participant:
-		endpoints = cluster.Network{Nodes: *v}.Endpoints()
+		endpoints = cluster.Network{Nodes: *v}.Gateways()
 	}
 	if len(endpoints) > 0 && !maps.Equal(endpoints, c.endpoints()) {
 		copy := maps.Clone(endpoints)
@@ -88,6 +93,26 @@ func (c *Client) remember(out any) {
 func (c *Client) Call(ctx context.Context, node, path string, in, out any) error {
 	if node != "" {
 		return c.call(ctx, node, path, in, out)
+	}
+	if strings.HasPrefix(path, "/v1/worker/") {
+		// A partitioned gateway can use the entire poll deadline. Remember
+		// the next endpoint so that it gets a turn even after a timeout.
+		ids := slices.Sorted(maps.Keys(c.endpoints()))
+		next := c.nextGateway.Load()
+		err := errUnavailable
+		for range ids {
+			id := ids[next%uint64(len(ids))]
+			err = c.call(ctx, id, path, in, out)
+			if !errors.Is(err, errUnavailable) {
+				return err
+			}
+			next++
+			c.nextGateway.Store(next)
+			if ctx.Err() != nil {
+				break
+			}
+		}
+		return err
 	}
 	// Storage paths and logs belong to one node. Replicated actions carry
 	// the exact same request ID across attempts.
@@ -119,6 +144,9 @@ func (c *Client) call(ctx context.Context, node, path string, in, out any) error
 			return err
 		}
 		if p := nodes[node]; p.Phase == cluster.Active {
+			if p.Kind() == cluster.Worker && !strings.HasPrefix(path, "/v1/logs/") && !strings.HasPrefix(path, "/v1/outputs/") {
+				return errors.New("use a trusted endpoint for cluster operations, not a worker")
+			}
 			addr = p.API
 		}
 	}
@@ -189,7 +217,32 @@ type Cleanup struct {
 	Bytes  int64  `json:"bytes"`
 }
 
+// WorkerClient authenticates with a node leaf, never an operator credential.
+func WorkerClient(dir string, n config.Node) (*Client, error) {
+	c := &Client{keys: identity.In(dir + "/api"), cache: dir + "/gateways.json"}
+	endpoints := n.Endpoints
+	var saved map[string]string
+	if local.Read(c.cache, &saved) == nil && len(saved) > 0 {
+		endpoints = saved
+	}
+	if len(endpoints) == 0 {
+		return nil, errors.New("worker requires a trusted endpoint")
+	}
+	c.cfg = config.Client{Endpoints: endpoints, Default: slices.Sorted(maps.Keys(endpoints))[0]}
+	return c, nil
+}
+func (c *Client) RememberGateways(endpoints map[string]string) {
+	c.remember(&Status{Gateways: endpoints})
+}
+
 func Leave(ctx context.Context, dir string, n config.Node) error {
+	if n.Kind() == cluster.Worker {
+		c, err := WorkerClient(dir, n)
+		if err != nil {
+			return err
+		}
+		return c.Call(ctx, "", "/v1/worker/leave", struct{}{}, new(bool))
+	}
 	c := &Client{cfg: config.Client{Default: n.ID, Endpoints: n.Endpoints}, keys: identity.In(dir + "/api")}
 	var result any
 	return c.Call(ctx, n.ID, "/v1/leave", struct{}{}, &result)

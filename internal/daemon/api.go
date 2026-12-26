@@ -55,6 +55,17 @@ func (s *server) routes() http.Handler {
 			s.peer(w, r)
 			return
 		}
+		if s.worker != nil {
+			if r.Method != "GET" || !(strings.HasPrefix(r.URL.Path, "/v1/logs/") || strings.HasPrefix(r.URL.Path, "/v1/outputs/")) {
+				http.Error(w, "worker does not serve the control API", 403)
+				return
+			}
+		} else if r.TLS != nil && len(r.TLS.VerifiedChains) > 0 && r.Method == "POST" && strings.HasPrefix(r.URL.Path, "/v1/worker/") {
+			ctx, cancel := context.WithTimeout(r.Context(), 8*time.Second)
+			defer cancel()
+			s.workerRequest(w, r.WithContext(ctx))
+			return
+		}
 		if r.TLS != nil && len(r.TLS.VerifiedChains) > 0 && r.Method == "POST" &&
 			((r.URL.Path == "/v1/join" && strings.HasPrefix(r.TLS.PeerCertificates[0].Subject.CommonName, "join-")) ||
 				(r.URL.Path == "/v1/leave" && r.TLS.PeerCertificates[0].Subject.CommonName == "node-"+s.cfg.ID)) {
@@ -107,7 +118,7 @@ func (s *server) status(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), 500)
 		return
 	}
-	respond(w, api.Status{Endpoints: v.Network.Endpoints(), Leader: v.Leader, Term: v.Term, Jobs: st.Jobs, Fleet: f, Plan: p})
+	respond(w, api.Status{Gateways: v.Network.Gateways(), Endpoints: v.Network.Endpoints(), Leader: v.Leader, Term: v.Term, Jobs: st.Jobs, Fleet: f, Plan: p})
 }
 
 func (s *server) action(w http.ResponseWriter, r *http.Request) {

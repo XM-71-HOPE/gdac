@@ -1,6 +1,6 @@
 # GDAC 工程设计与技术选型草案
 
-本文把[行为设计](DESIGN.md)落实到进程、存储和测试。**GDAC 崩溃后由用户手动重启**已经确认。下面的语言、库、部署方式和实现顺序是首轮建议，实际进度见 [DEVELOPMENT.md](DEVELOPMENT.md)。
+本文把[行为设计](DESIGN.md)落实到进程、存储和测试。**GDAC 崩溃后由用户手动重启**已经确认。下面的语言、库、部署方式和实现顺序是首轮建议，实际进度见 [DEVELOPMENT.md](../../DEVELOPMENT.md)。
 
 ## 从一个故障看架构
 
@@ -23,7 +23,7 @@ flowchart TB
     E --> L["当前调度主节点"]
     L --> P["Scheduler · 快照生成计划"]
     P --> L
-    L -->|"带条件的事务"| K[("etcd · 算力节点共同确认的记录")]
+    L -->|"带条件的事务"| K[("etcd · 投票节点共同确认的记录")]
     L -->|"已登记的指派和命令 ID"| X["目标节点的 Executor"]
     X -->|"启动前申请一次性许可"| L
     X --> D[("节点 SQLite · 命令与未确认事件")]
@@ -53,7 +53,7 @@ flowchart TB
 | 主程序 | Go，标准库测试先行 | 调度计算、长连接和节点执行可以共用一套类型。可用[竞态检测](https://go.dev/doc/articles/race_detector)检查实际跑到的并发路径，用[模糊测试](https://go.dev/doc/security/fuzz/)积累状态机反例。Python 保留给训练和小规模独立验证。Rust 也可行，现阶段先控制多语言和异步接口的学习成本 |
 | 终端和配置 | [Cobra](https://github.com/spf13/cobra) 做 CLI，沿用 TOML，提供结构化 JSON 输出。[Bubble Tea](https://github.com/charmbracelet/bubbletea) 做 TUI | 先让提交、状态、解释等待和取消在命令行闭环。界面调用相同 API，不在客户端重新调度 |
 | 节点通信 | Protobuf 定义消息，[gRPC Go](https://grpc.io/docs/languages/go/basics/) 实现请求和事件流 | 需要维护协议兼容性和生成步骤。控制消息只携带清单引用、操作 ID 和状态，文件内容另走受控传输。按[重试语义](https://grpc.io/docs/guides/retry/)设计请求去重 |
-| 集群状态 | 优先验证每个算力节点一个[嵌入式 etcd 成员](https://pkg.go.dev/go.etcd.io/etcd/server/v3/embed)，使用 [Go 客户端](https://pkg.go.dev/go.etcd.io/etcd/client/v3) | 与节点同启停，减少单独管理的服务。进程崩溃同时失去一票。启动后等成员就绪。独立 etcd 进程是后续备选，须先明确 GDAC 退出时成员是否仍投票 |
+| 集群状态 | 优先验证每个投票节点一个[嵌入式 etcd 成员](https://pkg.go.dev/go.etcd.io/etcd/server/v3/embed)，使用 [Go 客户端](https://pkg.go.dev/go.etcd.io/etcd/client/v3) | 与节点同启停，减少单独管理的服务。进程崩溃同时失去一票。启动后等成员就绪。独立 etcd 进程是后续备选，须先明确 GDAC 退出时成员是否仍投票 |
 | 节点记录 | 本地 SQLite，首选 `database/sql` 配 [go-sqlite3](https://github.com/mattn/go-sqlite3)，单写入队列 | 建议用修复了 WAL-reset 问题的版本，本地盘开启 [WAL](https://www.sqlite.org/wal.html) 和 [synchronous=FULL](https://www.sqlite.org/pragma.html#pragma_synchronous)。构建需 C 工具链。数据库不放网络共享盘 |
 | GPU | NVIDIA 先用 [go-nvml](https://github.com/NVIDIA/go-nvml)，其他设备保留采样接口 | 按 UUID 核对身份。驱动不可用或读数过期要报告未知。遵循 [NVIDIA 的兼容性建议](https://docs.nvidia.com/deploy/nvidia-smi/index.html)，`nvidia-smi` 主要用于人工排查 |
 | 运行环境 | Native、venv 共享 Linux 执行实现，venv 用 [uv 的私有环境路径](https://docs.astral.sh/uv/concepts/projects/config/#project-environment-path)。Docker 单独实现 | 先验证进程与文件生命周期。已执行的私有 venv 在恢复时保留用户更改。Docker 需要独立验证可写层、挂载和命令的退出证据 |
@@ -70,7 +70,7 @@ Go 方案的好处主要是这些模块能集中构建和测试。采用 SQLite 
 | 哪份文件可以使用 | 集群里的不可变版本与清单摘要、节点上的文件和占用记录 | 目录只供查找。节点复核实际内容，无法确认时不发布、不猜测删除安全 |
 | 哪些信息只能作参考 | 采样时间、监测值、日志和进度 | 旧读数显示时间，不能拿来批准新执行 |
 
-算力节点一台一票，非算力节点不增加票数。etcd 内部选举负责维护复制记录。GDAC 另外从有资格的服务进程中选出调度主节点，同一份 etcd 记录裁决写入。建议使用 [Election](https://pkg.go.dev/go.etcd.io/etcd/client/v3/concurrency) 的领导键及其创建版本。每次[条件事务](https://etcd.io/docs/v3.6/learning/api/)同时比较领导身份、任务和资源等相关版本。领导键随租期失效，任务和预留不能绑到该租期。变更通知用于唤醒调度，审批时重新读权威状态。[etcd 的一致性说明](https://etcd.io/docs/v3.6/learning/api_guarantees/)区分了普通读写和 Watch 的保证。
+`compute` 与 `voter` 各有一票。`worker` 与 `entry` 不参加选举。etcd 内部选举负责维护复制记录。GDAC 另外从有资格的服务进程中选出调度主节点，同一份 etcd 记录裁决写入。建议使用 [Election](https://pkg.go.dev/go.etcd.io/etcd/client/v3/concurrency) 的领导键及其创建版本。每次[条件事务](https://etcd.io/docs/v3.6/learning/api/)同时比较领导身份、任务和资源等相关版本。领导键随租期失效，任务和预留不能绑到该租期。变更通知用于唤醒调度，审批时重新读权威状态。[etcd 的一致性说明](https://etcd.io/docs/v3.6/learning/api_guarantees/)区分了普通读写和 Watch 的保证。
 
 ### 节点拿到许可却还没创建进程
 
@@ -127,13 +127,15 @@ Linux 上可用 [cgroup v2 的 populated](https://docs.kernel.org/admin-guide/cg
 
 ### 设备接入
 
-**能运行任务与能参加仲裁需要分别验证。** 首版按现行设计让所有算力设备参加多数。租用节点需要可持久保存的成员身份和投票记录、彼此可达的成员地址、明确的信任关系。即使它能主动连接一个 GDAC 入口，也不能由此推断其他成员能连回它。仅有出站连接时先验证用户可控制的私有互联方案。未满足条件时不静默将其改成只接任务、不投票的算力设备。
+**能运行任务与能参加仲裁需要分别验证。** [节点角色](DESIGN.md#设备接入与资源登记)在登记时确定。投票节点需要可持久保存的成员身份和投票记录、彼此可达的成员地址、明确的信任关系。即使它能主动连接一个 GDAC 入口，也不能由此推断其他成员能连回它。仅有出站连接时先验证用户可控制的私有互联方案。未满足条件时不静默改变已登记角色。
+
+`worker` 仅领取节点 API 证书。可信服务器根据双向 TLS 身份和当前成员表校验每次请求，为其维护独立的在线租约。工作节点拉取限定到本机的视图，报告准备结果与执行证据。服务器按当前 Attempt、命令和授权检查证据，使用条件事务记录状态。所有新授权仍由调度主节点批准。在线租约过期只撤掉在线信号。工作节点重启后继续用原本机执行日志对账。
 
 建议节点间使用 [gRPC 双向 TLS](https://grpc.io/docs/guides/auth/)，[etcd 客户端与成员认证](https://etcd.io/docs/v3.6/op-guide/security/)分别配置，作业进程不持有管理凭据。变更算力标记走[成员变更流程](https://etcd.io/docs/v3.6/op-guide/runtime-configuration/)，租用到期前完成移除。跨网部署先测往返延迟与抖动再调[选举参数](https://etcd.io/docs/v3.6/tuning/)。成员可读到复制的控制数据，不能信任其管理员时须另行设计接入模式。
 
 ## 独立复核与首批验证
 
-下面把独立会话发现的六个场景变成工程检查项。P0 优先于启用对应功能，P1 在对应模块定稿前验证。下表记录设计和测试目标，实际已验证的范围见 [DEVELOPMENT.md](DEVELOPMENT.md)。
+下面把独立会话发现的六个场景变成工程检查项。P0 优先于启用对应功能，P1 在对应模块定稿前验证。下表记录设计和测试目标，实际已验证的范围见 [DEVELOPMENT.md](../../DEVELOPMENT.md)。
 
 | 优先级 | 场景 | 拟验证的结果 |
 |---|---|---|

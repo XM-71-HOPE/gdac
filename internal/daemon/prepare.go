@@ -105,19 +105,15 @@ func (s *server) verifier(inputs map[string]control.Input, paths map[string]stri
 			}
 			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 			defer cancel()
-			_ = s.record(ctx, func(st *control.State, f control.Fleet) error {
-				v := st.Catalog.Versions[i.Ref()]
-				if v == nil || v.Input != i {
+			bad := invalidReplica{Input: i, Previous: copies[alias], Reason: err.Error()}
+			if s.worker != nil {
+				_ = s.worker.Call(ctx, "", "/v1/worker/invalid", bad, new(bool))
+			} else {
+				_ = s.record(ctx, func(st *control.State, f control.Fleet) error {
+					markInvalid(st, node, bad)
 					return nil
-				}
-				r, ok := v.Replicas[node]
-				if !ok || r != copies[alias] {
-					return nil
-				}
-				r.Invalid = err.Error()
-				v.Replicas[node] = r
-				return nil
-			})
+				})
+			}
 			return errors.New(control.InputUnavailable)
 		}
 		return nil

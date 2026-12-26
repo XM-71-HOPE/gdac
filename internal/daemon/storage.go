@@ -21,6 +21,17 @@ import (
 )
 
 func (s *server) state(ctx context.Context) (*control.State, cluster.View, error) {
+	if s.worker != nil {
+		var reply workerView
+		if err := s.worker.Call(ctx, "", "/v1/worker/view", struct{}{}, &reply); err != nil {
+			return nil, cluster.View{}, err
+		}
+		v := cluster.View{Network: cluster.Network{Nodes: reply.Peers}, Active: map[string]cluster.Presence{}}
+		for id := range reply.Peers {
+			v.Active[id] = cluster.Presence{}
+		}
+		return &reply.State, v, nil
+	}
 	v, err := s.db.Read(ctx)
 	if err != nil {
 		return nil, v, err

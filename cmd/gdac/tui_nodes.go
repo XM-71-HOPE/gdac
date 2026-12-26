@@ -25,8 +25,11 @@ func (d *dashboard) nodeReadOnly(id string) string {
 	if d.offline != "" {
 		return "Disconnected"
 	}
-	if role, _ := d.nodeStatus(id); role == "entry" {
+	switch role, _ := d.nodeStatus(id); role {
+	case "entry":
 		return "Entry nodes have no compute settings"
+	case "voter":
+		return "Voting-only nodes have no compute settings"
 	}
 	f, ok := d.view.Fleet[id]
 	if !ok || f.Session == "" {

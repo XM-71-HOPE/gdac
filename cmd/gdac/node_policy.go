@@ -33,7 +33,7 @@ func nodePolicy(ctx context.Context, c *api.Client, o commonOptions, args []stri
 		}
 		n, ok := st.Fleet[id]
 		if !ok || n.Policy == nil {
-			return errors.New("node offline, entry-only or running an older daemon")
+			return errors.New("node offline, not an execution node or running an older daemon")
 		}
 		if o.json {
 			return printJSON(out, n)

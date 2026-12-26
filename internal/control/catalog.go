@@ -317,7 +317,7 @@ func (s *State) PruneCandidate(ref, node string, f Fleet, auto bool, before time
 	}
 	why := "no other complete online replica"
 	for _, other := range slices.Sorted(maps.Keys(v.Replicas)) {
-		if other == node || f[other].Session == "" || !c.Available(ref, other) {
+		if other == node || f[other].Ephemeral || f[other].Session == "" || !c.Available(ref, other) {
 			continue
 		}
 		if v.Replicas[other].Origin == "link" {

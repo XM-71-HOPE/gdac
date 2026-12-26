@@ -75,6 +75,25 @@ func dashboardFixture() dashboard {
 	return d
 }
 
+func TestDashboardNodeRoles(t *testing.T) {
+	d := dashboardFixture()
+	d.members["box"] = cluster.Participant{Role: cluster.Worker, Phase: cluster.Active}
+	d.members["entry"] = cluster.Participant{Role: cluster.Voter, Phase: cluster.Active, Compute: &cluster.Member{ID: "entry"}}
+	d.view.Leader = "entry"
+	f := d.view.Fleet["box"]
+	f.Session, f.Policy = "lease", &control.NodePolicy{Revision: 7}
+	d.view.Fleet["box"] = f
+	if role, state := d.nodeStatus("entry"); role != "voter" || state != "online" || !strings.Contains(d.nodeReadOnly("entry"), "Voting-only") {
+		t.Fatal("voting-only leader treated as compute", role, state)
+	}
+	if role, state := d.nodeStatus("box"); role != "worker" || state != "ready" || d.nodeReadOnly("box") != "" {
+		t.Fatal("worker unavailable for editing", role, state)
+	}
+	if a := typeKeys(&d, "2\rj\r"); a == nil || a.Node == nil || a.Node.ID != "box" || a.Node.Backfill == nil || !*a.Node.Backfill || a.Node.Session != "lease" || a.Node.Revision != 7 {
+		t.Fatal("worker toggle lost target or revision", a)
+	}
+}
+
 var ansiStyle = regexp.MustCompile("\x1b\\[[0-9;]*m")
 
 func checkedRows(t *testing.T, d *dashboard, width, height int) []string {
