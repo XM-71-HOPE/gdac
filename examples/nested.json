@@ -1,0 +1,34 @@
+{
+  "nodes": [
+    {
+      "id": "home",
+      "concurrent": true,
+      "ram": "64 GiB",
+      "gpus": [{"uuid": "gpu-0", "vram": "16 GiB"}],
+      "allocations": {
+        "training": {
+          "priority": 5,
+          "can_yield": true,
+          "ram": "24 GiB",
+          "vram": {"gpu-0": "14 GiB"},
+          "waits_for": ["inference"]
+        },
+        "inference": {
+          "priority": 2,
+          "can_yield": true,
+          "attempt": "inference-1",
+          "ram": "6 GiB",
+          "vram": {"gpu-0": "4 GiB"}
+        }
+      }
+    }
+  ],
+  "queue": [
+    {
+      "id": "render",
+      "priority": 6,
+      "can_preempt": true,
+      "requires": {"ram": "8 GiB", "gpu": {"vram": "13 GiB"}}
+    }
+  ]
+}

@@ -1,0 +1,283 @@
+package scheduler
+
+import (
+	"cmp"
+	"fmt"
+	"maps"
+	"slices"
+	"strings"
+
+	"gdac/internal/domain"
+)
+
+// Request is a runnable candidate. Its caller resolves intent, dependencies,
+// package availability and the two preemption policy switches before planning.
+type Request struct {
+	ID string `json:"id"`
+	domain.Rank
+	Requires    domain.Requirements `json:"requires"`
+	Prefers     domain.Preference   `json:"prefers,omitempty"`
+	CanPreempt  bool                `json:"can_preempt"`
+	Unavailable map[string]string   `json:"unavailable,omitempty"` // node -> reason
+}
+
+type Snapshot struct {
+	Nodes []Node    `json:"nodes"`
+	Queue []Request `json:"queue"`
+}
+
+type Dispatch struct {
+	Job    string   `json:"job"`
+	Node   string   `json:"node"`
+	GPUs   []string `json:"gpus"`
+	Resume bool     `json:"resume,omitempty"`
+	// Includes indirect waits. Only Interrupts needs actual signaling.
+	NewWaits   []string          `json:"new_waits,omitempty"`
+	Interrupts map[string]string `json:"interrupts,omitempty"` // job -> attempt
+}
+
+type NodePlan struct {
+	Target  Allocations `json:"target"`
+	Peak    Usage       `json:"peak"`
+	Blocked string      `json:"blocked,omitempty"`
+}
+
+type Plan struct {
+	Dispatches []Dispatch          `json:"dispatches"`
+	Waiting    map[string]string   `json:"waiting"`
+	Nodes      map[string]NodePlan `json:"nodes"`
+}
+
+type workingNode struct {
+	Node
+	target  Allocations
+	blocked string
+	guard   *guard
+	resumes map[string]Dispatch
+}
+
+// A strict queue protects only cards the waiting job can use. limit accounts
+// for later admissions that would still occupy RAM after the busy card returns.
+type guard struct {
+	cards map[string]bool
+	limit domain.Bytes
+	whole bool
+}
+
+func (w *workingNode) protect(req Request, cards []string) {
+	if w.Backfill || len(cards) == 0 {
+		return
+	}
+	if w.guard == nil {
+		w.guard = &guard{cards: map[string]bool{}, limit: w.RAM}
+	}
+	g := w.guard
+	g.whole = g.whole || !w.Concurrent || req.Requires.GPU.Exclusive == domain.ExclusiveNode
+	g.limit = min(g.limit, w.RAM-req.Requires.RAM)
+	for _, id := range cards {
+		g.cards[id] = true
+	}
+}
+
+func (g *guard) check(a Allocation) string {
+	if g == nil {
+		return ""
+	}
+	if g.whole || a.Exclusive == domain.ExclusiveNode {
+		return "strict queue protects the node"
+	}
+	if a.RAM > g.limit {
+		return "strict queue protects host RAM"
+	}
+	for id := range a.VRAM {
+		if g.cards[id] {
+			return "strict queue protects a requested GPU"
+		}
+	}
+	return ""
+}
+
+func prepare(s Snapshot) ([]*workingNode, []Request, error) {
+	nodes := slices.Clone(s.Nodes)
+	slices.SortFunc(nodes, func(x, y Node) int { return cmp.Compare(x.ID, y.ID) })
+	seen := map[string]bool{}
+	var work []*workingNode
+	for i, n := range nodes {
+		if i > 0 && nodes[i-1].ID == n.ID {
+			return nil, nil, fmt.Errorf("duplicate node ID %q", n.ID)
+		}
+		n.GPUs = slices.Clone(n.GPUs)
+		slices.SortFunc(n.GPUs, func(x, y domain.GPU) int { return cmp.Compare(x.UUID, y.UUID) })
+		if err := n.validate(); err != nil {
+			return nil, nil, err
+		}
+		for id := range n.Allocations {
+			if seen[id] {
+				return nil, nil, fmt.Errorf("multiple allocations for job %q", id)
+			}
+			seen[id] = true
+		}
+		w := &workingNode{Node: n, target: maps.Clone(n.Allocations), blocked: n.Unavailable, resumes: map[string]Dispatch{}}
+		if w.target == nil {
+			w.target = Allocations{}
+		}
+		if _, err := n.measure(w.target); err != nil && w.blocked == "" {
+			w.blocked = err.Error()
+		}
+		work = append(work, w)
+	}
+	queue := slices.Clone(s.Queue)
+	for _, r := range queue {
+		if r.ID == "" || seen[r.ID] {
+			return nil, nil, fmt.Errorf("missing or duplicate job ID %q", r.ID)
+		}
+		seen[r.ID] = true
+		if err := r.Requires.Validate(); err != nil {
+			return nil, nil, fmt.Errorf("job %s: %w", r.ID, err)
+		}
+	}
+	slices.SortFunc(queue, func(x, y Request) int { return cmp.Or(x.Rank.Compare(y.Rank), cmp.Compare(x.ID, y.ID)) })
+	return work, queue, nil
+}
+
+func (w *workingNode) recoveryOrder() []string {
+	var order []string
+	for id, a := range w.Allocations {
+		if a.Attempt == "" {
+			order = append(order, id)
+		}
+	}
+	slices.SortFunc(order, func(x, y string) int {
+		return cmp.Or(w.Allocations[x].Rank.Compare(w.Allocations[y].Rank), cmp.Compare(x, y))
+	})
+	return order
+}
+
+func (w *workingNode) reserveRecoveries(p *Plan) {
+	for _, id := range w.recoveryOrder() {
+		a := w.target[id]
+		switch {
+		case w.blocked != "":
+			p.Waiting[id] = w.blocked
+			continue
+		case a.Held:
+			p.Waiting[id] = "recovery not ready"
+			continue
+		}
+		// Releasing only some outgoing edges cannot qualify a job to run.
+		a.WaitsFor = nil
+		base := maps.Clone(w.target)
+		delete(base, id)
+		c, reason := w.choose(base, id, a, a.CanPreempt, 0)
+		if c == nil {
+			p.Waiting[id] = reason
+			continue
+		}
+		w.target = c.target
+		// A reversal has already selected a handoff, unlike a passive
+		// recovery. Re-lending this sink could discard the only dispatch
+		// carrying the interrupt for its still-running victim.
+		if len(c.dispatch.NewWaits) != 0 {
+			a.Held = true
+			w.target[id] = a
+		}
+		c.dispatch.Resume = true
+		w.resumes[id] = c.dispatch
+	}
+}
+
+// Schedule constructs a complete target graph. Dispatches can only run after
+// the executor has reconciled the handoff and obtained fresh authorization.
+func Schedule(s Snapshot) (Plan, error) {
+	work, queue, err := prepare(s)
+	if err != nil {
+		return Plan{}, err
+	}
+	p := Plan{Dispatches: []Dispatch{}, Waiting: map[string]string{}, Nodes: map[string]NodePlan{}}
+	for _, w := range work {
+		w.reserveRecoveries(&p)
+	}
+	for _, r := range queue {
+		var best *choice
+		var reasons []string
+		eligible := map[*workingNode][]string{}
+		for _, w := range work {
+			c, ids, reason := w.place(r)
+			if better(c, best) {
+				best = c
+			}
+			if len(ids) > 0 {
+				eligible[w] = ids
+			}
+			if reason != "" {
+				reasons = append(reasons, w.ID+": "+reason)
+			}
+		}
+		if best == nil {
+			if len(reasons) == 0 {
+				reasons = append(reasons, "no compute nodes")
+			}
+			p.Waiting[r.ID] = strings.Join(reasons, "; ")
+			for w, ids := range eligible {
+				w.protect(r, ids)
+			}
+			continue
+		}
+		w := best.node
+		w.target = best.target
+		if w.guard != nil {
+			w.guard.limit -= r.Requires.RAM
+		}
+		p.Dispatches = append(p.Dispatches, best.dispatch)
+	}
+	for _, w := range work {
+		for _, id := range w.recoveryOrder() {
+			if len(w.target[id].WaitsFor) > 0 {
+				p.Waiting[id] = "waiting for " + strings.Join(w.target[id].WaitsFor, ", ")
+			} else if d, ok := w.resumes[id]; ok {
+				p.Dispatches = append(p.Dispatches, d)
+			}
+		}
+		peak, err := w.measure(w.target)
+		if err != nil && w.blocked == "" {
+			return Plan{}, fmt.Errorf("infeasible plan for %s: %w", w.ID, err)
+		}
+		p.Nodes[w.ID] = NodePlan{w.target, peak, w.blocked}
+	}
+	return p, nil
+}
+
+func (w *workingNode) place(r Request) (*choice, []string, string) {
+	if w.blocked != "" {
+		return nil, nil, w.blocked
+	}
+	if reason := r.Unavailable[w.ID]; reason != "" {
+		return nil, nil, reason
+	}
+	var best *choice
+	var ids []string
+	var reason string
+	err := w.visitSets(r.Requires, func(cards []domain.GPU) {
+		g := r.Requires.GPU
+		a := Allocation{Rank: r.Rank, RAM: r.Requires.RAM, VRAM: map[string]domain.Bytes{}, Exclusive: g.Exclusive, Held: true}
+		for _, c := range cards {
+			a.VRAM[c.UUID] = g.VRAM
+			ids = append(ids, c.UUID)
+		}
+		if why := w.guard.check(a); why != "" {
+			reason = why
+			return
+		}
+		c, why := w.choose(w.target, r.ID, a, r.CanPreempt, preference(w.Node, cards, r.Prefers))
+		if better(c, best) {
+			best = c
+		}
+		if reason == "" {
+			reason = why
+		}
+	})
+	if err != nil {
+		return nil, nil, err.Error()
+	}
+	return best, ids, reason
+}

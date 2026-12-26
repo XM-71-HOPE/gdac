@@ -1,0 +1,112 @@
+package scheduler
+
+import (
+	"fmt"
+	"slices"
+	"strings"
+
+	"gdac/internal/domain"
+)
+
+func norm(s string) string { return strings.ToLower(strings.Join(strings.Fields(s), " ")) }
+func allLabels(have, need []string) bool {
+	for _, s := range need {
+		if !slices.Contains(have, s) {
+			return false
+		}
+	}
+	return true
+}
+
+func matches(c domain.GPU, m domain.GPUMatch) bool {
+	return (m.Vendor == "" || norm(m.Vendor) == norm(c.Vendor)) &&
+		(m.Model == "" || norm(m.Model) == norm(c.Model)) && allLabels(c.Labels, m.Labels)
+}
+
+// Each specified preference field counts once if the whole set matches.
+// The score is only used after comparing disruption costs.
+func preference(n Node, cards []domain.GPU, p domain.Preference) int {
+	score := 0
+	if p.Node.ID != "" && p.Node.ID == n.ID {
+		score++
+	}
+	if len(p.Node.Labels) > 0 && allLabels(n.Labels, p.Node.Labels) {
+		score++
+	}
+	vendor, model, labels := p.GPU.Vendor != "", p.GPU.Model != "", len(p.GPU.Labels) > 0
+	for _, c := range cards {
+		vendor = vendor && norm(c.Vendor) == norm(p.GPU.Vendor)
+		model = model && norm(c.Model) == norm(p.GPU.Model)
+		labels = labels && allLabels(c.Labels, p.GPU.Labels)
+	}
+	for _, ok := range []bool{vendor, model, labels} {
+		if ok {
+			score++
+		}
+	}
+	return score
+}
+
+// visitSets checks the idle hardware, without current load. It never silently
+// shrinks an "all" or named request. Cards are sorted by UUID by the caller.
+func (n Node) visitSets(r domain.Requirements, visit func([]domain.GPU)) error {
+	if (r.Node.ID != "" && n.ID != r.Node.ID) || !allLabels(n.Labels, r.Node.Labels) {
+		return fmt.Errorf("node requirements do not match")
+	}
+	if r.RAM > n.RAM {
+		return fmt.Errorf("requires %s RAM, node has %s", r.RAM, n.RAM)
+	}
+	g := r.GPU
+	count := int(g.Count)
+	switch {
+	case g.Count == domain.All:
+		count = len(n.GPUs)
+	case len(g.Cards) > 0:
+		count = len(g.Cards)
+	case count == 0:
+		count = 1
+	}
+	var eligible []domain.GPU
+	unknown := false
+	for _, c := range n.GPUs {
+		if len(g.Cards) > 0 && !slices.Contains(g.Cards, c.Name) {
+			continue
+		}
+		if c.VRAM < g.VRAM {
+			continue
+		}
+		if ((g.SameModel || g.Model != "") && norm(c.Model) == "") ||
+			((g.SameModel || g.Vendor != "") && norm(c.Vendor) == "") {
+			unknown = true
+			continue
+		}
+		if matches(c, g.GPUMatch) {
+			eligible = append(eligible, c)
+		}
+	}
+	found := false
+	var choose func(int, []domain.GPU)
+	choose = func(start int, set []domain.GPU) {
+		if len(set) == count {
+			found = true
+			visit(set)
+			return
+		}
+		for i := start; i <= len(eligible)-(count-len(set)); i++ {
+			c := eligible[i]
+			if g.SameModel && len(set) > 0 &&
+				(norm(c.Vendor) != norm(set[0].Vendor) || norm(c.Model) != norm(set[0].Model)) {
+				continue
+			}
+			choose(i+1, append(set, c))
+		}
+	}
+	choose(0, nil)
+	if !found {
+		if unknown {
+			return fmt.Errorf("required GPU properties are unverified")
+		}
+		return fmt.Errorf("no matching set of %d GPUs", count)
+	}
+	return nil
+}

@@ -16,13 +16,14 @@ import (
 // be moved or resumed, e.g. while their execution status is uncertain.
 type Allocation struct {
 	domain.Rank
-	Attempt   string                  `json:"attempt,omitempty"`
-	Held      bool                    `json:"held,omitempty"`
-	CanYield  bool                    `json:"can_yield,omitempty"`
-	RAM       domain.Bytes            `json:"ram"`
-	VRAM      map[string]domain.Bytes `json:"vram"`
-	Exclusive domain.Exclusive        `json:"exclusive,omitempty"`
-	WaitsFor  []string                `json:"waits_for,omitempty"`
+	Attempt    string                  `json:"attempt,omitempty"`
+	Held       bool                    `json:"held,omitempty"`
+	CanYield   bool                    `json:"can_yield,omitempty"`
+	CanPreempt bool                    `json:"can_preempt,omitempty"`
+	RAM        domain.Bytes            `json:"ram"`
+	VRAM       map[string]domain.Bytes `json:"vram"`
+	Exclusive  domain.Exclusive        `json:"exclusive,omitempty"`
+	WaitsFor   []string                `json:"waits_for,omitempty"`
 }
 
 // Allocations is keyed by the job ID. At most one live claim per job exists.
