@@ -167,7 +167,7 @@ snapshot. The dashboard never schedules work locally.
 | Tab / Shift+Tab | Cycle through the views |
 | o | Open Overview or return to the last list |
 | g / n / a | In desktop Overview, focus GPUs, Nodes or Allocations |
-| Enter | Expand the focused Overview panel or restore all three |
+| Enter | Open Job actions in Jobs, or expand and restore the focused Overview panel |
 | ↑ / ↓ or k / j | Move the selection or scroll Overview |
 | l / → | Inspect the selected job or node. Press l again to close |
 | h / ← / Esc | Close details or return from Overview. Esc restores an expanded panel first |
@@ -181,7 +181,24 @@ snapshot. The dashboard never schedules work locally.
 | + | Enter a new priority, including min or max |
 | c | Request cancellation after typing yes |
 | Esc | Dismiss a prompt |
-| q / Ctrl+C | Quit without stopping the daemon |
+| q / Ctrl+C | Quit from the dashboard without stopping the daemon. In menus, q backs out and Ctrl+C quits |
+
+**Job actions** stays attached to the original job ID when the list
+reorders. Use the arrow keys or j/k and press Enter to choose. Changing
+**Priority** accepts an integer, `min` or `max`. Enter on **Can preempt**
+or **Preemptible** toggles that permission immediately. The first lets a
+job interrupt other jobs. The second lets it yield when both interrupt
+and resume commands are available.
+
+The menu also supports pause, resume, rename, retrying rejected preparation
+and retrying a failed cancellation. Selecting an unavailable action explains
+why it is disabled. Type `yes` to cancel or retry cancellation. **Force stop**
+requires `kill` and can lose progress. Esc dismisses a prompt without sending it.
+
+**View logs** opens the most recent attempt's main command. Use ←/→ to
+switch commands across attempts, including interrupts and hooks. Scroll
+with ↑/↓ or PgUp/PgDn, press `r` to refresh and use `[` or `]` for the
+previous or next 64 KiB chunk. Esc returns to the menu.
 
 **Dispatch** shows how much of the ready fleet GDAC assigned to running
 jobs over the last 60 seconds. The title shows the observed window while
@@ -226,8 +243,7 @@ The minimum terminal size is 24 columns by 12 rows. Overview switches to
 stacked sections below 78 columns or 20 rows. Below 79 columns the inspector
 fills the list area. Column positions depend on terminal width. GDAC
 keeps the terminal background, including any transparency. Only local
-highlights use a background color. Set `NO_COLOR=1` to disable colors. Force
-termination remains a CLI command.
+highlights use a background color. Set `NO_COLOR=1` to disable colors.
 
 ## Deploy multiple nodes
 

@@ -94,7 +94,7 @@ ram = "1 GiB"
 vram = "1 GiB"
 
 [commands]
-start = "python -c 'import sys; assert sys.prefix != sys.base_prefix' && echo verified > outputs/result"
+start = "python -c 'import sys; assert sys.prefix != sys.base_prefix' && echo verified > outputs/result && echo smoke-log-ok"
 """
     )
     with process([BIN / "gdacd", "--dir", node]) as server, ExitStack() as stack:
@@ -132,6 +132,13 @@ start = "python -c 'import sys; assert sys.prefix != sys.base_prefix' && echo ve
             expect(master, b"Job JSON")
             os.write(master, b"\x1b")
             expect(master, b"terminal-smoke")
+            # A closed job opens on View logs. Read from the real command.
+            os.write(master, b"\r")
+            expect(master, b"Job actions")
+            os.write(master, b"\r")
+            expect(master, b"smoke-log-ok")
+            os.write(master, b"hh")
+            expect(master, b"Enter actions")
             os.write(master, b"o")
             expect(master, b"GPU VRAM")
             os.write(master, b"q")
@@ -166,6 +173,23 @@ start = "python -c 'import sys; assert sys.prefix != sys.base_prefix' && echo ve
             time.sleep(0.1)
         cli("fetch", job_id[:8], work / "result")
         assert (work / "result/result").read_text() == "verified\n"
+        # Leave this job queued by asking for more than the virtual GPU.
+        (templates / "waiting.toml").write_text(
+            'name = "waiting"\n[requires]\nram = "1 GiB"\n[requires.gpu]\nvram = "32 GiB"\n'
+            '[commands]\nstart = "exit 1"\n'
+        )
+        cli("submit", "@waiting")
+        with process([BIN / "gdac", "tui"], stdin=slave, stdout=slave,
+                     stderr=slave, env=env) as dashboard:
+            expect(master, b"waiting")
+            os.write(master, b"\r\r42\r")
+            expect(master, b"accepted")
+            assert json.loads(cli("--json", "status", "waiting"))["priority"] == 42
+            os.write(master, b"j\r")
+            expect(master, b"accepted")
+            assert json.loads(cli("--json", "status", "waiting"))["spec"]["can_preempt"] is False
+            os.write(master, b"hq")
+            assert dashboard.wait(timeout=5) == 0
         print("Passed PTY, template submission, dry run, private venv and output verification")
 
 

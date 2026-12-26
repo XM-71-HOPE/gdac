@@ -61,6 +61,7 @@ type dashboard struct {
 	cursors     [2]listCursor
 	overviewTop int
 	panels      overviewPanels
+	menu        *jobMenu
 	history     map[cardKey]samples
 	dispatch    dispatchWindow
 	color       bool
@@ -203,6 +204,9 @@ func (d *dashboard) input(k rune) (*control.Action, bool) {
 	if k == 3 {
 		return nil, true
 	}
+	if d.menu != nil {
+		return d.menuInput(k), false
+	}
 	if d.prompt != "" {
 		switch k {
 		case 27:
@@ -287,6 +291,10 @@ func (d *dashboard) input(k rune) (*control.Action, bool) {
 		return nil, false
 	}
 	switch k {
+	case '\r', '\n':
+		if d.tab == jobsTab && d.selected != "" {
+			d.openActions()
+		}
 	case keyUp, 'k':
 		d.move(-1)
 	case keyDown, 'j':
@@ -444,6 +452,8 @@ func tui(c *api.Client, node, home string, out io.Writer, start dashboardTab) er
 		err     error
 	}
 	views := make(chan update, 1)
+	logs := make(chan logReply, 1)
+	var stopLog context.CancelFunc
 	notifications := make(chan string, 1)
 	d := dashboard{tab: start, home: home, offline: "connecting", color: os.Getenv("NO_COLOR") == ""}
 	ticker := time.NewTicker(time.Second)
@@ -478,6 +488,17 @@ func tui(c *api.Client, node, home string, out io.Writer, start dashboardTab) er
 	}
 	refresh()
 	for {
+		if view := d.currentLog(); view != nil && view.pending {
+			if stopLog != nil {
+				stopLog()
+			}
+			view.pending = false
+			view.status = "Loading…"
+			stopLog = view.start(ctx, c, logs)
+		} else if view == nil && stopLog != nil {
+			stopLog()
+			stopLog = nil
+		}
 		w, h, _ := term.GetSize(fd)
 		if err := screen.draw(out, d.frame(w, h), w, h); err != nil {
 			return err
@@ -487,6 +508,15 @@ func tui(c *api.Client, node, home string, out io.Writer, start dashboardTab) er
 			return nil
 		case <-resize:
 			screen = terminalScreen{}
+		case reply := <-logs:
+			if view := d.currentLog(); view == reply.view {
+				view.status = ""
+				if reply.err != nil {
+					view.status = reply.err.Error()
+				} else {
+					view.data = reply.data
+				}
+			}
 		case now := <-ticker.C:
 			if !d.busy && now.After(noticeUntil) {
 				d.notice = ""

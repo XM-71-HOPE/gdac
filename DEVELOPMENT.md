@@ -165,6 +165,13 @@ job submission and output retrieval. It starts a second client directly in
 Overview and checks the 38×32 → 96×24 → 38×32 resize sequence and terminal
 restoration. This uses a PTY, without a physical phone or GPU.
 
+The PTY test reads output through Job actions on a closed job. A second
+job exceeds the simulated GPU budget and stays queued. The test edits its
+priority and preemption policy from a 38-column terminal and checks both
+changes through the CLI. The `TestActionMenu` tests use synthetic jobs to
+exercise stable targeting, disabled actions, confirmation prompts, log
+navigation and small terminals down to 24×12. They do not stop a real job.
+
 The dashboard tests in `cmd/gdac/tui_test.go` cover fixed column positions,
 selection and scroll boundaries, incremental screen updates, wide Unicode
 characters, escaped controls and terminal sizes from 24×12 to 160×36. The

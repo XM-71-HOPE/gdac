@@ -247,6 +247,29 @@ func (d *dashboard) reason() string {
 	return why
 }
 
+func inputTail(value string, room int) string {
+	if uniseg.StringWidth(value) > room {
+		// Cut at grapheme boundaries, including CJK characters and emoji.
+		g := uniseg.NewGraphemes(value)
+		var offsets []int
+		for g.Next() {
+			a, _ := g.Positions()
+			offsets = append(offsets, a)
+		}
+		used := 0
+		pos := len(value)
+		for i := len(offsets) - 1; i >= 0; i-- {
+			used += uniseg.StringWidth(value[offsets[i]:pos])
+			if used >= room {
+				break
+			}
+			pos = offsets[i]
+		}
+		value = "…" + value[pos:]
+	}
+	return value
+}
+
 // Keep the typing cursor visible even for long paths or confirmation prompts.
 func (d *dashboard) message(width int) string {
 	if d.prompt != "" {
@@ -276,27 +299,8 @@ func (d *dashboard) message(width int) string {
 		} else {
 			label = cell(label, max(27, uniseg.StringWidth(label)))
 		}
-		value := string(d.text)
 		room := width - 5 - uniseg.StringWidth(label)
-		if uniseg.StringWidth(value) > room {
-			// Cut at grapheme boundaries, including CJK characters and emoji.
-			g := uniseg.NewGraphemes(value)
-			var offsets []int
-			for g.Next() {
-				a, _ := g.Positions()
-				offsets = append(offsets, a)
-			}
-			used := 0
-			pos := len(value)
-			for i := len(offsets) - 1; i >= 0; i-- {
-				used += uniseg.StringWidth(value[offsets[i]:pos])
-				if used >= room {
-					break
-				}
-				pos = offsets[i]
-			}
-			value = "…" + value[pos:]
-		}
+		value := inputTail(string(d.text), room)
 		return "  " + label + "  " + value + "▏"
 	}
 	note := d.notice
@@ -387,6 +391,9 @@ func (d *dashboard) frame(width, height int) string {
 	if width < 23 || height < 12 {
 		return cell("Need 24×12 · q quit", max(1, width))
 	}
+	if d.menu != nil {
+		return d.actionFrame(width, height)
+	}
 	if d.tab == overviewTab {
 		return d.overview(width, height)
 	}
@@ -456,12 +463,14 @@ func (d *dashboard) frame(width, height int) string {
 	if width < narrowWidth {
 		line(dim, " jk move l info  q quit")
 		switch {
+		case d.details && d.tab == jobsTab:
+			line("", " Enter actions  h back")
 		case d.details:
 			line("", " u/d scroll  v raw  h")
 		case d.tab == nodesTab:
 			line("", " 1 jobs  o overview")
 		default:
-			line("", " / find  s add  o GPU")
+			line("", " Enter actions  s add")
 		}
 		return strings.Join(lines, "\r\n")
 	}
@@ -481,14 +490,18 @@ func (d *dashboard) frame(width, height int) string {
 		if d.raw {
 			mode = "v summary"
 		}
-		line("", "  J/K scroll  PgUp/Dn page  "+cell(mode, 11)+"h close")
+		controls := "  J/K scroll  PgUp/Dn page  " + cell(mode, 11) + "h close"
+		if d.tab == jobsTab && width >= 62 {
+			controls += "  Enter actions"
+		}
+		line("", controls)
 	case d.tab == nodesTab:
 		line("", "  l or →  Inspect node")
 	default:
-		if width >= 64 {
-			line("", "  s submit  p pause  r resume  c cancel  + priority")
+		if width >= 67 {
+			line("", "  Enter actions  s submit  p pause  r resume  c cancel  + priority")
 		} else {
-			line("", "  s add  p pause  r run  c cancel  + pri  / filter")
+			line("", "  Enter actions  s add  + priority  / filter")
 		}
 	}
 	return strings.Join(lines, "\r\n")
