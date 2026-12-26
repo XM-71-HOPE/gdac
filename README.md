@@ -222,3 +222,56 @@ engine, GPU support for physical cards, and an image with a shell, sleep
 and ln. Build a static helper with `CGO_ENABLED=0 go build -o bin/gdacd ./cmd/gdacd`
 when using a different container userspace. A preserved container requires
 unchanged device and input bindings on resume.
+
+## Reuse a job and follow its progress
+
+Keep a TOML file in `$GDAC_HOME/templates/train.toml`. Use `gdac templates`
+to list local definitions. Run `gdac check @train`, then
+`gdac submit @train` or enter `@train` at the dashboard submission prompt.
+Each submission snapshots a new job. Supply a stable `--request-id` before
+the command when retrying an uncertain request.
+
+```sh
+bin/gdac priority job-1 10
+bin/gdac preemptible job-1 false
+bin/gdac can-preempt job-1 false
+bin/gdac submit evaluate.toml --require job-1:success
+bin/gdac fetch job-1 ./results-1
+```
+
+Priority can be `min`, an integer, or `max`. Ties keep their original
+enqueue order. A higher priority can interrupt only jobs with a lower
+priority, both stop and resume commands, and permission to yield. The
+incoming job also needs permission to preempt. GDAC prefers a free fit.
+`--exclusive` requests the selected GPUs exclusively. Use `--exclusive-node`
+for the entire machine. See [GPU requests](SCHEDULER.md) for model, label,
+count and named-card matching.
+
+Multiple `--require` conditions must all hold. An omitted event means
+`closed`, including failure and cancellation. Use `start` after actual
+launch, `success` for successful completion including foreground finalize,
+or `--when job-1:running` for a live check at first launch only. A dependency
+does not copy outputs to another node.
+
+Write a short UTF-8 message (up to 256 bytes) to `$GDAC_PROGRESS` from a
+running job. The terminal displays it as an observation. Even a message
+of 100% does not close the job. Use `fetch` after closure and release.
+GDAC verifies the output tree before publishing it under a new local name.
+The parent directory must exist. Symlinks and special files are rejected.
+
+## Failure handling
+
+- A job blocked on failed preparations lists the affected nodes. Repair the
+  cause, then use `gdac retry JOB`. Unconfirmed launches retain their claim.
+- An interrupt script must wait for a recoverable state before returning
+  success. GDAC also waits for the original execution unit to exit. Use
+  `gdac retry-cancel JOB` only after an explicit cancellation failure with
+  the main command confirmed running.
+- `on_failure` runs at most once for the reported failure. Its own failure
+  is recorded separately. A failed foreground `finalize` fails the job.
+  For independent retries, make uploading a separate job depending on
+  training success.
+- Preserve the node's private state and manually restart a crashed daemon.
+  Do not launch another copy of a job whose execution is unknown. If a
+  watcher and its evidence are both lost, this release conservatively
+  retains the reservation. Inspect the original machine before intervening.

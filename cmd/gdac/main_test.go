@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"os"
 	"strings"
 	"testing"
 
@@ -38,5 +39,31 @@ func TestInvalidSnapshot(t *testing.T) {
 		if err := run([]string{"plan", "-"}, strings.NewReader(s), &b); err == nil || b.Len() != 0 {
 			t.Errorf("accepted %s", s)
 		}
+	}
+}
+
+func TestTemplates(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.Mkdir(dir+"/templates", 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(dir+"/templates/train.toml", []byte("job"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("train.toml", dir+"/templates/link.toml"); err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	if err := listTemplates(dir, false, &out); err != nil || out.String() != "@train\n" {
+		t.Fatal(err, out.String())
+	}
+	for _, path := range []string{"@../train", "@link", "@"} {
+		if _, err := jobFile(dir, path); err == nil {
+			t.Fatal("accepted", path)
+		}
+	}
+	data, err := jobFile(dir, "@train")
+	if err != nil || string(data) != "job" {
+		t.Fatal(err, string(data))
 	}
 }

@@ -67,6 +67,13 @@ func Bootstrap(dir string, nodes []Machine) error {
 		if m.Virtual && (m.Hardware.RAM <= 0 || len(m.Hardware.GPUs) == 0 || m.EntryOnly) {
 			return fmt.Errorf("invalid virtual hardware on %s", m.ID)
 		}
+		if m.Virtual {
+			test := m.Hardware
+			test.ID = m.ID
+			if _, err := scheduler.Schedule(scheduler.Snapshot{Nodes: []scheduler.Node{test}}); err != nil {
+				return fmt.Errorf("virtual node %s: %w", m.ID, err)
+			}
+		}
 		if m.Hardware.Allocations != nil {
 			return errors.New("hardware cannot contain job allocations")
 		}

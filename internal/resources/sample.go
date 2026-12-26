@@ -45,7 +45,7 @@ func memory(data string) (domain.Bytes, domain.Bytes, error) {
 func parseCards(data string) ([]domain.GPU, map[string]domain.Bytes, error) {
 	r := csv.NewReader(strings.NewReader(data))
 	r.TrimLeadingSpace = true
-	r.FieldsPerRecord = 4
+	r.FieldsPerRecord = -1
 	var cards []domain.GPU
 	used := map[string]domain.Bytes{}
 	for {
@@ -56,6 +56,9 @@ func parseCards(data string) ([]domain.GPU, map[string]domain.Bytes, error) {
 		if err != nil {
 			return nil, nil, err
 		}
+		if len(row) != 4 && len(row) != 5 {
+			return nil, nil, errors.New("invalid NVIDIA record")
+		}
 		uuid, model := row[0], row[1]
 		total, err1 := strconv.ParseUint(row[2], 10, 40)
 		free, err2 := strconv.ParseUint(row[3], 10, 40)
@@ -64,6 +67,11 @@ func parseCards(data string) ([]domain.GPU, map[string]domain.Bytes, error) {
 			return nil, nil, errors.New("unverified NVIDIA device or memory")
 		}
 		cards = append(cards, domain.GPU{UUID: uuid, Vendor: "nvidia", Model: model, VRAM: domain.Bytes(total) * domain.MiB})
+		if len(row) == 5 {
+			if percent, err := strconv.Atoi(row[4]); err == nil && percent >= 0 && percent <= 100 {
+				cards[len(cards)-1].Utilization = &percent
+			}
+		}
 		used[uuid] = domain.Bytes(total-free) * domain.MiB
 	}
 	if len(cards) == 0 {
@@ -83,7 +91,7 @@ func Discover(ctx context.Context, config scheduler.Node) (scheduler.Node, error
 	if err != nil {
 		return config, err
 	}
-	out, err := exec.CommandContext(ctx, "nvidia-smi", "--query-gpu=uuid,name,memory.total,memory.free", "--format=csv,noheader,nounits").Output()
+	out, err := exec.CommandContext(ctx, "nvidia-smi", "--query-gpu=uuid,name,memory.total,memory.free,utilization.gpu", "--format=csv,noheader,nounits").Output()
 	if err != nil {
 		return config, fmt.Errorf("GPU sample failed: %w", err)
 	}

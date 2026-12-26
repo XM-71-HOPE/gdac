@@ -160,3 +160,57 @@ func TestQuorumAndRecoveryT10T16T65(t *testing.T) {
 		t.Fatal("minority served a linearizable read")
 	}
 }
+
+func TestEntryDepartureAndTwoVotersT19T65(t *testing.T) {
+	if testing.Short() {
+		t.Skip("requires loopback")
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 25*time.Second)
+	defer cancel()
+	cfg := deployment(t)
+	open := func(i int) *Store {
+		c := cfg[i]
+		c.Members = c.Members[:2]
+		store, err := Open(c)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return store
+	}
+	a := open(0)
+	defer a.Close()
+	b := open(1)
+	e := open(3)
+	session, err := a.Register(ctx, 3, []byte("compute"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if won, err := session.Campaign(ctx); err != nil || !won {
+		t.Fatal(won, err)
+	}
+	entry, err := e.Register(ctx, 3, []byte("entry"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := entry.Campaign(ctx); !errors.Is(err, ErrNotLeader) {
+		t.Fatal(err)
+	}
+	e.Close()
+	view, err := a.Read(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := session.Commit(ctx, view, []byte("both voters")); err != nil {
+		t.Fatal(err)
+	}
+	view, err = a.Read(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b.Close()
+	short, stop := context.WithTimeout(ctx, 1200*time.Millisecond)
+	defer stop()
+	if err := session.Commit(short, view, []byte("only one voter")); err == nil {
+		t.Fatal("dispatch without a compute majority")
+	}
+}

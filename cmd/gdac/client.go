@@ -91,12 +91,31 @@ func remote(args []string, out io.Writer) error {
 	switch args[0] {
 	case "gc", "link", "import", "transfer", "verify", "unlink", "pin", "allow-auto", "storage", "prune":
 		return storage(ctx, c, o.node, args, out)
+	case "templates":
+		if len(args) != 1 {
+			return errors.New("usage: gdac templates")
+		}
+		return listTemplates(o.dir, o.json, out)
 	case "tui":
-		return tui(c, o.node, out)
-	case "status", "logs":
+		return tui(c, o.node, o.dir, out)
+	case "fetch", "status", "logs":
 		var st api.Status
 		if err := c.Call(ctx, o.node, "/v1/status", nil, &st); err != nil {
 			return err
+		}
+		if args[0] == "fetch" {
+			if len(args) != 3 {
+				return errors.New("usage: gdac fetch JOB NEW_DIR")
+			}
+			j := st.Jobs[args[1]]
+			if j == nil || j.Latest() == nil {
+				return errors.New("no job output")
+			}
+			if err := c.Fetch(ctx, j.Latest().Node, j.ID, args[2]); err != nil {
+				return err
+			}
+			fmt.Fprintf(out, "Fetched %s to %s\n", j.ID, clean(args[2]))
+			return nil
 		}
 		if args[0] == "logs" {
 			return logs(ctx, c, st, args[1:], out)
@@ -125,7 +144,7 @@ func remote(args []string, out io.Writer) error {
 		if len(args) < 2 {
 			return errors.New("expected a job TOML file")
 		}
-		b, err := os.ReadFile(args[1])
+		b, err := jobFile(o.dir, args[1])
 		if err != nil {
 			return err
 		}
@@ -135,6 +154,10 @@ func remote(args []string, out io.Writer) error {
 		}
 		for i := 2; i < len(args); i++ {
 			switch args[i] {
+			case "--exclusive":
+				spec.Requires.GPU.Exclusive = domain.ExclusiveGPU
+			case "--exclusive-node":
+				spec.Requires.GPU.Exclusive = domain.ExclusiveNode
 			case "--auto-transfer":
 				spec.AutoTransfer = true
 			case "--require", "--when":
@@ -213,19 +236,37 @@ func status(out io.Writer, st api.Status) error {
 	fmt.Fprintf(out, "Scheduler: %s (term %d)\n", st.Leader, st.Term)
 	for _, id := range slices.Sorted(maps.Keys(st.Fleet)) {
 		n := st.Fleet[id].Hardware
-		fmt.Fprintf(out, "%s: %d GPU(s)  %s RAM  %s\n", id, len(n.GPUs), n.RAM, n.Unavailable)
+		fmt.Fprintf(out, "%s: %d GPU(s)  %s RAM  %s\n", id, len(n.GPUs), n.RAM, clean(n.Unavailable))
+		for _, g := range n.GPUs {
+			fmt.Fprintf(out, "  %s  %s  %s VRAM  %s committed  GPU usage %s\n", clean(g.UUID), clean(g.Model), g.VRAM, st.Plan.Nodes[id].Peak.VRAM[g.UUID], usage(g))
+		}
 	}
 	t := tabwriter.NewWriter(out, 0, 4, 2, ' ', 0)
-	fmt.Fprintln(t, "JOB\tNAME\tPRIORITY\tSTATUS\tNODE\tDETAIL")
+	fmt.Fprintln(t, "JOB\tNAME\tPRIORITY\tSTATUS\tNODE\tPROGRESS\tDETAIL")
 	ids := slices.Sorted(maps.Keys(st.Jobs))
 	slices.SortFunc(ids, func(x, y string) int { return st.Jobs[x].Rank.Compare(st.Jobs[y].Rank) })
 	for _, id := range ids {
 		j := st.Jobs[id]
 		node, state, why := jobLine(st, j)
 		p, _ := json.Marshal(j.Priority)
-		fmt.Fprintf(t, "%s\t%s\t%s\t%s\t%s\t%s\n", id, clean(j.Spec.Name), p, state, node, clean(why))
+		fmt.Fprintf(t, "%s\t%s\t%s\t%s\t%s\t%s\t%s\n", id, clean(j.Spec.Name), p, state, node, progress(st, j), clean(why))
 	}
 	return t.Flush()
+}
+
+func progress(st api.Status, j *control.Job) string {
+	if a := j.Latest(); a != nil {
+		if p := st.Fleet[a.Node].Progress[a.ID]; p != "" {
+			return clean(p)
+		}
+	}
+	return "unknown"
+}
+func usage(g domain.GPU) string {
+	if g.Utilization == nil {
+		return "unknown"
+	}
+	return fmt.Sprintf("%d%%", *g.Utilization)
 }
 
 func clean(s string) string {

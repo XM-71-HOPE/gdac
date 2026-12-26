@@ -21,10 +21,13 @@ Usage: gdac [--dir CLIENT_DIR] [--node NODE] [--json] <command> [options]
 
   init    Create a private deployment (--dir NEW_DIR)
   revoke  Revoke a node in the offline deployment (--dir DIR NODE)
-  submit  Submit a TOML job [--auto-transfer] [--require JOB:EVENT]
+  templates   List local TOML templates
+  submit  Submit FILE or @NAME [--auto-transfer] [--require JOB:EVENT]
+          [--when JOB:running] [--exclusive | --exclusive-node]
   check   Validate a job without submitting or running it
   tui     Open the interactive dashboard
   status  Show current jobs, nodes and waiting reasons
+  fetch   Retrieve completed outputs (JOB NEW_DIR)
   logs    Read command output by job ID
   link, import, verify, unlink, transfer              Manage packages
   storage, pin, allow-auto, prune                      Inspect and clean replicas
@@ -37,7 +40,7 @@ Usage: gdac [--dir CLIENT_DIR] [--node NODE] [--json] <command> [options]
 `
 
 func main() {
-	if err := run(os.Args[1:], os.Stdin, os.Stdout); err != nil {
+	if err := run(os.Args[1:], os.Stdin, os.Stdout); err != nil && !errors.Is(err, flag.ErrHelp) {
 		fmt.Fprintln(os.Stderr, "gdac:", err)
 		os.Exit(1)
 	}

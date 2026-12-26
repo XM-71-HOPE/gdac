@@ -41,6 +41,7 @@ func readJSON(w http.ResponseWriter, r *http.Request, v any) bool {
 func (s *server) routes() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /v1/status", s.status)
+	mux.HandleFunc("GET /v1/outputs/{id}", s.outputs)
 	mux.HandleFunc("POST /v1/storage", s.storageAction)
 	mux.HandleFunc("GET /v1/logs/{id}", s.logs)
 	mux.HandleFunc("POST /v1/actions", s.action)
@@ -60,7 +61,7 @@ func (s *server) routes() http.Handler {
 			return
 		}
 		timeout := 8 * time.Second
-		if r.URL.Path == "/v1/storage" {
+		if r.URL.Path == "/v1/storage" || strings.HasPrefix(r.URL.Path, "/v1/outputs/") {
 			timeout = 24 * time.Hour
 		}
 		ctx, cancel := context.WithTimeout(r.Context(), timeout)

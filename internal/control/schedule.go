@@ -12,6 +12,7 @@ import (
 // Facts are published with an expiring lease. The executor can only pick up
 // fresh grants bearing its current process identity.
 type Facts struct {
+	Progress    map[string]string      `json:"progress,omitempty"`
 	DeclineAuto bool                   `json:"decline_auto,omitempty"`
 	SampledAt   int64                  `json:"sampled_at"`
 	Session     string                 `json:"session"`
@@ -176,13 +177,16 @@ func (s *State) Build(f Fleet) (scheduler.Snapshot, map[string]string) {
 		info := f[node]
 		n := info.Hardware
 		n.ID = node
-		if len(n.GPUs) == 0 {
+		if len(n.GPUs) == 0 || n.Unavailable != "" {
+			// Incomplete hardware must not invalidate other nodes' plans.
+			// The original claim stays in the durable job record.
 			continue
 		}
 		if s.Handoffs[node] != nil {
 			n.Unavailable = "handoff in progress"
 		}
 		n.Allocations = scheduler.Allocations{}
+		lostCard := false
 		for _, id := range keys {
 			j := s.Jobs[id]
 			a := j.Latest()
@@ -190,6 +194,11 @@ func (s *State) Build(f Fleet) (scheduler.Snapshot, map[string]string) {
 				continue
 			}
 			claim := *j.Allocation
+			for gpu := range claim.VRAM {
+				if !slices.ContainsFunc(n.GPUs, func(c domain.GPU) bool { return c.UUID == gpu }) {
+					lostCard = true
+				}
+			}
 			claim.Rank = j.Rank
 			suspended := a.Released && j.Suspended() && j.Intent != Pause
 			ready := info.Prepared[id]
@@ -202,7 +211,9 @@ func (s *State) Build(f Fleet) (scheduler.Snapshot, map[string]string) {
 			claim.CanPreempt = domain.Enabled(j.Spec.CanPreempt)
 			n.Allocations[id] = claim
 		}
-		snap.Nodes = append(snap.Nodes, n)
+		if !lostCard {
+			snap.Nodes = append(snap.Nodes, n)
+		}
 	}
 	return snap, waiting
 }

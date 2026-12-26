@@ -13,6 +13,7 @@ import (
 	"net"
 	"net/http"
 	"slices"
+	"strings"
 	"time"
 
 	"gdac/internal/config"
@@ -87,7 +88,7 @@ func (c *Client) call(ctx context.Context, node, path string, in, out any) error
 	identity.RequirePeer(cfg, "node-"+node)
 	tr := &http.Transport{TLSClientConfig: cfg, DisableKeepAlives: true, DialContext: (&net.Dialer{Timeout: 2 * time.Second}).DialContext, TLSHandshakeTimeout: 3 * time.Second}
 	h := http.Client{Transport: tr, Timeout: 15 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-	if path == "/v1/storage" {
+	if path == "/v1/storage" || strings.HasPrefix(path, "/v1/outputs/") {
 		h.Timeout = 24 * time.Hour
 	}
 	method := http.MethodGet
@@ -107,6 +108,10 @@ func (c *Client) call(ctx context.Context, node, path string, in, out any) error
 	resp, err := h.Do(req)
 	if err != nil {
 		return fmt.Errorf("%w: %w", errUnavailable, err)
+	}
+	if output, ok := out.(*stream); ok && resp.StatusCode == http.StatusOK {
+		output.ReadCloser = resp.Body
+		return nil
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {

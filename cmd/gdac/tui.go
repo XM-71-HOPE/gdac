@@ -34,6 +34,7 @@ const (
 )
 
 type dashboard struct {
+	home     string
 	view     api.Status
 	nodes    bool
 	color    bool
@@ -191,13 +192,13 @@ func (d *dashboard) frame(width, height int) string {
 		if why == "" {
 			why = fmt.Sprintf("%s VRAM per card    %s RAM    Intent: %s", j.Spec.Requires.GPU.VRAM, j.Spec.Requires.RAM, j.Intent)
 		}
-		line("", "  "+why)
+		line("", "  Progress: "+progress(d.view, j)+"    "+why)
 	} else if d.nodes && d.selected != "" {
 		n := d.view.Fleet[d.selected].Hardware
 		line(teal, fmt.Sprintf("  %s  ·  Shared: %t  ·  Backfill: %t", n.ID, n.Concurrent, n.Backfill))
 		var gpus []string
 		for _, g := range n.GPUs {
-			gpus = append(gpus, fmt.Sprintf("%s %s / %s", g.Model, d.view.Plan.Nodes[n.ID].Peak.VRAM[g.UUID], g.VRAM))
+			gpus = append(gpus, fmt.Sprintf("%s %s busy  %s / %s", g.Model, usage(g), d.view.Plan.Nodes[n.ID].Peak.VRAM[g.UUID], g.VRAM))
 		}
 		line("", "  "+strings.Join(gpus, "    "))
 	} else {
@@ -240,8 +241,8 @@ func (d *dashboard) input(k rune) (*control.Action, bool) {
 				d.filter = value
 				d.move(0)
 				return nil, false
-			case "Submit TOML":
-				data, err := os.ReadFile(value)
+			case "Submit TOML or @template":
+				data, err := jobFile(d.home, value)
 				if err != nil {
 					d.notice = err.Error()
 					return nil, false
@@ -296,7 +297,7 @@ func (d *dashboard) input(k rune) (*control.Action, bool) {
 			return nil, false
 		}
 		if k == 's' {
-			d.prompt = "Submit TOML"
+			d.prompt = "Submit TOML or @template"
 			return nil, false
 		}
 		if d.selected == "" {
@@ -318,7 +319,7 @@ func (d *dashboard) input(k rune) (*control.Action, bool) {
 	return nil, false
 }
 
-func tui(c *api.Client, node string, out io.Writer) error {
+func tui(c *api.Client, node, home string, out io.Writer) error {
 	fd := int(os.Stdin.Fd())
 	if !term.IsTerminal(fd) || !term.IsTerminal(int(os.Stdout.Fd())) {
 		return errors.New("tui requires an interactive terminal")
@@ -365,7 +366,7 @@ func tui(c *api.Client, node string, out io.Writer) error {
 	}
 	views := make(chan update, 1)
 	notifications := make(chan string, 1)
-	d := dashboard{offline: "connecting", color: os.Getenv("NO_COLOR") == ""}
+	d := dashboard{home: home, offline: "connecting", color: os.Getenv("NO_COLOR") == ""}
 	ticker := time.NewTicker(time.Second)
 	defer ticker.Stop()
 	polling := false

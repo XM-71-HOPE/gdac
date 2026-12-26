@@ -204,7 +204,12 @@ func Schedule(s Snapshot) (Plan, error) {
 	for _, w := range work {
 		w.reserveRecoveries(&p)
 	}
+	displaced := map[string]bool{}
 	for _, r := range queue {
+		if i := slices.IndexFunc(r.KeepRunning, func(id string) bool { return displaced[id] }); i >= 0 {
+			p.Waiting[r.ID] = "waiting for " + r.KeepRunning[i] + ":running"
+			continue
+		}
 		var best *choice
 		var reasons []string
 		eligible := map[*workingNode][]string{}
@@ -232,6 +237,9 @@ func Schedule(s Snapshot) (Plan, error) {
 		}
 		w := best.node
 		w.target = best.target
+		for id := range best.dispatch.Interrupts {
+			displaced[id] = true
+		}
 		for _, id := range r.KeepRunning {
 			for _, host := range work {
 				if a, ok := host.target[id]; ok {
@@ -278,6 +286,18 @@ func (w *workingNode) place(r Request) (*choice, []string, string) {
 		}
 		r.Requires.GPU.Vendor = vendor
 	}
+	// A candidate must not interrupt its own live condition. Protect the
+	// trial graph only, so an unselected candidate has no effect on others.
+	base := w.target
+	if len(r.KeepRunning) > 0 {
+		base = maps.Clone(base)
+		for _, id := range r.KeepRunning {
+			if a, ok := base[id]; ok {
+				a.Held = true
+				base[id] = a
+			}
+		}
+	}
 	err := w.visitSets(r.Requires, func(cards []domain.GPU) {
 		g := r.Requires.GPU
 		a := Allocation{Rank: r.Rank, RAM: r.Requires.RAM, VRAM: map[string]domain.Bytes{}, Exclusive: g.Exclusive, Held: true}
@@ -289,7 +309,7 @@ func (w *workingNode) place(r Request) (*choice, []string, string) {
 			reason = why
 			return
 		}
-		c, why := w.choose(w.target, r.ID, a, r.CanPreempt, preference(w.Node, cards, r.Prefers))
+		c, why := w.choose(base, r.ID, a, r.CanPreempt, preference(w.Node, cards, r.Prefers))
 		if better(c, best) {
 			best = c
 		}

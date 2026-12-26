@@ -72,7 +72,11 @@ func buildRig(t *testing.T, size int, virtual bool) *rig {
 		t.Skip("bubblewrap required")
 	}
 	r := &rig{t: t, dir: t.TempDir(), procs: map[string]*exec.Cmd{}}
-	build := exec.Command("go", "build", "-o", r.dir+"/", "../cmd/gdac", "../cmd/gdacd")
+	args := []string{"build", "-o", r.dir + "/"}
+	if os.Getenv("GDAC_RACE_DAEMONS") == "1" {
+		args = append(args, "-race")
+	}
+	build := exec.Command("go", append(args, "../cmd/gdac", "../cmd/gdacd")...)
 	if out, err := build.CombinedOutput(); err != nil {
 		t.Fatalf("build: %v %s", err, out)
 	}
@@ -128,6 +132,7 @@ func (r *rig) start(id string) {
 		r.t.Fatal(err)
 	}
 	defer f.Close()
+	cmd.Env = append(os.Environ(), "GORACE=halt_on_error=1 atexit_sleep_ms=0")
 	cmd.Stdout, cmd.Stderr = f, f
 	if err := cmd.Start(); err != nil {
 		r.t.Fatal(err)
@@ -146,7 +151,7 @@ func (r *rig) stop(id string) {
 func (r *rig) cli(args ...string) string {
 	r.t.Helper()
 	cmd := exec.Command(r.dir+"/gdac", args...)
-	cmd.Env = append(os.Environ(), "GDAC_HOME="+r.dir+"/deployment/client")
+	cmd.Env = append(os.Environ(), "GDAC_HOME="+r.dir+"/deployment/client", "GORACE=halt_on_error=1 atexit_sleep_ms=0")
 	b, err := cmd.CombinedOutput()
 	if err != nil {
 		r.t.Fatalf("%v: %v %s", args, err, b)
@@ -185,7 +190,7 @@ ram="1 GiB"
 [requires.gpu]
 vram="12 GiB"
 [commands]
-start="echo start; for i in $(seq 600); do test -f tmp/stop && break; sleep 0.05; done; echo step >outputs/checkpoint"
+start="echo 100% > $GDAC_PROGRESS; echo start; for i in $(seq 600); do test -f tmp/stop && break; sleep 0.05; done; echo step >outputs/checkpoint"
 interrupt="echo $GDAC_INTERRUPT_REASON; touch tmp/stop"
 resume="test ! -f tmp/stop && test -f outputs/checkpoint && echo resumed"
 finalize="echo done >outputs/final"
@@ -199,7 +204,9 @@ finalize="echo done >outputs/final"
 			t.Fatal("request not deduplicated")
 		}
 	}
-	r.wait("n0", func(s api.Status) bool { return s.Jobs["job-1"].Status() == "running" })
+	r.wait("n0", func(s api.Status) bool {
+		return s.Jobs["job-1"].Status() == "running" && s.Fleet["n0"].Progress["job-1-a1"] == "100%"
+	})
 	r.cli("pause", "job-1")
 	r.wait("n0", func(s api.Status) bool { j := s.Jobs["job-1"]; return j.Status() == "paused" && j.Allocation == nil })
 	if got := r.cli("gc", "--apply"); !strings.Contains(got, "still eligible") {
@@ -219,6 +226,13 @@ finalize="echo done >outputs/final"
 	}
 	if data, err := os.ReadFile(r.dir + "/deployment/nodes/n0/work/outputs/job-1/final"); err != nil || string(data) != "done\n" {
 		t.Fatal("output missing after gc", err)
+	}
+	r.cli("fetch", "job-1", r.dir+"/retrieved")
+	if data, err := os.ReadFile(r.dir + "/retrieved/final"); err != nil || string(data) != "done\n" {
+		t.Fatal("missing fetch", err)
+	}
+	if err := r.client.Fetch(t.Context(), "n0", "job-1", r.dir+"/retrieved"); err == nil {
+		t.Fatal("overwrote output")
 	}
 	if got := r.cli("logs", "job-1"); got != "resumed\n" {
 		t.Fatal(got)

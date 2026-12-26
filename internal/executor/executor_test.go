@@ -1,9 +1,12 @@
 package executor
 
 import (
+	"encoding/json"
 	"errors"
 	"os"
+	"os/exec"
 	"testing"
+	"time"
 
 	"gdac/internal/control"
 	"gdac/internal/domain"
@@ -45,5 +48,59 @@ func TestNeverUseStaleGrantT02T66T67(t *testing.T) {
 				t.Fatal(j.Result)
 			}
 		})
+	}
+}
+
+func TestMain(m *testing.M) { runtime.HandleHelper(); os.Exit(m.Run()) }
+
+func TestReceivedStartGrantWorksOfflineOnceT67(t *testing.T) {
+	if testing.Short() {
+		t.Skip("needs Linux namespaces")
+	}
+	if _, err := exec.LookPath("bwrap"); err != nil {
+		t.Skip("requires bwrap")
+	}
+	b := runtime.Backend{Root: t.TempDir(), Node: "n"}
+	if err := b.PrepareInstance(t.Context(), runtime.Instance{ID: "i", Job: "j"}); err != nil {
+		t.Fatal(err)
+	}
+	e := Executor{Backend: b, Session: "original", Inputs: func(*control.Job) (map[string]string, error) { return nil, nil }}
+	a := &control.Attempt{Node: "n", ID: "a", Instance: "i", Main: control.Command{ID: "main", Kind: "start", Phase: control.Granted, Owner: "original"}}
+	j := &control.Job{ID: "j", Instance: "i", Intent: control.Run, Attempts: []*control.Attempt{a}, Spec: domain.Spec{Commands: domain.Commands{Start: "echo once >> outputs/count", Finalize: "echo unauthorized > outputs/finish"}}}
+	s := &control.State{Jobs: map[string]*control.Job{"j": j}}
+	// Two deliveries of the same previously granted snapshot, without
+	// consulting a live leader. No grant exists for the finalize command.
+	data, err := json.Marshal(s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		var snapshot control.State
+		if err := json.Unmarshal(data, &snapshot); err != nil {
+			t.Fatal(err)
+		}
+		if err := e.Step(&snapshot); err != nil {
+			t.Fatal(err)
+		}
+	}
+	end := time.Now().Add(10 * time.Second)
+	for !a.Main.Done() && time.Now().Before(end) {
+		if err := e.Step(s); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if a.Finalize == nil || a.Main.Phase != control.Exited {
+		t.Fatal(a)
+	}
+	if err := e.Step(s); err != nil {
+		t.Fatal(err)
+	}
+	count, err := os.ReadFile(b.Root + "/outputs/j/count")
+	if err != nil || string(count) != "once\n" || a.Finalize.Phase != control.Ready || j.Result != "" || a.Released {
+		t.Fatal(string(count), err, a)
+	}
+	if _, err := os.Stat(b.Root + "/outputs/j/finish"); !os.IsNotExist(err) {
+		t.Fatal("unapproved finalize")
 	}
 }

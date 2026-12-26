@@ -169,3 +169,27 @@ func ParseRef(ref string) (string, string, error) {
 	}
 	return name, v, nil
 }
+
+// ReadSmall reads an optional observation from a writable job directory.
+// A link, named pipe or oversized file cannot block the sampling loop.
+func ReadSmall(dir, name string, limit int64) ([]byte, error) {
+	root, err := openRoot(dir)
+	if err != nil {
+		return nil, err
+	}
+	defer root.Close()
+	f, err := openBeneath(root, name)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil || !info.Mode().IsRegular() || info.Size() > limit {
+		return nil, errors.New("expected small regular file")
+	}
+	data, err := io.ReadAll(io.LimitReader(f, limit+1))
+	if int64(len(data)) > limit {
+		return nil, errors.New("file size changed")
+	}
+	return data, err
+}

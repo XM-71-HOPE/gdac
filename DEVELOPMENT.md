@@ -77,3 +77,48 @@ cleanup, and checks outstanding attempts before collecting superseded
 instances. A Docker CLI test double checks container reuse, input mounts,
 GPU binding mismatch and rejection of stale session closes. It does not
 exercise a running engine.
+
+## Reproduce validation
+
+```sh
+go build -o bin/ ./cmd/...
+go test -short ./...
+go test -count=1 ./...
+go test -race -count=1 ./...
+go vet ./...
+```
+
+Use Linux with loopback sockets, Bubblewrap, user namespaces, uv, and
+`/usr/bin/python3`. Missing external prerequisites can skip individual tests.
+Use `-v` to see skips. `GDAC_RACE_DAEMONS=1 go test -race -count=1 ./integration`
+also instruments the subprocess binaries built by the harness. Integration
+tests use temporary deployments and real processes. The regular suite uses
+virtual GPU budgets. `GDAC_TEST_NVIDIA=1` enables the additional hardware probe.
+
+## Acceptance evidence
+
+The following is a map to the design review, not a claim that every combination
+of faults has been reproduced on physical machines. Search for the case ID or
+test function in the indicated package. Most scheduler and control cases use
+deterministic Go fixtures.
+
+| Design cases | Tests and scope |
+| --- | --- |
+| T01–05 | control submission, grant, interrupt intent and stop/exit tests. Runtime durable command and executor stale grant tests exercise local evidence. |
+| T06–09 | Scheduler memory and deficit tests, lost-card isolation, staged transfer, dependency blocking and independent upload tests. Lost upload receipt is simulated. |
+| T10–13 | Embedded quorum loss, three-daemon leader crash with a surviving shell, CPU checkpoint boundaries, and authenticated peer rejection. The failed node restarts manually. |
+| T14–17 | Integration check leaves no submitted work. Control tests cover event timing and handoff reload. Runtime tests cover duplicate interrupt delivery. Embedded voters test the election fence. |
+| T18–21 | Exclusive and multi-card scheduling, two voters plus an entry, full handoff after snapshot reload and suspension. |
+| T22–24 | Automatic transfer trigger, continued borrowing, reservation and shortage fixtures. |
+| T25–30 | Restored FIFO, a 72-case priority and permission matrix, pause during handoff, independent shares and copy eligibility. |
+| T31–38 | Strict recovery and graph release, an interrupted multi-victim handoff with uncertain evidence after reload, and future RAM and exclusivity checks. |
+| T39–49 | Priority-first selection, disruption, indirect protection, hardware matching, multi-card atomicity, best fit and normalized names. |
+| T50–54 | Concurrent intents, stale evidence and hook lifecycle tests. Runtime termination is exercised separately. |
+| T55–60 | Reservation versus queue, indirect priority, paired hook validation, retryable cancellation, cancel-resume policy and separately authorized hooks. |
+| T61–64 | Two-node repair after local corruption, own-claim eligibility, private instance retention, strict queue RAM and reassignment after a known non-start. |
+| T65–68 | Actual daemon crash and reload, two-voter loss of quorum, direct executor tests for unused and delivered grants, and live protected cleanup. |
+
+Additional regression tests cover self-displacing `when` conditions, a
+displacement earlier in the same scheduling round, status at 100% while a
+job is still running, verified output retrieval and refusal to overwrite
+an existing destination.

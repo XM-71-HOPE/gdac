@@ -44,7 +44,7 @@ func (s Session) variables(reason string) []string {
 	path := "/usr/local/bin:/usr/bin:/bin"
 	v := []string{"GDAC_JOB_ID=" + s.Job, "GDAC_ATTEMPT_ID=" + s.Attempt, "GDAC_NODE_ID=" + s.Node,
 		"GDAC_JOB_DIR=/job", "GDAC_INPUTS=/job/inputs", "GDAC_OUTPUTS=/job/outputs", "GDAC_TMP=/job/tmp",
-		"CUDA_VISIBLE_DEVICES=" + strings.Join(s.GPUs, ","), "TMPDIR=/job/tmp"}
+		"CUDA_VISIBLE_DEVICES=" + strings.Join(s.GPUs, ","), "TMPDIR=/job/tmp", "GDAC_PROGRESS=/job/tmp/progress"}
 	if reason != "" {
 		v = append(v, "GDAC_INTERRUPT_REASON="+reason)
 	}

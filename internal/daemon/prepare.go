@@ -11,11 +11,14 @@ import (
 	"path/filepath"
 	goruntime "runtime"
 	"slices"
+	"strings"
 	"time"
+	"unicode/utf8"
 
 	"gdac/internal/control"
 	"gdac/internal/domain"
 	"gdac/internal/executor"
+	"gdac/internal/local"
 	"gdac/internal/packages"
 	"gdac/internal/resources"
 	"gdac/internal/runtime"
@@ -215,6 +218,20 @@ func (s *server) updateFacts(ctx context.Context, st *control.State, fleet contr
 			query, cancel := context.WithTimeout(ctx, 1500*time.Millisecond)
 			s.facts.Hardware.Measured = resources.Attribute(query, roots)
 			cancel()
+		}
+		s.facts.Progress = map[string]string{}
+		for _, j := range st.Jobs {
+			a := j.Latest()
+			if a == nil || a.Node != s.cfg.ID || a.Released || !a.Main.Begun() {
+				continue
+			}
+			var sess runtime.Session
+			if local.Read(filepath.Join(s.executor.Backend.Root, "sessions", a.ID, "session"), &sess) != nil || sess.Attempt != a.ID {
+				continue
+			}
+			if data, err := packages.ReadSmall(sess.Tmp, "progress", 256); err == nil && utf8.Valid(data) {
+				s.facts.Progress[a.ID] = strings.Join(strings.Fields(string(data)), " ")
+			}
 		}
 		s.facts.SampledAt = time.Now().UnixMilli()
 	}

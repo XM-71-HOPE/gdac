@@ -111,12 +111,13 @@ func (r Rank) Compare(other Rank) int {
 }
 
 type GPU struct {
-	UUID   string   `json:"uuid"`
-	Name   string   `json:"name,omitempty"`
-	Vendor string   `json:"vendor,omitempty"`
-	Model  string   `json:"model,omitempty"`
-	Labels []string `json:"labels,omitempty"`
-	VRAM   Bytes    `json:"vram"`
+	Utilization *int     `json:"utilization,omitempty"` // observation only
+	UUID        string   `json:"uuid"`
+	Name        string   `json:"name,omitempty"`
+	Vendor      string   `json:"vendor,omitempty"`
+	Model       string   `json:"model,omitempty"`
+	Labels      []string `json:"labels,omitempty"`
+	VRAM        Bytes    `json:"vram"`
 }
 
 type NodeMatch struct {
