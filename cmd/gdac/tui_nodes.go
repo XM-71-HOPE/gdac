@@ -60,7 +60,7 @@ func (d *dashboard) chooseNodeAction() *control.Action {
 	case nodeLabels:
 		if !m.editing {
 			m.editing, m.nodeEdit = true, e
-			m.text = []rune(strings.Join(n.Hardware.Labels, ", "))
+			m.setText(strings.Join(n.Hardware.Labels, ", "))
 			return nil
 		}
 		m.editing = false
@@ -149,7 +149,7 @@ func (d *dashboard) nodeActionPanel(w, height int) []string {
 	}
 	if m.editing {
 		label := "Labels > "
-		rows = append(rows, d.paint(bright, cell(label+inputTail(string(m.text), inner-len(label)-1)+"▏", inner)))
+		rows = append(rows, d.paint(bright, label+m.visible(inner-len(label))))
 		hints--
 		footer = "Enter save  Esc back"
 		if inner < len(footer) {

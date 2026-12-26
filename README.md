@@ -206,13 +206,18 @@ snapshot. The dashboard never schedules work locally.
 | K / J | Scroll details up or down |
 | PgUp / PgDn / Home / End | Page or jump within details or Overview |
 | v | Toggle the detail summary and JSON. The JSON can include full commands and environment settings |
-| / | Filter job names and IDs. Submit an empty filter to clear it |
+| / | Edit the current job name or ID filter. Ctrl+U then Enter clears it |
 | s | Submit a TOML path or @template |
 | p / r | Pause or resume the selected job |
 | + | Enter a new priority, including min or max |
 | c | Request cancellation after typing yes |
 | Esc | Dismiss a prompt |
 | q / Ctrl+C | Quit from the dashboard without stopping the daemon. In menus, q backs out and Ctrl+C quits |
+
+In a text field, use ← and → to move by character, Home and End to jump,
+Backspace and Delete to erase on either side, and Ctrl+U to clear the field.
+Ctrl+A and Ctrl+E also jump to the start and end. Enter applies the edit.
+Esc discards it and keeps the previous value.
 
 Action menus overlay the live list and inspector. Each row explains the
 current setting or the effect of an action. On narrow screens, the

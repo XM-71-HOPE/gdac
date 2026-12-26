@@ -72,11 +72,11 @@ type dashboard struct {
 	members     map[string]cluster.Participant
 	filter      string
 	prompt      string
-	text        []rune
-	target      string
-	notice      string
-	offline     string
-	busy        bool
+	lineEditor
+	target  string
+	notice  string
+	offline string
+	busy    bool
 }
 
 func (d *dashboard) paint(code, text string) string {
@@ -181,6 +181,7 @@ const (
 	keyPgDown
 	keyHome
 	keyEnd
+	keyDelete
 	keyBackTab
 )
 
@@ -212,10 +213,6 @@ func (d *dashboard) input(k rune) (*control.Action, bool) {
 		case 27:
 			d.prompt = ""
 			return nil, false
-		case 127, 8:
-			if len(d.text) > 0 {
-				d.text = d.text[:len(d.text)-1]
-			}
 		case '\n', '\r':
 			prompt, value := d.prompt, string(d.text)
 			d.prompt = ""
@@ -253,9 +250,7 @@ func (d *dashboard) input(k rune) (*control.Action, bool) {
 			}
 			return a, false
 		default:
-			if k >= 0 && !unicode.IsControl(k) && len(d.text) < 2048 {
-				d.text = append(d.text, k)
-			}
+			d.edit(k)
 		}
 		return nil, false
 	}
@@ -337,10 +332,11 @@ func (d *dashboard) input(k rune) (*control.Action, bool) {
 		if d.busy || d.offline != "" || d.tab != jobsTab {
 			return nil, false
 		}
-		d.text = nil
+		d.lineEditor = lineEditor{}
 		d.target = d.selected
 		if k == '/' {
 			d.prompt = "Filter"
+			d.setText(d.filter)
 			return nil, false
 		}
 		if k == 's' {
@@ -408,9 +404,11 @@ func terminalKey(reader *bufio.Reader, fd int) (rune, error) {
 		return keyPgUp, nil
 	case "[6~":
 		return keyPgDown, nil
-	case "[H", "OH", "[1~":
+	case "[3~":
+		return keyDelete, nil
+	case "[H", "OH", "[1~", "[7~":
 		return keyHome, nil
-	case "[F", "OF", "[4~":
+	case "[F", "OF", "[4~", "[8~":
 		return keyEnd, nil
 	}
 	return 0, nil

@@ -202,6 +202,11 @@ inspector. `TestNodeActionMenu` exercises the node editor down to 24×12.
 `TestActionDescriptions` checks the priority input hint, disabled actions
 and live descriptions of job and node settings at 38, 80 and 120 columns.
 
+The PTY test edits a template name and job filter with arrow and Delete
+sequences. `TestFilterEditing`, `TestEditorClustersAndScrolling` and
+`TestEditingAcrossPrompts` cover filter reuse, cursor movement across CJK
+text and emoji, horizontal scrolling, priorities and node labels.
+
 `TestNodePolicyRestart` verifies persistent node edits on a virtual device.
 `TestDashboardNodeRoles` checks that a worker edit carries its session and
 revision, and that the voting-only leader has no compute settings. A separate

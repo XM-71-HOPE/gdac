@@ -244,29 +244,6 @@ func (d *dashboard) reason() string {
 	return why
 }
 
-func inputTail(value string, room int) string {
-	if uniseg.StringWidth(value) > room {
-		// Cut at grapheme boundaries, including CJK characters and emoji.
-		g := uniseg.NewGraphemes(value)
-		var offsets []int
-		for g.Next() {
-			a, _ := g.Positions()
-			offsets = append(offsets, a)
-		}
-		used := 0
-		pos := len(value)
-		for i := len(offsets) - 1; i >= 0; i-- {
-			used += uniseg.StringWidth(value[offsets[i]:pos])
-			if used >= room {
-				break
-			}
-			pos = offsets[i]
-		}
-		value = "…" + value[pos:]
-	}
-	return value
-}
-
 // Keep the typing cursor visible even for long paths or confirmation prompts.
 func (d *dashboard) message(width int) string {
 	if d.prompt != "" {
@@ -280,6 +257,7 @@ func (d *dashboard) message(width int) string {
 				}
 			}
 		}
+		prefix := "  " + label + " > "
 		if width < narrowWidth {
 			switch {
 			case strings.HasPrefix(d.prompt, "Resume on"):
@@ -289,16 +267,12 @@ func (d *dashboard) message(width int) string {
 			case strings.HasPrefix(label, "Submit"):
 				label = "Submit"
 			}
+			prefix = " " + label + " > "
 			if strings.HasSuffix(d.prompt, "? Type yes") {
-				return label + " yes>" + string(d.text) + "▏"
+				prefix = label + " yes>"
 			}
-			label = cell(label, 8)
-		} else {
-			label = cell(label, max(27, uniseg.StringWidth(label)))
 		}
-		room := width - 5 - uniseg.StringWidth(label)
-		value := inputTail(string(d.text), room)
-		return "  " + label + "  " + value + "▏"
+		return prefix + d.visible(width-uniseg.StringWidth(prefix))
 	}
 	note := d.notice
 	if d.menu != nil {
@@ -498,6 +472,34 @@ func (d *dashboard) listRows(width, height int) []string {
 		line("", b)
 	}
 	line(amber, d.message(width))
+	if d.prompt != "" {
+		indent, move := "  ", "←→ move  Ctrl+U clear"
+		if width < narrowWidth {
+			indent = " "
+		}
+		if width >= 38 {
+			move = "←→ move  Home/End jump  Ctrl+U clear"
+		}
+		if width >= 60 {
+			move = "←→ move  Home/End jump  Backspace/Del erase  Ctrl+U clear"
+		}
+		verb := "confirm"
+		switch d.prompt {
+		case "Filter":
+			verb = "apply"
+		case "Submit TOML or @template":
+			verb = "submit"
+		case "Priority":
+			verb = "save"
+		}
+		line(dim, indent+move)
+		keys := "Enter " + verb + "  Esc back"
+		if len(indent+keys) <= width {
+			keys = indent + keys
+		}
+		line("", keys)
+		return lines
+	}
 	if width < narrowWidth {
 		line(dim, " jk move l info  q quit")
 		switch {

@@ -2,7 +2,6 @@ package main
 
 import (
 	"strings"
-	"unicode"
 
 	"gdac/internal/config"
 	"gdac/internal/control"
@@ -45,10 +44,10 @@ var jobOptions = [...]struct{ section, label, key, summary, detail string }{
 // Pin the full ID. Sorting, renaming and filtering can all change which
 // job is under the list cursor while this panel is open.
 type actionMenu struct {
-	id        string
-	selected  actionKey
-	editing   bool
-	text      []rune
+	id       string
+	selected actionKey
+	editing  bool
+	lineEditor
 	err       string
 	attempt   string
 	suspended bool
@@ -179,18 +178,10 @@ func (d *dashboard) menuInput(k rune) *control.Action {
 			m.editing = false
 			m.nodeEdit = nil
 			m.err = ""
-		case 21: // Ctrl+U
-			m.text, m.err = nil, ""
-		case 127, 8:
-			if len(m.text) > 0 {
-				m.text = m.text[:len(m.text)-1]
-			}
-			m.err = ""
 		case '\r', '\n':
 			return d.chooseAction()
 		default:
-			if k >= 0 && !unicode.IsControl(k) && len(m.text) < 2048 {
-				m.text = append(m.text, k)
+			if m.edit(k) {
 				m.err = ""
 			}
 		}
@@ -266,7 +257,8 @@ func (d *dashboard) chooseAction() *control.Action {
 			attempt = t.ID
 		}
 		if !m.editing {
-			m.editing, m.text, m.attempt, m.suspended = true, nil, attempt, j.Suspended()
+			m.lineEditor = lineEditor{}
+			m.editing, m.attempt, m.suspended = true, attempt, j.Suspended()
 			return nil
 		}
 		value := string(m.text)
@@ -436,13 +428,10 @@ func (d *dashboard) actionPanel(w, height int) []string {
 	}
 	if m.editing {
 		label := m.question() + " > "
-		room := inner - len(label) - 1
-		if room < 4 {
+		if inner-len(label) < 5 {
 			label = "Type " + m.confirmWord() + "> "
-			room = inner - len(label) - 1
 		}
-		text := inputTail(string(m.text), room)
-		rows = append(rows, d.paint(bright, cell(label+text+"▏", inner)))
+		rows = append(rows, d.paint(bright, label+m.visible(inner-len(label))))
 		hintRows--
 	}
 	for _, line := range actionHint(help, inner, hintRows) {
