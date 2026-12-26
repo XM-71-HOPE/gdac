@@ -59,3 +59,13 @@ The runtime checkpoint test trains a tiny CPU regression model and resumes
 from init, evaluation and checkpoint boundaries. Final weights match a
 continuous run (T11). A separate CLI integration test interrupts real shell
 commands on a virtual device and resumes the original training job.
+
+## Endpoint and credential handling
+
+The API uses mutually authenticated HTTPS and JSON. Control-plane replication
+uses a separate certificate authority. Offline revocation lists are signed
+and distributed by the operator. Tests check accumulation of revoked serials
+on both planes, certificate name binding, rejection of node credentials on
+operator routes and of unauthorized reads on the transfer route. The
+three-node T13 integration also stops the default endpoint and submits
+through a surviving endpoint with a repeated request ID.

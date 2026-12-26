@@ -4,12 +4,15 @@ package api
 import (
 	"bytes"
 	"context"
-	"crypto/tls"
+
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"maps"
+	"net"
 	"net/http"
+	"slices"
 	"time"
 
 	"gdac/internal/config"
@@ -49,9 +52,30 @@ func Open(dir string) (*Client, error) {
 }
 
 func (c *Client) Call(ctx context.Context, node, path string, in, out any) error {
-	if node == "" {
-		node = c.cfg.Default
+	if node != "" {
+		return c.call(ctx, node, path, in, out)
 	}
+	// Storage paths and logs belong to one node. Replicated actions carry
+	// the exact same request ID across attempts.
+	err := c.call(ctx, c.cfg.Default, path, in, out)
+	if path != "/v1/status" && path != "/v1/actions" && path != "/v1/check" {
+		return err
+	}
+	for _, other := range slices.Sorted(maps.Keys(c.cfg.Endpoints)) {
+		if other == c.cfg.Default {
+			continue
+		}
+		if !errors.Is(err, errUnavailable) || ctx.Err() != nil {
+			break
+		}
+		err = c.call(ctx, other, path, in, out)
+	}
+	return err
+}
+
+var errUnavailable = errors.New("endpoint unavailable")
+
+func (c *Client) call(ctx context.Context, node, path string, in, out any) error {
 	addr := c.cfg.Endpoints[node]
 	if addr == "" {
 		return fmt.Errorf("unknown endpoint %q", node)
@@ -60,13 +84,8 @@ func (c *Client) Call(ctx context.Context, node, path string, in, out any) error
 	if err != nil {
 		return err
 	}
-	cfg.VerifyConnection = func(state tls.ConnectionState) error {
-		if state.PeerCertificates[0].Subject.CommonName != "node-"+node {
-			return errors.New("wrong server identity")
-		}
-		return nil
-	}
-	tr := &http.Transport{TLSClientConfig: cfg, DisableKeepAlives: true}
+	identity.RequirePeer(cfg, "node-"+node)
+	tr := &http.Transport{TLSClientConfig: cfg, DisableKeepAlives: true, DialContext: (&net.Dialer{Timeout: 2 * time.Second}).DialContext, TLSHandshakeTimeout: 3 * time.Second}
 	h := http.Client{Transport: tr, Timeout: 15 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	if path == "/v1/storage" {
 		h.Timeout = 24 * time.Hour
@@ -87,11 +106,14 @@ func (c *Client) Call(ctx context.Context, node, path string, in, out any) error
 	}
 	resp, err := h.Do(req)
 	if err != nil {
-		return err
+		return fmt.Errorf("%w: %w", errUnavailable, err)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
 		b, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+		if resp.StatusCode == 503 {
+			return fmt.Errorf("%w: %s", errUnavailable, bytes.TrimSpace(b))
+		}
 		return fmt.Errorf("%s: %s", resp.Status, bytes.TrimSpace(b))
 	}
 	return json.NewDecoder(resp.Body).Decode(out)

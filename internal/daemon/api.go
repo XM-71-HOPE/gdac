@@ -51,7 +51,11 @@ func (s *server) routes() http.Handler {
 			return
 		}
 		if r.TLS == nil || len(r.TLS.VerifiedChains) == 0 || r.TLS.PeerCertificates[0].Subject.CommonName != "operator" {
-			log.Printf("denied %s %q from %s", r.Method, r.URL.Path, r.RemoteAddr)
+			peer := "unauthenticated"
+			if r.TLS != nil && len(r.TLS.VerifiedChains) > 0 {
+				peer = r.TLS.PeerCertificates[0].Subject.CommonName
+			}
+			log.Printf("denied %s %q for %q from %s", r.Method, r.URL.Path, peer, r.RemoteAddr)
 			http.Error(w, "operator identity required", 403)
 			return
 		}

@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 
+	"gdac/internal/config"
 	"gdac/internal/scheduler"
 )
 
@@ -19,6 +20,7 @@ const help = `GDAC Dispatches All Compute
 Usage: gdac [--dir CLIENT_DIR] [--node NODE] [--json] <command> [options]
 
   init    Create a private deployment (--dir NEW_DIR)
+  revoke  Revoke a node in the offline deployment (--dir DIR NODE)
   submit  Submit a TOML job [--auto-transfer] [--require JOB:EVENT]
   check   Validate a job without submitting or running it
   tui     Open the interactive dashboard
@@ -48,6 +50,15 @@ func run(args []string, in io.Reader, out io.Writer) error {
 	case "help", "--help", "-h":
 		_, err := fmt.Fprint(out, help)
 		return err
+	case "revoke":
+		if len(args) != 4 || args[1] != "--dir" || args[2] == "" {
+			return errors.New("usage: gdac revoke --dir DEPLOYMENT_DIR NODE")
+		}
+		if err := config.RevokeNode(args[2], args[3]); err != nil {
+			return err
+		}
+		fmt.Fprintln(out, "Updated offline revocation lists. Distribute revoked.der to nodes and clients, then restart daemons. Voter membership is unchanged.")
+		return nil
 	case "init":
 		return initialize(args[1:], out)
 	case "plan":

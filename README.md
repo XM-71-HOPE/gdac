@@ -122,3 +122,44 @@ snapshot as disconnected. The dashboard never schedules work locally.
 
 Use a terminal of at least 51 columns and 12 rows. Set `NO_COLOR=1` to
 disable colors. Force termination remains an explicit CLI command.
+
+## Deploy multiple nodes
+
+Start with an offline machine and a new directory. Replace the example IPs
+with addresses assigned to the hosts on your private network. All three
+compute hosts need to reach one another on TCP ports 9870 (GDAC), 9871
+(control client) and 9872 (voter replication). Operator clients only use
+9870. Keep clocks synchronized. Every control-plane host, including any
+entry-only host, must be trusted with cluster state and job execution.
+This release targets one administrative domain.
+
+```json
+[
+  {"id":"a", "host":"10.0.0.11", "port":9870},
+  {"id":"b", "host":"10.0.0.12", "port":9870},
+  {"id":"c", "host":"10.0.0.13", "port":9870}
+]
+```
+
+Save the list in `machines.json`, then run
+`bin/gdac init --dir ./deployment --topology machines.json`. Distribute
+only the matching `nodes/ID` directory to each machine. Start
+`gdacd --dir /path/to/ID` on each machine. Keep `offline/` and its signing
+keys offline. Give the operator the `client/` directory. Use
+`gdac --dir /path/to/client status` to confirm all three nodes are visible.
+Add `"entry_only":true` at initialization to run an additional API endpoint
+outside the voter set. Membership is static. Two voters require both to
+dispatch. Three require two.
+
+By default, status, checks and job actions try the next endpoint after
+connection failure. Job actions reuse their original request ID. Use
+`--node ID` to pin a specific endpoint. Package operations address a specific
+host and do not change destinations on error.
+
+To revoke a node, run `gdac revoke --dir ./deployment NODE` on the offline
+deployment. Distribute the updated `control/revoked.der` and
+`api/revoked.der` to the corresponding directories of remaining nodes,
+and `client/revoked.der` to clients. Restart the remaining daemons manually
+to close existing connections. Verify quorum before removing any voter.
+Revocation cannot recover data already copied or revoke a command grant
+already delivered. Certificates issued at initialization last one year.

@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -18,6 +19,8 @@ import (
 	"gdac/internal/config"
 	"gdac/internal/control"
 	"gdac/internal/domain"
+	"gdac/internal/identity"
+	"gdac/internal/local"
 	"gdac/internal/scheduler"
 )
 
@@ -369,4 +372,45 @@ start="echo rendering; sleep 0.5"
 	if got := r.cli("logs", "job-1", j.Attempts[0].Stop().ID); got != "preempt\n" {
 		t.Fatal(got)
 	}
+}
+
+func TestRevokedNodeAndClientFailoverT13(t *testing.T) {
+	r := newRig(t, 3)
+	root := r.dir + "/deployment"
+	files := identity.In(root + "/nodes/n0/api")
+	cfg, err := files.TLS()
+	if err != nil {
+		t.Fatal(err)
+	}
+	identity.RequirePeer(cfg, "node-n1")
+	client := http.Client{Timeout: 3 * time.Second, Transport: &http.Transport{TLSClientConfig: cfg, DisableKeepAlives: true}}
+	var options config.Client
+	if err := local.Read(root+"/client/config.json", &options); err != nil {
+		t.Fatal(err)
+	}
+	url := options.Endpoints["n1"]
+	for _, path := range []string{"/v1/status", "/v1/peer/file/no-grant?entry=0"} {
+		resp, err := client.Get(url + path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		if resp.StatusCode != 403 {
+			t.Fatal(resp.Status)
+		}
+	}
+	r.stop("n0")
+	r.wait("", func(s api.Status) bool { return len(s.Fleet) == 2 && s.Leader != "" })
+	r.cli("revoke", "--dir", root, "n0")
+	r.cli("revoke", "--dir", root, "n0")
+	if resp, err := client.Get(url + "/v1/status"); err == nil {
+		resp.Body.Close()
+		t.Fatal("revoked client received an HTTP response")
+	}
+	// The default endpoint is down. The same receipt must survive failover.
+	file := r.file("tiny.toml", "name='tiny'\n[requires]\nram='1GiB'\n[requires.gpu]\nvram='1GiB'\n[commands]\nstart='true'\n")
+	for range 2 {
+		r.cli("--request-id", "survivor", "submit", file)
+	}
+	r.wait("", func(s api.Status) bool { return len(s.Jobs) == 1 && s.Jobs["job-1"].Result == control.Succeeded })
 }

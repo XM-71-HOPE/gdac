@@ -2,7 +2,7 @@ package daemon
 
 import (
 	"context"
-	"crypto/tls"
+
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -116,12 +116,7 @@ func (s *server) peerGet(ctx context.Context, node, action string) (io.ReadClose
 	if err != nil {
 		return nil, err
 	}
-	cert.VerifyConnection = func(c tls.ConnectionState) error {
-		if c.PeerCertificates[0].Subject.CommonName != "node-"+node {
-			return errors.New("wrong peer")
-		}
-		return nil
-	}
+	identity.RequirePeer(cert, "node-"+node)
 	tr := http.Transport{TLSClientConfig: cert, DisableKeepAlives: true}
 	req, err := http.NewRequestWithContext(ctx, "GET", remote+"/v1/peer/"+action, nil)
 	if err != nil {

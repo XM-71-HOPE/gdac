@@ -17,6 +17,7 @@ import (
 	"gdac/internal/identity"
 	"gdac/internal/local"
 	"gdac/internal/scheduler"
+	"golang.org/x/sys/unix"
 )
 
 type Machine struct {
@@ -60,7 +61,7 @@ func Bootstrap(dir string, nodes []Machine) error {
 	var voters []cluster.Member
 	used := map[string]bool{}
 	for _, m := range nodes {
-		if !identity.ValidName(m.ID) || endpoints[m.ID] != "" || net.ParseIP(m.Host) == nil || m.Port < 1 || m.Port > 65533 {
+		if !identity.ValidName(m.ID) || len(m.ID) > 91 || endpoints[m.ID] != "" || net.ParseIP(m.Host) == nil || m.Port < 1 || m.Port > 65533 {
 			return fmt.Errorf("invalid node ID, IP address or base port: %q", m.ID)
 		}
 		if m.Virtual && (m.Hardware.RAM <= 0 || len(m.Hardware.GPUs) == 0 || m.EntryOnly) {
@@ -131,4 +132,51 @@ func ParseMachines(data []byte) ([]Machine, error) {
 
 func (n Node) Cluster(dir string) cluster.Config {
 	return cluster.Config{ID: n.ID, Token: n.Token, Dir: filepath.Join(dir, "etcd"), Control: identity.In(filepath.Join(dir, "control")), Members: n.Members}
+}
+
+// RevokeNode updates the offline deployment tree. It never changes the
+// voter denominator. Operators distribute the two signed lists to live hosts.
+func RevokeNode(dir, id string) error {
+	if !identity.ValidName(id) {
+		return errors.New("invalid node ID")
+	}
+	lock, err := os.Open(filepath.Join(dir, "offline"))
+	if err != nil {
+		return err
+	}
+	defer lock.Close()
+	if err := unix.Flock(int(lock.Fd()), unix.LOCK_EX); err != nil {
+		return err
+	}
+	var c Client
+	if err := local.Read(filepath.Join(dir, "client", "config.json"), &c); err != nil {
+		return err
+	}
+	if c.Endpoints[id] == "" {
+		return errors.New("unknown node")
+	}
+	for _, plane := range []string{"control", "api"} {
+		name := id
+		if plane == "api" {
+			name = "node-" + id
+		}
+		b, err := identity.Revoke(identity.In(filepath.Join(dir, "offline", plane)), identity.In(filepath.Join(dir, "nodes", id, plane)), name)
+		if err != nil {
+			return err
+		}
+		for node := range c.Endpoints {
+			if !identity.ValidName(node) {
+				return errors.New("invalid deployment node")
+			}
+			if err := local.WriteBytes(identity.In(filepath.Join(dir, "nodes", node, plane)).CRL, b); err != nil {
+				return err
+			}
+		}
+		if plane == "api" {
+			if err := local.WriteBytes(identity.In(filepath.Join(dir, "client")).CRL, b); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }

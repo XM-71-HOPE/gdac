@@ -10,6 +10,7 @@ import (
 	"crypto/x509/pkix"
 	"encoding/pem"
 	"errors"
+	"fmt"
 	"math/big"
 	"net"
 	"os"
@@ -30,7 +31,7 @@ type Files struct {
 }
 
 func In(dir string) Files {
-	return Files{CA: filepath.Join(dir, "ca.pem"), Cert: filepath.Join(dir, "cert.pem"), Key: filepath.Join(dir, "key.pem")}
+	return Files{CA: filepath.Join(dir, "ca.pem"), Cert: filepath.Join(dir, "cert.pem"), Key: filepath.Join(dir, "key.pem"), CRL: filepath.Join(dir, "revoked.der")}
 }
 
 type Authority struct {
@@ -107,7 +108,12 @@ func save(dir string, files Files, root, cert []byte, key ed25519.PrivateKey) er
 	return WriteNew(files.Key, block("PRIVATE KEY", der))
 }
 
-func (a *Authority) Save(dir string) error { return save(dir, In(dir), a.cert.Raw, nil, a.key) }
+func (a *Authority) Save(dir string) error {
+	if err := save(dir, In(dir), a.cert.Raw, nil, a.key); err != nil {
+		return err
+	}
+	return a.initialList(In(dir))
+}
 
 func (a *Authority) Issue(dir, name string, hosts ...string) (Files, error) {
 	files := In(dir)
@@ -137,7 +143,10 @@ func (a *Authority) Issue(dir, name string, hosts ...string) (Files, error) {
 	if err != nil {
 		return files, err
 	}
-	return files, save(dir, files, a.cert.Raw, der, key)
+	if err := save(dir, files, a.cert.Raw, der, key); err != nil {
+		return files, err
+	}
+	return files, a.initialList(files)
 }
 
 // TLS returns a mutually authenticated config. The caller must additionally
@@ -175,7 +184,7 @@ func (f Files) TLS() (*tls.Config, error) {
 			}
 			for _, r := range crl.RevokedCertificateEntries {
 				if r.SerialNumber.Cmp(c.PeerCertificates[0].SerialNumber) == 0 {
-					return errors.New("revoked certificate")
+					return fmt.Errorf("revoked certificate for %q", c.PeerCertificates[0].Subject.CommonName)
 				}
 			}
 			return nil
