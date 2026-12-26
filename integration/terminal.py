@@ -123,6 +123,8 @@ start = "python -c 'import sys; assert sys.prefix != sys.base_prefix' && echo ve
             # the actual card before checking that this job fits its budget.
             expect(master, b"simulated")
             os.write(master, b"\t")
+            expect(master, b"LOCAL TEMPLATES")
+            os.write(master, b"\t")
             expect(master, b"[1 Jobs")
             cli("import", env_dir, "envs/python@1.0.0")
             assert cli("templates").strip() == "@smoke"
@@ -222,7 +224,57 @@ start = "python -c 'import sys; assert sys.prefix != sys.base_prefix' && echo ve
             assert json.loads(cli("--json", "status", "waiting"))["spec"]["can_preempt"] is False
             os.write(master, b"hq")
             assert dashboard.wait(timeout=5) == 0
-        print("Passed PTY, template submission, dry run, private venv and output verification")
+        # This editor needs cooked terminal input. Its read must not race
+        # the dashboard, and an invalid intermediate save must be editable.
+        editor = work / "test editor"
+        editor.write_text("""import sys, termios
+from pathlib import Path
+assert termios.tcgetattr(0)[3] & termios.ICANON
+path = Path(sys.argv[1])
+text = path.read_text()
+assert '# GDAC job' in text
+mode = input('Editor input > ')
+if mode == 'invalid':
+    text = text.replace('name = ""', 'name = "from-editor"')
+elif mode == 'fix':
+    assert 'from-editor' in text
+    text = text.replace('start = ""', 'start = "exit 1"').replace('vram = "8 GiB"', 'vram = "32 GiB"')
+elif mode == 'edit':
+    text = text.replace('priority = 0', 'priority = 17')
+else:
+    raise SystemExit(2)
+path.write_text(text)
+""")
+        with process([BIN / "gdac", "tui"], stdin=slave, stdout=slave, stderr=slave,
+                     env=dict(env, GDAC_EDITOR=f'python3 "{editor}"')) as dashboard:
+            expect(master, b"waiting")
+            os.write(master, b"n")
+            expect(master, b"Editor input > ")
+            os.write(master, b"invalid\r")
+            expect(master, b"commands.start is required")
+            os.write(master, b"e")
+            expect(master, b"Editor input > ")
+            os.write(master, b"fix\r")
+            expect(master, b"Job preview")
+            os.write(master, b"ttraining\r")
+            expect(master, b"Saved @training")
+            assert len(json.loads(cli("--json", "status"))["jobs"]) == 2
+            os.write(master, b":template edit training\r")
+            expect(master, b"Editor input > ")
+            os.write(master, b"edit\r")
+            expect(master, b"Saved @training")
+            assert 'priority = 17' in cli("template", "show", "training")
+            os.write(master, b"4")
+            expect(master, b"LOCAL TEMPLATES")
+            os.write(master, b"j\r")
+            expect(master, b"Job preview")
+            os.write(master, b"s")
+            expect(master, b"accepted")
+            assert json.loads(cli("--json", "status", "from-editor"))["priority"] == 17
+            os.write(master, b"q")
+            assert dashboard.wait(timeout=5) == 0
+            assert termios.tcgetattr(slave) == before
+        print("Passed PTY, editor handoff, template submission, dry run, private venv and output verification")
 
 
 if __name__ == "__main__":

@@ -1,0 +1,39 @@
+# GDAC job · Saving this draft does not start a job.
+# A job needs a name, a start command, host RAM and VRAM per GPU.
+
+# Names are unique among open jobs. Closed names can be reused.
+name = ""
+priority = 0        # Higher runs first. Ties follow queue order.
+
+# Optional settings belong above the first [table].
+# can_preempt = true           # May interrupt lower-priority jobs.
+# preemptible = true           # Requires both interrupt and resume below.
+# require = ["train:success"]  # Also accepts :start or :closed (default).
+# when = ["server:running"]    # Checked only at first start.
+# auto_transfer = false        # Enables copying missing inputs when true.
+# environment = "envs/train@1.0.0"  # Native by default.
+
+[commands]
+# Runs via /bin/sh -c in /job on the selected node, outside your project directory.
+# inputs/ is read-only. outputs/ persists across attempts. tmp/ is per attempt.
+# Example: start = "echo hello > outputs/result"
+start = ""
+
+# Optional hooks. Interrupt returns after a checkpoint is safe to resume.
+# interrupt = "bash inputs/code/interrupt.sh"
+# resume = "bash inputs/code/resume.sh"
+# finalize = "bash inputs/code/upload.sh"       # After successful execution.
+# on_failure = "bash inputs/code/report.sh"     # After execution failure.
+
+[requires]
+ram = "8 GiB"       # Total host memory for this job.
+
+[requires.gpu]
+count = 1           # Number of GPUs on a single node, or "all".
+vram = "8 GiB"      # Memory per GPU.
+# exclusive = "gpu" # "none" (default), "gpu" or "node".
+
+# The alias on the left becomes a directory under inputs/.
+# [requires.package]
+# code = { name = "projects/train", version = "1.0.0" }
+# data = { name = "datasets/books", version = "1.4.0" }

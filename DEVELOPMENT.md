@@ -215,6 +215,25 @@ explicit client directory while the environment points elsewhere.
 confirmation, output limits, Unicode wrapping, and returning to each tab.
 Destructive confirmation tests inspect pending arguments without execution.
 
+At 38 columns the PTY test hands the terminal to a test editor that reads
+a line in canonical mode. It saves an invalid draft, repairs it in the
+same session, saves a template and runs `:template edit training`.
+It checks that the queue stays unchanged until submission from Templates
+and verifies the resulting priority and terminal restoration. A separate
+CLI PTY run with `vi -u NONE -i NONE -n` created a commented local template
+without contacting a server. A separate loopback run with a 1 GiB
+virtual card used the same editor from `:new`, saved a queued job by
+name, recovered a duplicate-name submission as a local template and
+submitted an edited copy through the CLI. Both queued jobs retained
+their intended priority.
+
+`TestJobEditorAndTemplates`, `TestDefaultEditor`, `TestTemplateWriteBoundary`
+and `TestFailedSubmissionKeepsDraft` cover offline edits, editor arguments,
+failed writes, stale content and source preservation. `TestDashboardEditorFlow`,
+`TestDashboardDraftLayout`, `TestJobMenuReuse` and `TestReusedJobPreservesSpec`
+exercise editor dispatch, previews from 24 to 141 columns, request reuse,
+closed jobs, multiline commands and exact priority values.
+
 `TestNodePolicyRestart` verifies persistent node edits on a virtual device.
 `TestDashboardNodeRoles` checks that a worker edit carries its session and
 revision, and that the voting-only leader has no compute settings. A separate

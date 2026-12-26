@@ -292,12 +292,15 @@ func (d *dashboard) message(width int) string {
 func (d *dashboard) heading(width, index, total int) []string {
 	if width < narrowWidth {
 		tabs := ""
-		titles := []string{"1 Jobs", "2 Nodes", "3 GPU"}
-		if width == 23 {
-			titles[1] = "2 Node"
+		titles := []string{"1 Jobs", "2 Nodes", "3 Overview", "4 Templates"}
+		if width < 42 {
+			titles = []string{"1 Jobs", "2 Nodes", "3 GPU", "4 Tpl"}
 		}
-		if width >= 29 {
-			titles[2] = "3 Overview"
+		if width < 31 {
+			titles = []string{"1 Jobs", "2 Node", "3 G", "4T"}
+		}
+		if width < 25 {
+			titles = []string{"1 Jobs", "2 Node", "3", "4T"}
 		}
 		spaces := width
 		for id, title := range titles {
@@ -317,7 +320,17 @@ func (d *dashboard) heading(width, index, total int) []string {
 		return []string{tabs, d.paint(style, cell(status, width))}
 	}
 	header := d.paint(teal, "  GDAC   ")
-	for id, label := range []string{"1 Jobs", "2 Nodes", "3 Overview"} {
+	slots := 9
+	labels := []string{"1 Jobs", "2 Nodes", "3 Overview", "4 Templates"}
+	if width < 59 {
+		labels[3] = "4 Tpl"
+	}
+	gap := "  "
+	if width < 53 {
+		gap = ""
+	}
+	for id, label := range labels {
+		slots += len(label) + 2 + len(gap)
 		if dashboardTab(id) == d.tab {
 			if d.color {
 				header += d.paint(activeTab, " "+label+" ")
@@ -327,9 +340,8 @@ func (d *dashboard) heading(width, index, total int) []string {
 		} else {
 			header += d.paint(dim, " "+label+" ")
 		}
-		header += "  "
+		header += gap
 	}
-	// The three tab slots, their gutters and the brand occupy 44 columns.
 	leader := d.view.Leader
 	if leader == "" {
 		leader = "electing"
@@ -345,18 +357,18 @@ func (d *dashboard) heading(width, index, total int) []string {
 		style, info = coral, "  Disconnected · last snapshot    "+d.offline
 	}
 	if d.tab == overviewTab && width >= 93 {
-		const size = 49
-		status := "Scheduler  " + cell(leader, 17) + "  Term " + cell(fmt.Sprint(d.view.Term), 7) + "   1s  "
+		size := min(49, width-slots)
+		status := "Scheduler  " + cell(leader, size-30) + "  Term " + cell(fmt.Sprint(d.view.Term), 7) + "   1s"
 		if d.offline != "" {
 			status = "Disconnected · last snapshot"
 		}
-		return []string{header + strings.Repeat(" ", width-44-size) + d.paint(style, cell(status, size))}
+		return []string{header + strings.Repeat(" ", width-slots-size) + d.paint(style, cell(status, size))}
 	}
 	tail := ""
-	if total > 0 && width >= 64 && d.tab != overviewTab {
+	if total > 0 && width >= slots+16 && d.tab != overviewTab {
 		tail = "  " + rightCell(fmt.Sprint(index), 5) + " / " + cell(fmt.Sprint(total), 6)
 	}
-	header += d.paint(dim, strings.Repeat(" ", width-44-len(tail))+tail)
+	header += d.paint(dim, strings.Repeat(" ", width-slots-len(tail))+tail)
 	return []string{header, d.paint(style, cell(info, width))}
 }
 
@@ -369,6 +381,8 @@ func (d *dashboard) frame(width, height int) string {
 	switch {
 	case d.currentLog() != nil:
 		lines = d.logRows(width, height)
+	case d.tab == templatesTab:
+		lines = d.templateRows(width, height)
 	case d.tab == overviewTab:
 		lines = d.overview(width, height)
 	default:
@@ -379,6 +393,9 @@ func (d *dashboard) frame(width, height int) string {
 	}
 	if d.command != nil && !d.command.hidden {
 		d.drawCommand(lines, width)
+	}
+	if d.draft != nil {
+		d.drawDraft(lines, width)
 	}
 	return strings.Join(lines, "\r\n")
 }
@@ -451,7 +468,7 @@ func (d *dashboard) listRows(width, height int) []string {
 			case i+d.top < len(ids):
 				row = d.listRow(ids[i+d.top], left, width)
 			case i == 0:
-				empty := "  No jobs yet. Press s to submit."
+				empty := "  No jobs yet. Press n to create one."
 				if d.tab == nodesTab {
 					empty = "  No nodes available."
 				} else if d.filter != "" {
@@ -513,7 +530,7 @@ func (d *dashboard) listRows(width, height int) []string {
 		case d.tab == nodesTab:
 			line("", " Enter actions  1 jobs")
 		default:
-			line("", " Enter actions  s add")
+			line("", " Enter menu  n new")
 		}
 		return lines
 	}
@@ -541,10 +558,10 @@ func (d *dashboard) listRows(width, height int) []string {
 	case d.tab == nodesTab:
 		line("", "  Enter actions  l or → inspect node")
 	default:
-		if width >= 67 {
-			line("", "  Enter actions  s submit  p pause  r resume  c cancel  + priority")
+		if width >= 73 {
+			line("", "  Enter actions  n new  s submit  p pause  r resume  c cancel  + priority")
 		} else {
-			line("", "  Enter actions  s add  + priority  / filter")
+			line("", "  Enter menu  n new  s add  + priority  / filter")
 		}
 	}
 	return lines

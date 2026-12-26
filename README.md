@@ -194,7 +194,7 @@ snapshot. The dashboard never schedules work locally.
 
 | Key | Action |
 | --- | --- |
-| 1 / 2 / 3 | Open Jobs, Nodes or Overview |
+| 1 / 2 / 3 / 4 | Open Jobs, Nodes, Overview or Templates |
 | Tab / Shift+Tab | Cycle through the views |
 | o | Open Overview or return to the last list |
 | g / n / a | In desktop Overview, focus GPUs, Nodes or Allocations |
@@ -208,7 +208,8 @@ snapshot. The dashboard never schedules work locally.
 | : | Open the GDAC command line or return to a command running in the background |
 | v | Toggle the detail summary and JSON. The JSON can include full commands and environment settings |
 | / | Edit the current job name or ID filter. Ctrl+U then Enter clears it |
-| s | Submit a TOML path or @template |
+| n | In Jobs, open a new job in your editor. In Templates, create a named template |
+| s | In Jobs, submit a TOML path or @template. In a job preview, submit the displayed draft |
 | p / r | Pause or resume the selected job |
 | + | Enter a new priority, including min or max |
 | c | Request cancellation after typing yes |
@@ -219,6 +220,49 @@ In a text field, use ← and → to move by character, Home and End to jump,
 Backspace and Delete to erase on either side, and Ctrl+U to clear the field.
 Ctrl+A and Ctrl+E also jump to the start and end. Enter applies the edit.
 Esc discards it and keeps the previous value.
+
+### Create a job in your editor
+
+Press `n` in Jobs, type `:new` in the dashboard, or run `gdac new` from
+your shell. GDAC opens a private copy of the [annotated job file](cmd/gdac/job.toml)
+in the editor on the machine running the client. For SSH this is the host
+where you started GDAC. The first nonempty setting wins, in order of
+`GDAC_EDITOR`, `VISUAL`, `EDITOR`, then `vi`. Quoted arguments work without shell
+expansion. Graphical editors need a wait flag, for example
+`export GDAC_EDITOR="code --wait"`.
+
+Fill in `name` and `start` and adjust the resource requests. The starter
+requests one GPU with 8 GiB of VRAM and 8 GiB of host RAM. Its example
+commands are comments. Save the file and exit the editor to validate the
+draft locally. The preview shows parsed fields. Node availability and
+network-wide name checks still depend on the server.
+
+| Key | Job preview |
+| --- | --- |
+| e | Reopen the draft, including edits that failed validation |
+| s | Submit this job |
+| t | Save as a new local template without submitting |
+| Esc | Discard the draft in the dashboard |
+
+At the standalone CLI prompt, press Enter after each response. Use
+`q` to discard. Keep your editor open until you have saved the file.
+A nonzero editor exit rejects that edit. If submission fails, you can
+still save a template. Check the job list after a lost connection before
+submitting an edited copy.
+
+```sh
+gdac new
+gdac new examples/job.toml
+gdac new @train
+gdac new --from 8e66baf5
+```
+
+A file or template supplies a starting copy. Edits to this copy leave
+the source intact. From **Job actions**, **Run again** opens a preview,
+**Duplicate and edit** opens the editor, and **Save as template** stores
+the definition locally. Reusing a job preserves the current priority
+and resolved dependency IDs. It starts a fresh job with its own outputs.
+Choose another name if the original is still open.
 
 ### Run CLI commands in the dashboard
 
@@ -509,8 +553,33 @@ unchanged device and input bindings on resume.
 
 ## Reuse a job and follow its progress
 
-Keep a TOML file in the client directory under `templates/train.toml`.
-Use `gdac templates` to list local definitions. Run `gdac check @train`,
+Templates are local TOML files in the client directory, for example
+`$GDAC_HOME/templates/train.toml` when `GDAC_HOME` is set. The default
+directory is `$GDAC_ROOT/client/templates`. Local template operations
+can run without a daemon. Saving a job by ID needs a connection.
+
+```sh
+gdac template new train
+gdac template edit train
+gdac templates
+gdac template show train
+gdac template copy train baseline
+gdac template save 8e66baf5 historical
+gdac template remove baseline
+```
+
+In **4 Templates**, press `n` to create, `e` to edit the selected file,
+`y` to copy, `d` to remove with confirmation, or `r` to refresh.
+Enter opens a job preview. Pressing `e` **inside the preview** edits
+only that job draft. The dashboard also accepts `:new @train` and
+`:template edit train` using the current client directory.
+
+A template edit saves the validated TOML on clean editor exit, including
+your comments and formatting. It never submits a job. A new template
+cannot replace an existing one. GDAC checks for intervening edits
+before changing a template. The size limit is 256 KiB.
+
+Run `gdac check @train`,
 then `gdac submit @train` or enter `@train` at the dashboard submission prompt.
 Each submission snapshots a new job. Supply a stable `--request-id` before
 the command when retrying an uncertain request.

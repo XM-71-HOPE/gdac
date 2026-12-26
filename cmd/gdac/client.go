@@ -102,7 +102,7 @@ func (o *commonOptions) parseFlags(args []string, out io.Writer) ([]string, erro
 	return flags.Args(), nil
 }
 
-func (o commonOptions) remote(ctx context.Context, args []string, out io.Writer) error {
+func (o commonOptions) remote(ctx context.Context, args []string, in io.Reader, out io.Writer) error {
 	args, err := o.parseFlags(args, out)
 	if err != nil {
 		return err
@@ -113,6 +113,15 @@ func (o commonOptions) remote(ctx context.Context, args []string, out io.Writer)
 	if o.fromTUI && args[0] == "tui" {
 		return errors.New("already in the dashboard")
 	}
+	switch args[0] {
+	case "templates":
+		if len(args) != 1 {
+			return errors.New("usage: gdac templates")
+		}
+		return listTemplates(o.dir, o.json, out)
+	case "new", "template":
+		return o.author(ctx, args, in, out)
+	}
 	c, err := api.Open(o.dir)
 	if err != nil {
 		return err
@@ -122,11 +131,6 @@ func (o commonOptions) remote(ctx context.Context, args []string, out io.Writer)
 		return nodePolicy(ctx, c, o, args, out)
 	case "gc", "link", "import", "transfer", "verify", "unlink", "pin", "allow-auto", "storage", "prune":
 		return storage(ctx, c, o.node, args, out)
-	case "templates":
-		if len(args) != 1 {
-			return errors.New("usage: gdac templates")
-		}
-		return listTemplates(o.dir, o.json, out)
 	case "network", "remove":
 		var nodes map[string]cluster.Participant
 		if args[0] == "network" {
@@ -318,6 +322,10 @@ func (o commonOptions) remote(ctx context.Context, args []string, out io.Writer)
 	default:
 		return fmt.Errorf("unknown command %q. See gdac help", args[0])
 	}
+	return o.action(ctx, c, a, out)
+}
+
+func (o commonOptions) action(ctx context.Context, c *api.Client, a control.Action, out io.Writer) error {
 	var j control.Job
 	if err := c.Call(ctx, o.node, "/v1/actions", a, &j); err != nil {
 		return fmt.Errorf("%w (request ID %s)", err, o.request)

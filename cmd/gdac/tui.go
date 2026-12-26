@@ -45,6 +45,7 @@ const (
 	jobsTab dashboardTab = iota
 	nodesTab
 	overviewTab
+	templatesTab
 	tabCount
 )
 
@@ -58,7 +59,10 @@ type dashboard struct {
 	view          api.Status
 	tab, previous dashboardTab
 	listCursor
-	cursors      [2]listCursor
+	cursors      [tabCount]listCursor
+	templates    []string
+	templateInfo map[string]templateSummary
+	draft        *draftView
 	overviewTop  int
 	panels       overviewPanels
 	menu         *actionMenu
@@ -133,6 +137,9 @@ func (d *dashboard) nodeIDs() []string {
 }
 
 func (d *dashboard) ids() []string {
+	if d.tab == templatesTab {
+		return d.templates
+	}
 	if d.tab == nodesTab {
 		return d.nodeIDs()
 	}
@@ -199,13 +206,20 @@ func (d *dashboard) switchTab(tab dashboardTab) {
 	d.scroll = 0
 	if tab != overviewTab {
 		d.listCursor = d.cursors[tab]
-		d.move(0)
+		if tab == templatesTab {
+			d.reloadTemplates()
+		} else {
+			d.move(0)
+		}
 	}
 }
 
 func (d *dashboard) input(k rune) (*control.Action, bool) {
 	if k == 3 {
 		return nil, true
+	}
+	if d.draft != nil {
+		return d.draftInput(k), false
 	}
 	if d.command != nil && !d.command.hidden {
 		d.commandInput(k)
@@ -277,7 +291,7 @@ func (d *dashboard) input(k rune) (*control.Action, bool) {
 	case keyBackTab:
 		d.switchTab((d.tab + tabCount - 1) % tabCount)
 		return nil, false
-	case '1', '2', '3':
+	case '1', '2', '3', '4':
 		d.switchTab(dashboardTab(k - '1'))
 		return nil, false
 	case 'o':
@@ -285,6 +299,16 @@ func (d *dashboard) input(k rune) (*control.Action, bool) {
 			d.switchTab(d.previous)
 		} else {
 			d.switchTab(overviewTab)
+		}
+		return nil, false
+	}
+	if d.tab == templatesTab {
+		d.templateInput(k)
+		return nil, false
+	}
+	if d.tab == jobsTab && k == 'n' {
+		if err := d.openEditor("new"); err != nil {
+			d.notice = err.Error()
 		}
 		return nil, false
 	}
@@ -442,11 +466,20 @@ func tui(c *api.Client, node, home string, out io.Writer, start dashboardTab) er
 	defer fmt.Fprint(out, "\x1b[?25h\x1b[?1049l")
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
 	defer cancel()
-	keys := make(chan rune, 16)
+	// Request a single key at a time. Editor launches originate from that
+	// key, so there is no background read competing with the child.
+	keys := make(chan rune, 1)
+	readNext := make(chan struct{}, 1)
+	reading := false
+	reader := bufio.NewReader(os.Stdin)
 	go func() {
 		defer close(keys)
-		reader := bufio.NewReader(os.Stdin)
 		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-readNext:
+			}
 			k, err := terminalKey(reader, fd)
 			if err != nil {
 				return
@@ -466,7 +499,11 @@ func tui(c *api.Client, node, home string, out io.Writer, start dashboardTab) er
 	views := make(chan update, 1)
 	logs := make(chan logReply, 1)
 	var stopLog context.CancelFunc
-	notifications := make(chan string, 1)
+	type notification struct {
+		message string
+		failed  bool
+	}
+	notifications := make(chan notification, 1)
 	results := make(chan commandResult, 1)
 	d := dashboard{tab: start, home: home, offline: "connecting", color: os.Getenv("NO_COLOR") == ""}
 	ticker := time.NewTicker(time.Second)
@@ -501,6 +538,15 @@ func tui(c *api.Client, node, home string, out io.Writer, start dashboardTab) er
 	}
 	refresh()
 	for {
+		if d.draft != nil && d.draft.wantEdit {
+			reader.Reset(os.Stdin)
+			if err := d.runEditor(ctx, fd, prev, out); err != nil {
+				return err
+			}
+			screen = terminalScreen{}
+			noticeUntil = time.Now().Add(6 * time.Second)
+			refresh()
+		}
 		if b := d.command; b != nil && b.pending != nil {
 			args := b.pending
 			b.pending = nil
@@ -521,6 +567,10 @@ func tui(c *api.Client, node, home string, out io.Writer, start dashboardTab) er
 		if err := screen.draw(out, d.frame(w, h), w, h); err != nil {
 			return err
 		}
+		if !reading {
+			readNext <- struct{}{}
+			reading = true
+		}
 		select {
 		case <-ctx.Done():
 			return nil
@@ -528,6 +578,9 @@ func tui(c *api.Client, node, home string, out io.Writer, start dashboardTab) er
 			screen = terminalScreen{}
 		case result := <-results:
 			d.command.running, d.command.result = false, &result
+			if d.tab == templatesTab {
+				d.reloadTemplates()
+			}
 			refresh()
 		case reply := <-logs:
 			if view := d.currentLog(); view == reply.view {
@@ -559,10 +612,21 @@ func tui(c *api.Client, node, home string, out io.Writer, start dashboardTab) er
 			}
 		case msg := <-notifications:
 			d.busy = false
-			d.notice = msg
+			d.notice = msg.message
+			if b := d.draft; b != nil && b.sending {
+				if msg.failed {
+					b.sending = false
+					b.problem = msg.message
+				} else {
+					d.draft = nil
+					d.menu = nil
+					d.switchTab(jobsTab)
+				}
+			}
 			noticeUntil = time.Now().Add(6 * time.Second)
 			refresh()
 		case k, ok := <-keys:
+			reading = false
 			oldNotice := d.notice
 			a, quit := d.input(k)
 			if d.notice != oldNotice {
@@ -577,18 +641,18 @@ func tui(c *api.Client, node, home string, out io.Writer, start dashboardTab) er
 				go func() {
 					if a.Node != nil {
 						if err := c.Call(ctx, node, "/v1/actions", a, &struct{}{}); err != nil {
-							notifications <- err.Error()
+							notifications <- notification{err.Error(), true}
 						} else {
-							notifications <- "Saved settings for " + a.Node.ID
+							notifications <- notification{message: "Saved settings for " + a.Node.ID}
 						}
 						return
 					}
 					var j control.Job
 					if err := c.Call(ctx, node, "/v1/actions", a, &j); err != nil {
-						notifications <- err.Error()
+						notifications <- notification{err.Error(), true}
 						return
 					}
-					notifications <- cell(a.Kind, 9) + "accepted   " + j.ID
+					notifications <- notification{message: cell(a.Kind, 9) + "accepted   " + j.ID}
 				}()
 			}
 		}

@@ -23,22 +23,28 @@ const (
 	viewLogs
 	retryPrep
 	retryCancel
+	runAgain
+	duplicateJob
+	saveJobTemplate
 )
 
 // The row describes the setting or outcome. Input syntax belongs to the
 // editor, and the footer describes what the keys do.
 var jobOptions = [...]struct{ section, label, key, summary, detail string }{
-	editPriority: {"Scheduling", "Priority", "+", "Higher values take precedence", "Ties follow the original queue order."},
-	editPreempt:  {"", "Can preempt", "", "May interrupt lower-priority jobs", "GDAC looks for free resources before interrupting another job."},
-	editYield:    {"", "Preemptible", "", "May yield to higher-priority jobs", "This setting only affects future interruptions."},
-	pauseJob:     {"Lifecycle", "Pause", "p", "The job waits until you resume it", "The job keeps its place in the queue but releases its resources."},
-	resumeJob:    {"", "Resume", "r", "The job rejoins the queue", "The job competes for resources at its current priority."},
-	cancelJob:    {"", "Cancel", "c", "Cancellation cannot be undone", "A canceled job cannot resume."},
-	forceStop:    {"", "Force stop", "", "GDAC skips the interrupt script", "Unsaved work may be lost."},
-	renameJob:    {"Management", "Rename", "", "The job ID stays the same", "Existing dependencies still refer to this job."},
-	viewLogs:     {"", "View logs", "", "Command output by attempt", "Logs open on the latest attempt's main command."},
-	retryPrep:    {"", "Retry preparation", "", "Nodes can retry failed setup", "Nodes where setup failed become eligible again."},
-	retryCancel:  {"", "Retry cancel", "", "The interrupt script runs again", "Some files may have changed."},
+	editPriority:    {"Scheduling", "Priority", "+", "Higher values take precedence", "Ties follow the original queue order."},
+	editPreempt:     {"", "Can preempt", "", "May interrupt lower-priority jobs", "GDAC looks for free resources before interrupting another job."},
+	editYield:       {"", "Preemptible", "", "May yield to higher-priority jobs", "This setting only affects future interruptions."},
+	pauseJob:        {"Lifecycle", "Pause", "p", "The job waits until you resume it", "The job keeps its place in the queue but releases its resources."},
+	resumeJob:       {"", "Resume", "r", "The job rejoins the queue", "The job competes for resources at its current priority."},
+	cancelJob:       {"", "Cancel", "c", "Cancellation cannot be undone", "A canceled job cannot resume."},
+	forceStop:       {"", "Force stop", "", "GDAC skips the interrupt script", "Unsaved work may be lost."},
+	renameJob:       {"Management", "Rename", "", "The job ID stays the same", "Existing dependencies still refer to this job."},
+	viewLogs:        {"", "View logs", "", "Command output by attempt", "Logs open on the latest attempt's main command."},
+	retryPrep:       {"", "Retry preparation", "", "Nodes can retry failed setup", "Nodes where setup failed become eligible again."},
+	retryCancel:     {"", "Retry cancel", "", "The interrupt script runs again", "Some files may have changed."},
+	runAgain:        {"Reuse", "Run again", "", "Preview a new job with these settings", "Commands start from the beginning. Use a unique name for each open job."},
+	duplicateJob:    {"", "Duplicate and edit", "", "An editable copy of this job", "Changes apply only to the new draft."},
+	saveJobTemplate: {"", "Save as template", "", "A local copy of this job definition", "The template includes the current priority and bound dependencies."},
 }
 
 // Pin the full ID. Sorting, renaming and filtering can all change which
@@ -76,6 +82,9 @@ func (d *dashboard) openActions() {
 func (d *dashboard) disabled(j *control.Job, option actionKey) string {
 	if j == nil {
 		return "Job no longer available"
+	}
+	if option == runAgain || option == duplicateJob || option == saveJobTemplate {
+		return ""
 	}
 	if d.offline != "" {
 		return "Disconnected"
@@ -236,6 +245,19 @@ func (d *dashboard) chooseAction() *control.Action {
 	}
 	a := &control.Action{Job: m.id, RequestID: config.ID()}
 	switch m.selected {
+	case runAgain, duplicateJob, saveJobTemplate:
+		data, err := jobTOML(j)
+		if err != nil {
+			m.err = err.Error()
+			return nil
+		}
+		b := &draftView{jobDraft: &jobDraft{wantEdit: m.selected == duplicateJob}}
+		b.load(data)
+		if m.selected == saveJobTemplate {
+			b.prompt = "save"
+		}
+		d.draft = b
+		return nil
 	case viewLogs:
 		m.openLogs(j)
 		return nil
@@ -325,7 +347,7 @@ func (d *dashboard) overlayActions(lines []string, width int) {
 		maxWidth, render = 72, d.nodeActionPanel
 	}
 	w := min(maxWidth, max(23, width*9/10))
-	panel := render(w, len(lines)-2)
+	panel := render(w, max(10, len(lines)-4))
 	d.overlayPanel(lines, panel, width, w)
 }
 

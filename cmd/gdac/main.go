@@ -31,7 +31,10 @@ Usage: gdac [--dir CLIENT_DIR] [--node NODE] [--json] <command> [options]
   remove  Retire NODE without deleting its files
   leave   Retire this local node [--dir NODE_DIR]
   revoke  Revoke a node in the offline deployment (--dir DIR NODE)
+  new     Edit and preview a new job [FILE | @TEMPLATE | --from JOB]
+          Editor order: GDAC_EDITOR, VISUAL, EDITOR, vi
   templates   List local TOML templates
+  template    new|edit|show|remove NAME, copy SOURCE NAME, save JOB NAME
   submit  Submit FILE or @TEMPLATE [--name NAME] [--auto-transfer] [--require JOB:EVENT]
           [--when JOB:running] [--exclusive | --exclusive-node]
   check   Validate a job without submitting or running it
@@ -94,13 +97,13 @@ func (o commonOptions) run(ctx context.Context, args []string, in io.Reader, out
 		if len(args) > 1 && args[1] == "create" {
 			return initialize(args[2:], out)
 		}
-		return o.remote(ctx, args, out)
+		return o.remote(ctx, args, in, out)
 	case "init":
 		return initialize(args[1:], out)
 	case "plan":
 		return o.simulate(ctx, args[1:], in, out)
 	default:
-		return o.remote(ctx, args, out)
+		return o.remote(ctx, args, in, out)
 	}
 }
 

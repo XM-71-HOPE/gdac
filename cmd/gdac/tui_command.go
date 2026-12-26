@@ -16,7 +16,7 @@ import (
 
 // Split arguments without invoking a shell. An empty quoted argument is
 // significant, for example when clearing a node's labels.
-func commandArgs(line string) ([]string, error) {
+func splitWords(line string) ([]string, error) {
 	var args []string
 	var word strings.Builder
 	var quote rune
@@ -57,6 +57,14 @@ func commandArgs(line string) ([]string, error) {
 		return nil, errors.New("unclosed quote")
 	}
 	flush()
+	return args, nil
+}
+
+func commandArgs(line string) ([]string, error) {
+	args, err := splitWords(line)
+	if err != nil {
+		return nil, err
+	}
 	if len(args) > 0 && args[0] == "gdac" {
 		args = args[1:]
 		if len(args) == 0 {
@@ -79,6 +87,10 @@ func commandConfirmation(args []string) string {
 			if rest[0] == "kill" {
 				return "kill"
 			}
+			return "yes"
+		}
+	case "template":
+		if len(rest) == 3 && rest[1] == "remove" {
 			return "yes"
 		}
 	case "leave", "stop", "revoke":
@@ -205,6 +217,14 @@ func (d *dashboard) commandInput(k rune) {
 		}
 		b.index = len(d.historyLines)
 		b.confirm, b.hint, b.answer = "", "", lineEditor{}
+		if editorCommand(args) {
+			if err := d.openEditor(args...); err != nil {
+				b.hint = err.Error()
+			} else {
+				d.command = nil
+			}
+			return
+		}
 		b.pending, b.running = args, true
 	case b.confirm != "":
 		b.hint = ""
