@@ -26,12 +26,18 @@ import (
 )
 
 const (
-	dim       = "38;5;245"
-	teal      = "1;38;5;80"
-	green     = "38;5;114"
-	amber     = "38;5;215"
-	coral     = "38;5;210"
-	highlight = "1;38;5;231;48;5;24"
+	canvas     = "0;38;5;253;48;2;15;20;29"
+	dim        = "38;5;146"
+	edge       = "38;5;60"
+	bright     = "1;38;5;231"
+	activeTab  = "1;38;5;16;48;5;80"
+	columnHead = "1;38;5;152"
+	blue       = "38;5;111"
+	teal       = "1;38;5;80"
+	green      = "38;5;114"
+	amber      = "38;5;215"
+	coral      = "38;5;210"
+	highlight  = "1;38;5;231;48;5;24"
 )
 
 type dashboardTab int
@@ -56,6 +62,7 @@ type dashboard struct {
 	cursors     [2]listCursor
 	overviewTop int
 	history     map[cardKey]samples
+	dispatch    dispatchWindow
 	color       bool
 	details     bool
 	raw         bool
@@ -71,7 +78,7 @@ type dashboard struct {
 	busy        bool
 }
 
-func (d dashboard) paint(code, text string) string {
+func (d *dashboard) paint(code, text string) string {
 	if !d.color || code == "" {
 		return text
 	}
@@ -498,12 +505,14 @@ func tui(c *api.Client, node, home string, out io.Writer, start dashboardTab) er
 			polling = false
 			if u.err != nil {
 				d.offline = u.err.Error()
+				d.dispatch = nil
 			} else {
 				if u.members != nil || !maps.Equal(d.view.Endpoints, u.st.Endpoints) {
 					d.members = u.members
 				}
 				d.recordSamples(u.st)
 				d.view = u.st
+				d.observeDispatch(time.Now())
 				d.offline = ""
 			}
 		case msg := <-notifications:

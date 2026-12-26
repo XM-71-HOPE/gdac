@@ -171,6 +171,15 @@ characters, escaped controls and terminal sizes from 24×12 to 160×36. The
 resource tests use synthetic observations to distinguish physical readings
 from preview peaks, missing samples and virtual capacity.
 
+`TestMultiCardOverview` renders three compute hosts, five heterogeneous
+GPUs, one entry node, four allocations and a queued job from synthetic data.
+It checks the shared column for panel counts and the GiB markers over the
+memory columns on desktop. It checks line widths with and without
+color up to 240 columns. `TestDispatchShareAcrossTime` and
+`TestDispatchWindowBoundary` check shared-card counting, changing capacity,
+unknown attempts, interrupted observation and clipping to the last minute.
+These are client-side tests. No distributed GPU workload is required.
+
 `TestNestedPreemptionT31` launches three actual shell processes on a
 simulated 16 GiB device. A (12 GiB) yields to B (14 GiB) which yields to C
 (4 GiB). The test observes a 14 GiB peak, exactly one interrupt of A and B

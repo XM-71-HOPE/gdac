@@ -6,6 +6,7 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+	"time"
 
 	"gdac/internal/api"
 	"gdac/internal/cluster"
@@ -280,46 +281,46 @@ func TestViewportAndDirtyRows(t *testing.T) {
 func TestResourceOverview(t *testing.T) {
 	d := dashboardFixture()
 	d.input('o')
-	before := checkedRows(t, &d, 96, 24)
+	before := checkedRows(t, &d, 120, 29)
 	for _, field := range []string{"9.0", "24.0", "12.0", "38%"} {
-		if !strings.Contains(before[4], field) {
-			t.Fatalf("missing %s on %s", field, before[4])
+		if !strings.Contains(before[3], field) {
+			t.Fatalf("missing %s on %s", field, before[3])
 		}
 	}
-	if !strings.Contains(before[9], "9%") || !strings.Contains(before[9], "RTX 4090") {
-		t.Fatal(before[9])
+	if !strings.Contains(before[8], "9%") || !strings.Contains(before[7], "RTX 4090") {
+		t.Fatal(before[7:9])
 	}
 	n := d.view.Fleet["box"]
 	n.Hardware.External.VRAM["gpu-a"] = 20 * domain.GiB
 	*n.Hardware.GPUs[0].Utilization = 100
 	d.recordSamples(d.view)
 	key := cardKey{"box", "gpu-a"}
-	if len(d.history[key].trend) != 1 {
+	if len(d.history[key].levels) != 1 {
 		t.Fatal("duplicate sample")
 	}
 	n.SampledAt += 2000
 	d.view.Fleet["box"] = n
 	d.recordSamples(d.view)
-	after := checkedRows(t, &d, 96, 24)
+	after := checkedRows(t, &d, 120, 29)
 	for _, v := range []string{"24.0", "12.0"} {
-		sameColumn(t, before[4], after[4], v)
+		sameColumn(t, before[3], after[3], v)
 	}
-	if !strings.Contains(after[9], "100%") || !strings.Contains(after[9], "▁█") {
-		t.Fatal(after[9])
+	if !strings.Contains(after[8], "100%") || !strings.Contains(after[12], "▄█") {
+		t.Fatal(after[8:13])
 	}
 	n.Hardware.External = scheduler.Usage{}
 	n.Hardware.GPUs[0].Utilization = nil
 	n.Hardware.GPUs[0].Model = "simulated"
 	d.view.Fleet["box"] = n
 	d.recordSamples(d.view)
-	rows := checkedRows(t, &d, 96, 24)
-	if len(d.history) > 0 || strings.Contains(rows[4], "0%") || !strings.Contains(rows[4], "—") || !strings.Contains(rows[4], "12.0") {
-		t.Fatal(rows[4])
+	rows := checkedRows(t, &d, 120, 29)
+	if len(d.history[key].levels) != 1 || !d.history[key].planned || !strings.Contains(rows[7], "Planned VRAM") || !strings.Contains(rows[8], "Utilization") || !strings.Contains(rows[8], "—") || !strings.Contains(rows[3], "—") || !strings.Contains(rows[3], "12.0") {
+		t.Fatal(rows[3])
 	}
 	top := checkedRows(t, &d, 51, 12)
 	d.input(keyEnd)
 	end := checkedRows(t, &d, 51, 12)
-	if d.overviewTop == 0 || top[4] != end[4] || !strings.Contains(end[9], "CQA") || !strings.Contains(end[9], "8.0") {
+	if d.overviewTop == 0 || top[4] != end[4] || !strings.Contains(end[7], "CQA") || !strings.Contains(end[10], "8.0") {
 		t.Fatal(end)
 	}
 }
@@ -328,7 +329,7 @@ func TestPortraitOverview(t *testing.T) {
 	d := dashboardFixture()
 	d.input('3')
 	rows := checkedRows(t, &d, 38, 32)
-	for row, want := range map[int]string{4: "VRAM 9.0", 9: "RTX 4090", 10: "9%", 11: "▁", 12: "12.0"} {
+	for row, want := range map[int]string{4: "9.0", 8: "RTX 4090", 9: "9%", 10: "▁", 11: "12.0", 12: "Dispatch"} {
 		if !strings.Contains(rows[row], want) {
 			t.Errorf("missing %q on %q", want, rows[row])
 		}
@@ -355,5 +356,193 @@ func TestPortraitOverview(t *testing.T) {
 	}
 	if !strings.Contains(checkedRows(t, &d, 24, 12)[9], "Resume+cancel? yes>yes▏") {
 		t.Fatal("missing cancellation warning or typed response")
+	}
+}
+
+func TestDispatchShareAcrossTime(t *testing.T) {
+	d := dashboardFixture()
+	at := time.Unix(100, 0)
+	// Two jobs on one GPU count once for GPU time, twice for byte claims.
+	a := d.view.Jobs["a"]
+	b := d.view.Jobs["b"]
+	b.Attempts = []*control.Attempt{{Node: "box", Main: control.Command{Phase: control.Running}}}
+	b.Allocation = &scheduler.Allocation{RAM: 8 * domain.GiB, VRAM: map[string]domain.Bytes{"gpu-a": 6 * domain.GiB}}
+	d.observeDispatch(at)
+	if metrics, span := d.dispatch.average(); span != 0 || metrics[0].text() != "—" {
+		t.Fatal(metrics, span)
+	}
+	// Idle for the last second, with one extra node of identical capacity.
+	a.Latest().Main.Phase = control.Exited
+	b.Latest().Uncertain = "lost"
+	d.view.Fleet["other"] = d.view.Fleet["box"]
+	d.observeDispatch(at.Add(2 * time.Second))
+	d.observeDispatch(at.Add(3 * time.Second))
+	m, span := d.dispatch.average()
+	if span != 3*time.Second || m[0].text() != "50.0%" || m[1].text() != "37.5%" || m[2].text() != "12.5%" {
+		t.Fatal(m, span)
+	}
+	// A long observation gap cannot be counted as either idle or busy time.
+	d.observeDispatch(at.Add(15 * time.Second))
+	if len(d.dispatch) != 1 {
+		t.Fatal(d.dispatch)
+	}
+}
+
+func TestDispatchWindowBoundary(t *testing.T) {
+	w := dispatchWindow{
+		{at: time.Unix(0, 0), metrics: [3]capacityShare{{1, 1}}},
+		{at: time.Unix(3, 0), metrics: [3]capacityShare{{0, 1}}},
+		{at: time.Unix(62, 0)},
+	}
+	m, span := w.average()
+	if span != time.Minute || m[0].used != 1 || m[0].total != 60 {
+		t.Fatal(m, span)
+	}
+}
+
+// Synthetic telemetry only. This fixture never contacts a daemon or driver.
+func multiCardDashboard() dashboard {
+	const gb = domain.GiB
+	d := dashboard{tab: overviewTab, view: api.Status{Leader: "lab-a", Term: 4,
+		Fleet: control.Fleet{"portal": {}}, Jobs: map[string]*control.Job{},
+		Plan: scheduler.Plan{Nodes: map[string]scheduler.NodePlan{}}},
+		members: map[string]cluster.Participant{"portal": {Phase: cluster.Active}}}
+	type device struct {
+		model              string
+		total, used, claim int
+	}
+	hosts := []struct {
+		id                 string
+		total, used, claim int
+		cards              []device
+	}{
+		{"lab-a", 128, 71, 64, []device{{"GeForce RTX 4090", 24, 21, 22}, {"GeForce RTX 4090", 24, 20, 22}}},
+		{"lab-b", 64, 37, 32, []device{{"RTX 5060 Ti", 16, 12, 14}, {"RTX 4070", 12, 0, 0}}},
+		{"lab-c", 256, 109, 96, []device{{"A100 80GB", 80, 58, 60}}},
+	}
+	for _, h := range hosts {
+		n := scheduler.Node{ID: h.id, RAM: domain.Bytes(h.total) * gb, External: scheduler.Usage{RAM: domain.Bytes(h.used) * gb, VRAM: map[string]domain.Bytes{}}}
+		peak := scheduler.Usage{RAM: domain.Bytes(h.claim) * gb, VRAM: map[string]domain.Bytes{}}
+		for i, c := range h.cards {
+			key := fmt.Sprint(i)
+			n.GPUs = append(n.GPUs, domain.GPU{UUID: key, Model: c.model, VRAM: domain.Bytes(c.total) * gb, Utilization: new(int)})
+			n.External.VRAM[key] = domain.Bytes(c.used) * gb
+			peak.VRAM[key] = domain.Bytes(c.claim) * gb
+		}
+		d.view.Fleet[h.id] = control.Facts{Hardware: n, Progress: map[string]string{}}
+		d.view.Plan.Nodes[h.id] = scheduler.NodePlan{Peak: peak}
+	}
+	job := func(name, node, card, progress string, vram, ram int) {
+		j := &control.Job{ID: name, Spec: domain.Spec{Name: name}, Intent: control.Run}
+		if node != "" {
+			j.Attempts = []*control.Attempt{{Node: node, ID: name, Main: control.Command{Phase: control.Running}}}
+			j.Allocation = &scheduler.Allocation{Attempt: name, VRAM: map[string]domain.Bytes{card: domain.Bytes(vram) * gb}, RAM: domain.Bytes(ram) * gb}
+			d.view.Fleet[node].Progress[name] = progress
+		}
+		d.view.Jobs[name] = j
+	}
+	job("cqa-baseline", "lab-a", "0", "Step 6,840 / 12,000", 22, 32)
+	job("cqa-replica", "lab-a", "1", "Step 6,720 / 12,000", 22, 32)
+	job("image-batch", "lab-b", "0", "84 / 128 images", 14, 32)
+	job("llm-eval", "lab-c", "0", "1,250 / 2,000", 60, 96)
+	job("next-run", "", "", "", 0, 0)
+	start := time.Date(2026, 12, 26, 21, 28, 0, 0, time.Local)
+	for i := 0; i <= 60; i++ {
+		at := start.Add(time.Duration(i) * time.Second)
+		for _, h := range hosts {
+			f := d.view.Fleet[h.id]
+			f.SampledAt = at.UnixMilli()
+			for k, g := range f.Hardware.GPUs {
+				v := 87 + (i*7+k*3)%13
+				switch h.id {
+				case "lab-b":
+					v = 12 + (i*5)%79
+					if k == 1 {
+						v = 0
+					}
+				case "lab-c":
+					v = 52 + (i*3)%40
+				}
+				*g.Utilization = v
+			}
+			d.view.Fleet[h.id] = f
+		}
+		d.recordSamples(d.view)
+		d.observeDispatch(at)
+	}
+	return d
+}
+
+func TestMultiCardOverview(t *testing.T) {
+	d := multiCardDashboard()
+	for _, width := range []int{24, 38, 51, 77, 78, 80, 92, 93, 94, 96, 110, 120, 160, 240} {
+		for _, color := range []bool{true, false} {
+			d.color = color
+			rows := checkedRows(t, &d, width, 29)
+			if width == 120 {
+				for row, value := range map[int]string{
+					2: "80.0%", 3: "156.0", 4: "448.0", 7: "HISTORY", 8: "GeForce RTX 4090", 10: "RTX 5060 Ti", 12: "A100 80GB",
+					19: "portal", 26: "llm-eval",
+				} {
+					if !strings.Contains(rows[row], value) {
+						t.Errorf("row %d missing %q: %s", row, value, rows[row])
+					}
+				}
+			}
+			if width >= 78 {
+				checkOverviewColumns(t, rows)
+			}
+		}
+	}
+}
+
+func checkOverviewColumns(t *testing.T, rows []string) {
+	t.Helper()
+	// Narrow desktops put scheduler details on their own line.
+	if !strings.Contains(rows[1], "Dispatch") {
+		rows = rows[1:]
+	}
+	sameColumn(t, rows[15], rows[22], "STATE")
+	sameColumn(t, rows[7], rows[22], "VRAM")
+	for _, word := range []string{"TOTAL", "PLAN PEAK"} {
+		sameColumn(t, rows[2], rows[7], word)
+		sameColumn(t, rows[7], rows[15], word)
+	}
+	column := func(line, text string) int {
+		prefix, _, found := strings.Cut(line, text)
+		if !found {
+			t.Fatalf("missing %q in %q", text, line)
+		}
+		return uniseg.StringWidth(prefix)
+	}
+	for i, summary := range map[int]string{1: "60s avg", 6: "5 cards", 14: "3 ready", 21: "4 running   1 queued"} {
+		if column(rows[i], summary) != column(rows[7], "#") {
+			t.Errorf("summary moved off the second column: %s", rows[i])
+		}
+		left, group, ok := strings.Cut(rows[i], "┬")
+		group, _, closed := strings.Cut(group, "┬")
+		if !ok || !closed || !strings.Contains(group, " GiB ") {
+			t.Fatalf("missing GiB group: %q", rows[i])
+		}
+		l, r, _ := strings.Cut(group, " GiB ")
+		if l != r {
+			t.Errorf("off-center unit: %s", rows[i])
+		}
+		firstTick := uniseg.StringWidth(left)
+		lastTick := firstTick + 1 + uniseg.StringWidth(group)
+		last, gap := "PLAN PEAK", 1
+		if i == 21 {
+			last, gap = " RAM", 2 // Match the separate column, not the tail of VRAM.
+		}
+		if firstTick != column(rows[7], "VRAM")-2 ||
+			lastTick != column(rows[i+1], last)+len(last)+gap {
+			t.Errorf("incorrect GiB span:\n%s\n%s", rows[i], rows[i+1])
+		}
+	}
+	if strings.Contains(rows[15], "RAM LOAD") {
+		sameColumn(t, rows[7], rows[15], "PEAK    ")
+		if column(rows[7], "GPU LOAD HISTORY") != column(rows[15], "RAM LOAD") {
+			t.Errorf("load columns disagree:\n%s\n%s", rows[7], rows[15])
+		}
 	}
 }

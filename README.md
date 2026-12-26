@@ -181,7 +181,17 @@ snapshot. The dashboard never schedules work locally.
 | Esc | Dismiss a prompt |
 | q / Ctrl+C | Quit without stopping the daemon |
 
-Overview sums memory across ready compute nodes in GiB. **Used** is the
+**Dispatch** shows how much of the ready fleet GDAC assigned to running
+jobs over the last 60 seconds. The title shows the observed window while
+the client warms up. GPU time counts each card once even if several jobs
+share it. For example, keeping four of five cards assigned for a minute
+gives 240 assigned GPU-seconds out of 300, or 80%. VRAM and host RAM use
+running jobs' memory claims divided by capacity, weighted by time. Each
+successful poll supplies the state for the next interval. Disconnection
+or a gap over four seconds restarts the estimate. A short job can fall
+between polls.
+
+**Memory** sums capacity across ready compute nodes in GiB. **Used** is the
 hardware observation, including activity outside GDAC. **Plan peak** is a
 scheduler preview that may include future starts and recoveries. The
 allocation list shows each job's claim, including suspended claims that
@@ -190,10 +200,20 @@ cards have budgets without hardware measurements. If any reading is missing,
 the corresponding fleet aggregate is also unknown. Each GPU trend keeps up
 to 60 distinct samples while the client is open.
 
-The minimum terminal size is 24 columns by 12 rows. Below 51 columns the
-monitor stacks GPU metrics vertically. Below 79 columns the inspector
+The desktop overview uses a detailed chart for a single GPU and one row
+per card for multiple GPUs. The ticks around **GiB** mark the memory
+columns. In the GPU and node tables, **VRAM** and **RAM** show observed
+usage. In **Allocations** those columns show each job's claim. **Busy**
+and load history show reported GPU utilization.
+A single simulated device plots the scheduler's planned VRAM
+share instead, labeled **Planned VRAM**. A simulated device in the
+multi-card table has no measured load history.
+
+The minimum terminal size is 24 columns by 12 rows. Overview switches to
+stacked sections below 78 columns or 20 rows. Below 79 columns the inspector
 fills the list area. Column positions depend on terminal width. Set
-`NO_COLOR=1` to disable colors. Force termination remains a CLI command.
+`NO_COLOR=1` to keep the terminal's own colors and background. Force
+termination remains a CLI command.
 
 ## Deploy multiple nodes
 

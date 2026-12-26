@@ -142,7 +142,7 @@ start = "python -c 'import sys; assert sys.prefix != sys.base_prefix' && echo ve
         with process([BIN / "gdac", "tui", "--overview"], stdin=slave, stdout=slave,
                      stderr=slave, env=env) as dashboard:
             expect(master, b"simulated")
-            for height, width, marker in [(24, 96, b"PLAN PEAK"), (32, 38, b"Trend")]:
+            for height, width, marker in [(24, 96, b"PLAN PEAK"), (32, 38, b"Plan %")]:
                 fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", height, width, 0, 0))
                 dashboard.send_signal(signal.SIGWINCH)
                 expect(master, marker)

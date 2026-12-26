@@ -39,6 +39,31 @@ func (s *terminalScreen) draw(out io.Writer, frame string, width, height int) er
 	return nil
 }
 
+// Alignment refers to terminal cells, never bytes or ANSI sequence lengths.
+func rightCell(value string, size int) string {
+	value = strings.TrimRight(cell(value, size), " ")
+	return strings.Repeat(" ", size-uniseg.StringWidth(value)) + value
+}
+
+func centered(value string, size int) string {
+	value = strings.TrimRight(cell(value, size), " ")
+	return cell(strings.Repeat(" ", (size-uniseg.StringWidth(value))/2)+value, size)
+}
+
+// Color the empty space too, so neither a transparent terminal nor a light
+// theme changes the contrast between a label and its value. Each changed
+// row can be repainted in isolation without styling the caller's shell.
+func (d *dashboard) frame(width, height int) string {
+	output := d.render(width, height)
+	if !d.color {
+		return output
+	}
+	const base = "\x1b[" + canvas + "m"
+	const reset = "\x1b[0m"
+	output = strings.ReplaceAll(output, reset, base)
+	return base + strings.ReplaceAll(output, "\r\n", reset+"\r\n"+base) + reset
+}
+
 func priority(p domain.Priority) string {
 	value, _ := p.MarshalJSON()
 	return strings.Trim(string(value), "\"")
@@ -93,7 +118,7 @@ func inspectorWidth(width int) int {
 // Column sizes depend only on the terminal size. Keep the leading columns
 // anchored when the inspector covers the optional columns on the right.
 func (d *dashboard) listRow(id string, width, full int) string {
-	marker, style := "  ", dim
+	marker, style := "  ", columnHead
 	if id != "" {
 		style = ""
 	}
@@ -110,6 +135,10 @@ func (d *dashboard) listRow(id string, width, full int) string {
 		}
 		b.WriteString(cell(s, n-1) + " ")
 		remaining -= n
+	}
+	number := func(text string, size int) {
+		size = min(size, remaining)
+		column(rightCell(text, size-1), size)
 	}
 	if d.tab == nodesTab {
 		name, role, state, gpus, ram, api := "NODE", "ROLE", "STATE", "GPUs", "HOST RAM", "ENDPOINT"
@@ -132,13 +161,13 @@ func (d *dashboard) listRow(id string, width, full int) string {
 			column(role, 9)
 			column(state, 13)
 			if remaining >= 5 {
-				column(gpus, 6)
+				number(gpus, 6)
 			}
 			if remaining >= 9 {
-				column(ram, 15)
+				number(ram, 15)
 			}
 			if remaining >= 9 {
-				column(api, remaining)
+				column(" "+api, remaining)
 			}
 		}
 	} else {
@@ -158,10 +187,10 @@ func (d *dashboard) listRow(id string, width, full int) string {
 			column(name, min(max(14, min(30, full/5)), leading-27))
 			column(state, 14)
 			if remaining >= 5 {
-				column(rank, 8)
+				number(rank, 8)
 			}
 			if remaining >= 8 {
-				column(node, 16)
+				column(" "+node, 16)
 			}
 			if remaining >= 9 {
 				column(step, remaining)
@@ -323,44 +352,51 @@ func (d *dashboard) heading(width, index, total int) []string {
 		tabs += strings.Repeat(" ", spaces)
 		return []string{tabs, d.paint(style, cell(status, width))}
 	}
-	tab := func(id dashboardTab, title string, count int) string {
-		text := fmt.Sprint(id+1) + " " + cell(title, 10)
-		if id != overviewTab {
-			text = fmt.Sprint(id+1) + " " + cell(title, 6) + cell(fmt.Sprint(count), 4)
+	header := d.paint(teal, "  GDAC   ")
+	for id, label := range []string{"1 Jobs", "2 Nodes", "3 Overview"} {
+		if dashboardTab(id) == d.tab {
+			if d.color {
+				header += d.paint(activeTab, " "+label+" ")
+			} else {
+				header += "[" + label + "]"
+			}
+		} else {
+			header += d.paint(dim, " "+label+" ")
 		}
-		if d.tab == id {
-			return d.paint(teal, "["+text+"]")
-		}
-		return d.paint(dim, " "+text+" ")
+		header += "  "
 	}
-	gap := min(2, (width-50)/2)
-	space := strings.Repeat(" ", gap)
-	header := d.paint(teal, "  GDAC  ") + tab(jobsTab, "Jobs", len(d.view.Jobs)) + space +
-		tab(nodesTab, "Nodes", len(d.nodeIDs())) + space + tab(overviewTab, "Overview", 0)
-	remaining := width - 50 - gap*2
-	position := ""
-	if remaining >= 15 && total > 0 {
-		position = strings.Repeat(" ", remaining-15) + cell(fmt.Sprint(index), 6) + " / " + cell(fmt.Sprint(total), 6)
-	}
-	first := header + d.paint(dim, cell(position, remaining))
+	// The three tab slots, their gutters and the brand occupy 44 columns.
 	leader := d.view.Leader
 	if leader == "" {
 		leader = "electing"
 	}
-	status := "  Scheduler  " + cell(leader, min(24, width-34)) + "  Term " + cell(fmt.Sprint(d.view.Term), 7)
+	info := "  Scheduler  " + cell(leader, min(24, width-34)) + "  Term " + cell(fmt.Sprint(d.view.Term), 7)
 	if width >= 64 {
-		status += "  Refresh 1s"
+		info += "  Refresh 1s"
 	} else {
-		status += "  1s"
+		info += "  1s"
 	}
 	style := dim
 	if d.offline != "" {
-		style, status = coral, "  Disconnected · last snapshot    "+d.offline
+		style, info = coral, "  Disconnected · last snapshot    "+d.offline
 	}
-	return []string{first, d.paint(style, cell(status, width))}
+	if d.tab == overviewTab && width >= 93 {
+		const size = 49
+		status := "Scheduler  " + cell(leader, 17) + "  Term " + cell(fmt.Sprint(d.view.Term), 7) + "   1s  "
+		if d.offline != "" {
+			status = "Disconnected · last snapshot"
+		}
+		return []string{header + strings.Repeat(" ", width-44-size) + d.paint(style, cell(status, size))}
+	}
+	tail := ""
+	if total > 0 && width >= 64 && d.tab != overviewTab {
+		tail = "  " + rightCell(fmt.Sprint(index), 5) + " / " + cell(fmt.Sprint(total), 6)
+	}
+	header += d.paint(dim, strings.Repeat(" ", width-44-len(tail))+tail)
+	return []string{header, d.paint(style, cell(info, width))}
 }
 
-func (d *dashboard) frame(width, height int) string {
+func (d *dashboard) render(width, height int) string {
 	width-- // Leave the wrap column unused, even in a full-width highlight.
 	if width < 23 || height < 12 {
 		return cell("Need 24×12 · q quit", max(1, width))
@@ -391,7 +427,7 @@ func (d *dashboard) frame(width, height int) string {
 		}
 		return strings.Repeat("─", left) + joint + strings.Repeat("─", right)
 	}
-	line(dim, rule("┬"))
+	line(edge, rule("┬"))
 	var panel []string
 	if right > 0 {
 		panel = d.inspector(right, d.page)
@@ -418,13 +454,13 @@ func (d *dashboard) frame(width, height int) string {
 		}
 		if right > 0 {
 			if left > 0 {
-				row += d.paint(dim, "│")
+				row += d.paint(edge, "│")
 			}
 			row += panel[i+1]
 		}
 		lines = append(lines, row)
 	}
-	line(dim, rule("┴"))
+	line(edge, rule("┴"))
 	if !compact {
 		a, b := d.summary(width)
 		line(teal, a)
