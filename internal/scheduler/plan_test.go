@@ -428,3 +428,21 @@ func TestMeasuredMemoryChargedOnceT06(t *testing.T) {
 	delete(n.Measured, "A.1")
 	checkJobs(t, plan(t, []Node{n}, r))
 }
+
+func TestLargeSharedCardStableChoice(t *testing.T) {
+	n := node("n", 32)
+	for i := range 32 {
+		id := fmt.Sprintf("worker-%02d", i)
+		n.Allocations[id] = claim(id, 1, 1)
+	}
+	p := plan(t, []Node{n}, req("H", 5, 16))
+	checkJobs(t, p, "H")
+	ids := p.Dispatches[0].NewWaits
+	if len(ids) != 16 || ids[0] != "worker-00" || ids[15] != "worker-15" {
+		t.Fatal(ids)
+	}
+	fixed := n.Allocations["worker-31"]
+	fixed.CanYield = false
+	n.Allocations["worker-31"] = fixed
+	checkJobs(t, plan(t, []Node{n}, req("H", 5, 32)))
+}

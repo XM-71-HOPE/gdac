@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"gdac/internal/identity"
@@ -116,6 +117,7 @@ func Open(c Config) (*Store, error) {
 		cfg.PeerTLSInfo.AllowedCNs = voters
 		cfg.EnableGRPCGateway = false
 		cfg.LogLevel = "error"
+		cfg.ZapLoggerBuilder = embed.NewZapLoggerBuilder(s.logger())
 		cfg.AutoCompactionMode = "periodic"
 		cfg.AutoCompactionRetention = "1h"
 		s.server, err = embed.StartEtcd(cfg)
@@ -137,13 +139,15 @@ func Open(c Config) (*Store, error) {
 }
 
 type Store struct {
-	id     string
-	server *embed.Etcd
-	kv     *client.Client
+	closing atomic.Bool
+	id      string
+	server  *embed.Etcd
+	kv      *client.Client
 }
 
 func (s *Store) Voter() bool { return s.server != nil }
 func (s *Store) Close() {
+	s.closing.Store(true)
 	s.kv.Close()
 	if s.server != nil {
 		s.server.Close()

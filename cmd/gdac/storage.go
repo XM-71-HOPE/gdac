@@ -88,6 +88,12 @@ func storage(ctx context.Context, c *api.Client, node string, args []string, out
 			return errors.New("select --auto or one package before applying cleanup")
 		}
 	}
+	if a.Kind == "storage" {
+		if a.Apply {
+			return errors.New("--apply is for prune and gc")
+		}
+		a.Target = node
+	}
 	var result any
 	if err := c.Call(ctx, node, "/v1/storage", a, &result); err != nil {
 		return err

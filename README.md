@@ -1,8 +1,18 @@
 # GDAC Dispatches All Compute
 
-GDAC schedules GPU jobs across Linux nodes. Development is in progress.
-See [implementation status](DEVELOPMENT.md), [design](DESIGN.md) and
+GDAC schedules GPU jobs across Linux nodes. It can interrupt cooperative
+training jobs, run higher-priority work and restore the original jobs in
+order. A compute majority elects a scheduler. Executors keep local evidence
+so that a new scheduler can reconcile work after a crash.
+
+Start with [one virtual device](#run-a-private-development-node), the
+[terminal dashboard](#interactive-dashboard) or a [multi-node setup](#deploy-multiple-nodes).
+See [validation and limits](DEVELOPMENT.md), [design](DESIGN.md) and
 [contributing](CONTRIBUTING.md).
+
+This first version targets a small fleet under one trusted operator.
+Use disposable inputs for initial trials. Test the real checkpoint and
+resume commands for each workload before relying on automated preemption.
 
 ## Simulate a scheduling round
 
@@ -33,8 +43,8 @@ attempt IDs. A simulated plan does not grant permission to start a process.
 
 ## Run a private development node
 
-Use Linux with unprivileged user namespaces, Bubblewrap (`bwrap`) and
-`/bin/sh`. Pick a **new** directory for the deployment. The virtual device
+Use Linux with `openat2`, unprivileged user namespaces, Bubblewrap (`bwrap`)
+and `/bin/sh`. Pick a **new** directory for the deployment. The virtual device
 is a scheduling budget for testing. Commands still run on the host CPU.
 
 ```sh
@@ -69,7 +79,15 @@ The default loopback deployment uses ports 9870–9872. The new directory
 contains administrator credentials in `client/`, private node credentials
 under `nodes/` and signing keys under `offline/`. Keep these directories out
 of source control and job inputs. Anyone with the client key can run commands.
-Use disposable test data while development continues.
+For physical NVIDIA GPUs, omit `--virtual` at initialization and check
+`nvidia-smi` on the host. The default physical node disallows sharing.
+To allow sharing, set `hardware.concurrent` to true in its configuration
+before startup. Set `hardware.backfill` separately to let smaller jobs
+bypass a busy queue head. Use `gdac --json status` to see physical UUIDs
+and detected model names. To manage only particular devices, set
+`hardware.gpus` to an array of objects containing `uuid`, `name` and
+optional `labels`. Physical capacity and model still come from the driver.
+An explicit subset must be present in full.
 
 ## Work with packages
 

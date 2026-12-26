@@ -3,8 +3,9 @@ package control
 import (
 	"encoding/json"
 	"fmt"
-	"gdac/internal/domain"
 	"testing"
+
+	"gdac/internal/domain"
 )
 
 func enqueue(t *testing.T, s *State, v domain.Spec, request string) *Job {

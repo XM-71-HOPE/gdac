@@ -122,3 +122,53 @@ Additional regression tests cover self-displacing `when` conditions, a
 displacement earlier in the same scheduling round, status at 100% while a
 job is still running, verified output retrieval and refusal to overwrite
 an existing destination.
+
+## Additional end-to-end checks
+
+After building both commands, run `python3 integration/terminal.py`. It
+uses a real pseudo-terminal, a temporary loopback deployment, an imported
+environment package, uv without third-party dependencies, and a client-side
+template. It verifies that checking the template creates no instance, then
+submits it through the TUI, checks terminal restoration and fetches the output.
+
+`TestNestedPreemptionT31` launches three actual shell processes on a
+simulated 16 GiB device. A (12 GiB) yields to B (14 GiB) which yields to C
+(4 GiB). The test observes a 14 GiB peak, exactly one interrupt of A and B
+each, and B resuming before A. The scheduler also exercises 32 identical
+concurrent allocations, selecting a stable minimum set of 16 victims.
+
+## Operating limits and engineering choices
+
+- Hosts run the same daemon with a statically configured voter set. Entry
+  nodes and voters have privileged control access. Deploy only in one trusted
+  administrative domain. Network tests used loopback, not a public WAN or
+  rented hosts. No dynamic membership or automatic daemon restart is enabled.
+- Control state uses a single replicated JSON snapshot and conditional writes.
+  This makes grant, wait graph and lifecycle changes atomic. Job history and
+  request receipts accumulate. The record must fit the embedded store's
+  request limit. Large queues, long retention, archival and rolling upgrades
+  have not been load tested. Victim selection can be combinatorial with
+  many distinct resource profiles.
+- GPU discovery uses NVIDIA tools. CPU and GPU measurements are observations,
+  and resource requests are admission budgets. Jobs can exceed their
+  declarations. Shared-device throughput, simultaneous physical multi-GPU
+  execution and long GPU training have not been validated. The hardware
+  check was a single-device UUID query. Native and uv environments ran here.
+  No Docker engine was available for a live test.
+- Node-local journals use atomic files and fsync. Preserve them across restarts.
+  The implementation retains an unresolved claim if it cannot prove whether
+  a command ran. Neither a network timeout nor stale utilization releases it.
+  Arbitrary external side effects in user scripts require user-level recovery.
+
+## Local validation record
+
+The following checks passed on the Linux development host with temporary
+deployments. No system service was installed.
+
+| Check | Observed result |
+| --- | --- |
+| Static build and dependency check | Both Linux amd64 programs built with `CGO_ENABLED=0` and `-trimpath`. `go mod verify` and `go vet ./...` passed. |
+| `GDAC_TEST_NVIDIA=1 go test -count=1 ./...` | All packages passed, including the opt-in NVIDIA identity check. |
+| `GDAC_RACE_DAEMONS=1 go test -race -count=1 ./...` | All packages passed with the child programs instrumented. This run used virtual GPUs. |
+| `python3 integration/terminal.py` | Imported environment, dry run, interactive submission, TTY restoration and fetched output passed with the static binaries. |
+| Package-level statement coverage | Scheduler 89.5%, control 81.4%. These figures exclude execution through separately built integration binaries. |

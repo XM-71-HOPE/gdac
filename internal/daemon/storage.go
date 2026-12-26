@@ -194,6 +194,24 @@ func (s *server) storageAction(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, err.Error(), 503)
 			return
 		}
+		if a.Target != "" || a.Ref != "" || a.Auto || a.UnusedSeconds != 0 {
+			cutoff := time.Now().Unix() - a.UnusedSeconds
+			for ref, v := range st.Catalog.Versions {
+				for id, r := range v.Replicas {
+					if a.Target != "" && id != a.Target || a.Auto && r.Origin != "auto" || r.LastUsed > cutoff {
+						delete(v.Replicas, id)
+					}
+				}
+				if len(v.Replicas) == 0 || a.Ref != "" && a.Ref != ref {
+					delete(st.Catalog.Versions, ref)
+				}
+			}
+			for id, t := range st.Catalog.Transfers {
+				if a.Ref != "" && t.Ref != a.Ref || a.Target != "" && a.Target != t.Target && a.Target != t.Source || a.Auto && t.Job == "" {
+					delete(st.Catalog.Transfers, id)
+				}
+			}
+		}
 		respond(w, st.Catalog)
 		return
 	}

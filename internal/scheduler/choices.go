@@ -91,6 +91,30 @@ func (w *workingNode) choose(base Allocations, id string, a Allocation, canPreem
 			victims = append(victims, j)
 		}
 	}
+	// Independent running claims with identical costs and measurements are
+	// interchangeable in this choice. Trying only the first remaining ID
+	// represents every cardinality and preserves the stable tie break.
+	isolated := make([]bool, len(g.ids))
+	for _, i := range victims {
+		isolated[i] = start[g.ids[i]].Attempt != ""
+		for k := range g.ids {
+			if g.reach[k][i] || g.reach[i][k] {
+				isolated[i] = false
+				break
+			}
+		}
+	}
+	equivalent := func(i, k int) bool {
+		if !isolated[i] || !isolated[k] {
+			return false
+		}
+		x, y := start[g.ids[i]], start[g.ids[k]]
+		if x.Priority != y.Priority || x.RAM != y.RAM || x.Exclusive != y.Exclusive || !maps.Equal(x.VRAM, y.VRAM) {
+			return false
+		}
+		u, v := w.Measured[x.Attempt], w.Measured[y.Attempt]
+		return u.RAM == v.RAM && maps.Equal(u.VRAM, v.VRAM)
+	}
 	// Enumerate incomparable direct victims. Once a set fits, its supersets
 	// cannot improve the priority ceiling, interrupt count or best-fit score.
 	var best *choice
@@ -105,8 +129,16 @@ func (w *workingNode) choose(base Allocations, id string, a Allocation, canPreem
 				return
 			}
 		}
+		// Adding more edges to the new sink can only reduce simultaneous
+		// demand. If even the optimistic superset fails, no subset fits.
+		if len(victims)-first >= 8 && w.trial(g, start, sink, append(slices.Clone(set), victims[first:]...), makeChoice) == nil {
+			return
+		}
 		for k := first; k < len(victims); k++ {
 			i := victims[k]
+			if slices.ContainsFunc(victims[first:k], func(j int) bool { return equivalent(i, j) }) {
+				continue
+			}
 			if slices.ContainsFunc(set, func(j int) bool { return g.reach[i][j] || g.reach[j][i] }) {
 				continue
 			}

@@ -74,7 +74,13 @@ exit 0`}
 	reborn := Backend{Root: b.Root, Node: b.Node}
 	v := waitStatus(t, reborn, "main", true)
 	data, _, _ := b.LogsForCommand("main", 0)
-	if v.Exit != 0 || !v.Started || string(data) != "hello" {
+	// Instrumented copies of the test binary warn on exit because the
+	// isolated watchers intentionally do not inherit a host GOCOVERDIR.
+	log := string(data)
+	if testing.CoverMode() != "" {
+		log = strings.ReplaceAll(log, "warning: GOCOVERDIR not set, no coverage data emitted\n", "")
+	}
+	if v.Exit != 0 || !v.Started || log != "hello" {
 		t.Fatalf("got %+v log %s", v, data)
 	}
 	for file, want := range map[string]string{"count": "hello\n", "child": "complete\n"} {

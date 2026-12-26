@@ -1,0 +1,135 @@
+"""Smoke test the built binaries with a real PTY and an offline uv environment."""
+
+import fcntl
+import json
+import os
+from pathlib import Path
+import pty
+import select
+import socket
+import struct
+import subprocess
+import tempfile
+import termios
+import time
+from contextlib import ExitStack, contextmanager
+
+BIN = Path(__file__).resolve().parents[1] / "bin"
+
+
+def free_ports():
+    for _ in range(100):
+        with ExitStack() as stack:
+            sock = stack.enter_context(socket.socket())
+            sock.bind(("127.0.0.1", 0))
+            base = sock.getsockname()[1]
+            try:
+                for offset in (1, 2):
+                    stack.enter_context(socket.socket()).bind(("127.0.0.1", base + offset))
+            except OSError:
+                continue
+            return base
+    raise RuntimeError("Could not reserve three consecutive ports")
+
+
+@contextmanager
+def process(args, **kwargs):
+    child = subprocess.Popen(args, **kwargs)
+    try:
+        yield child
+    finally:
+        if child.poll() is None:
+            child.terminate()
+            try:
+                child.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                child.kill()
+                child.wait()
+
+
+def expect(fd, token):
+    data = b""
+    deadline = time.monotonic() + 16
+    while token not in data:
+        if time.monotonic() > deadline:
+            raise RuntimeError(f"Missing {token!r} in {data[-800:]!r}")
+        if select.select([fd], [], [], 0.25)[0]:
+            data = (data + os.read(fd, 8192))[-65536:]
+
+
+def smoke(work):
+    root = work / "deployment"
+    env = dict(os.environ, GDAC_HOME=str(root / "client"), NO_COLOR="1")
+
+    def cli(*args):
+        return subprocess.check_output([BIN / "gdac", *args], env=env, timeout=20, text=True)
+
+    cli("init", "--dir", root, "--port", str(free_ports()), "--virtual", "16GiB")
+    node = root / "nodes/local"
+    env_dir = node / "inbox/python"
+    env_dir.mkdir(parents=True)
+    (env_dir / "gdac.toml").write_text(
+        """name = "envs/python"
+version = "1.0.0"
+type = "environment"
+runtime = "venv"
+
+[config]
+manager = "uv"
+
+[requires.node]
+os = "linux"
+"""
+    )
+    templates = root / "client/templates"
+    templates.mkdir()
+    (templates / "smoke.toml").write_text(
+        """name = "terminal-smoke"
+environment = "envs/python@1.0.0"
+
+[requires]
+ram = "1 GiB"
+[requires.gpu]
+vram = "1 GiB"
+
+[commands]
+start = "python -c 'import sys; assert sys.prefix != sys.base_prefix' && echo verified > outputs/result"
+"""
+    )
+    with process([BIN / "gdacd", "--dir", node]) as server, ExitStack() as stack:
+        master, slave = pty.openpty()
+        stack.callback(os.close, master)
+        stack.callback(os.close, slave)
+        fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 24, 96, 0, 0))
+        before = termios.tcgetattr(slave)
+        with process([BIN / "gdac", "tui"], stdin=slave, stdout=slave,
+                     stderr=slave, env=env) as dashboard:
+            expect(master, b"Scheduler  local")
+            assert server.poll() is None
+            os.write(master, b"\t")
+            expect(master, b"Nodes")
+            os.write(master, b"\t")
+            expect(master, b"Jobs")
+            cli("import", env_dir, "envs/python@1.0.0")
+            assert cli("templates").strip() == "@smoke"
+            assert "unverified" in cli("check", "@smoke")
+            assert not (node / "work/instances").exists()
+            os.write(master, b"s@smoke\r")
+            expect(master, b"terminal-smoke")
+            expect(master, b"succeeded")
+            os.write(master, b"q")
+            assert dashboard.wait(timeout=5) == 0
+            assert termios.tcgetattr(slave) == before
+        deadline = time.monotonic() + 10
+        while not json.loads(cli("--json", "status", "job-1"))["attempts"][-1]["released"]:
+            if time.monotonic() > deadline:
+                raise RuntimeError("Output was never released")
+            time.sleep(0.1)
+        cli("fetch", "job-1", work / "result")
+        assert (work / "result/result").read_text() == "verified\n"
+        print("Passed PTY, template submission, dry run, private venv and output verification")
+
+
+if __name__ == "__main__":
+    with tempfile.TemporaryDirectory() as directory:
+        smoke(Path(directory))

@@ -3,3 +3,8 @@
 /gdacd
 *.test
 /coverage.out
+/deployment/
+/gdac-demo/
+**/key.pem
+**/revoked.der
+**/__pycache__/

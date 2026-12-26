@@ -480,3 +480,66 @@ resume="cat inputs/corpus/sample"
 		t.Fatalf("incorrect repair: %+v", j)
 	}
 }
+
+// A and C could fit concurrently but restoring A would force a second
+// checkpoint when B returns. Verify the strict rule with actual processes.
+func TestNestedPreemptionT31(t *testing.T) {
+	r := newRig(t, 1)
+	launch := func(name string, priority, memory int) {
+		file := r.file(name+".toml", fmt.Sprintf(`name="%s"
+priority=%d
+[requires]
+ram="1 GiB"
+[requires.gpu]
+vram="%d GiB"
+[commands]
+start="for i in $(seq 1200); do test -f tmp/yield -o -f outputs/exit && exit 0; sleep 0.05; done; exit 2"
+interrupt="echo $GDAC_INTERRUPT_REASON >> outputs/yields; touch tmp/yield"
+resume="test ! -f tmp/yield || exit 3; for i in $(seq 1200); do test -f outputs/exit && exit 0; sleep 0.05; done; exit 2"
+`, name, priority, memory))
+		r.cli("submit", file)
+	}
+	end := func(id string) {
+		if err := os.WriteFile(r.dir+"/deployment/nodes/n0/work/outputs/"+id+"/exit", nil, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	await := func(id string) api.Status {
+		return r.wait("n0", func(st api.Status) bool { return st.Jobs[id] != nil && st.Jobs[id].Status() == "running" })
+	}
+	launch("A", 1, 12)
+	await("job-1")
+	launch("B", 2, 14)
+	await("job-2")
+	launch("C", 3, 4)
+	st := await("job-3")
+	for _, id := range []string{"job-1", "job-2"} {
+		j := st.Jobs[id]
+		if !j.Suspended() || len(j.Attempts) != 1 || j.Allocation == nil || len(j.Allocation.WaitsFor) != 1 {
+			t.Fatalf("unprotected %s: %+v", id, j)
+		}
+	}
+	if peak := st.Plan.Nodes["n0"].Peak.VRAM["virtual-0"]; peak != 14*domain.GiB {
+		t.Fatal(peak)
+	}
+	end("job-3")
+	st = await("job-2")
+	if len(st.Jobs["job-1"].Attempts) != 1 || len(st.Jobs["job-2"].Attempts) != 2 {
+		t.Fatal("wrong recovery order")
+	}
+	end("job-2")
+	st = await("job-1")
+	if len(st.Jobs["job-1"].Attempts) != 2 || st.Jobs["job-2"].Result != control.Succeeded {
+		t.Fatal("wrong return after B")
+	}
+	end("job-1")
+	r.wait("n0", func(st api.Status) bool {
+		return st.Jobs["job-1"].Result == control.Succeeded && st.Jobs["job-1"].Allocation == nil
+	})
+	for _, id := range []string{"job-1", "job-2"} {
+		data, err := os.ReadFile(r.dir + "/deployment/nodes/n0/work/outputs/" + id + "/yields")
+		if err != nil || string(data) != "preempt\n" {
+			t.Fatal(id, string(data), err)
+		}
+	}
+}

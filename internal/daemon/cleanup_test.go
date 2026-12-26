@@ -1,8 +1,9 @@
 package daemon
 
 import (
-	"gdac/internal/control"
 	"testing"
+
+	"gdac/internal/control"
 )
 
 func TestInstanceReleaseT62(t *testing.T) {
