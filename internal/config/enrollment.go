@@ -54,20 +54,23 @@ func Fingerprint(raw []byte) string {
 	return hex.EncodeToString(hash[:])
 }
 func (m Machine) Participant() cluster.Participant {
-	p := cluster.Participant{API: "https://" + m.Address(0), Phase: cluster.Invited}
-	if !m.EntryOnly {
+	p := cluster.Participant{Role: m.Kind(), API: "https://" + m.Address(0), Phase: cluster.Invited}
+	if m.Kind().Votes() {
 		p.Compute = &cluster.Member{ID: m.ID, Client: "https://" + m.Address(1), Peer: "https://" + m.Address(2)}
 	}
 	return p
 }
 func (m Machine) ValidateJoin() error {
-	if !identity.ValidName(m.ID) || len(m.ID) > 91 || net.ParseIP(m.Host) == nil || net.ParseIP(m.Host).IsUnspecified() || m.Port < 1 || m.Port > 65533 || len(m.LinkRoots) > 0 || m.EntryOnly && m.Virtual || m.Hardware.Allocations != nil {
+	if !identity.ValidName(m.ID) || len(m.ID) > 91 || net.ParseIP(m.Host) == nil || net.ParseIP(m.Host).IsUnspecified() || m.Port < 1 || m.Port > 65533 || len(m.LinkRoots) > 0 || !m.validRole() || !m.Kind().Executes() && m.Virtual || m.Hardware.Allocations != nil {
 		return errors.New("invalid new node ID, IP, role or port")
 	}
 	return nil
 }
 
 func (n Node) Network() cluster.Network {
+	if n.Directory != nil {
+		return cluster.Network{Nodes: n.Directory}
+	}
 	d := cluster.Network{Nodes: map[string]cluster.Participant{}}
 	for id, endpoint := range n.Endpoints {
 		p := cluster.Participant{API: endpoint, Phase: cluster.Active}
@@ -175,14 +178,17 @@ func IssueInvitation(root string, m Machine, ttl time.Duration, seeds Client) (I
 	if err != nil {
 		return i, a, err
 	}
-	b := bundle{Machine: m, Token: node.Token}
+	b := bundle{Machine: m}
 	b.API, err = issueLeaf(root, filepath.Join(stage, "api"), "api", "node-"+m.ID, m.Host, 365*24*time.Hour, false)
 	if err != nil {
 		return i, a, err
 	}
-	b.Control, err = issueLeaf(root, filepath.Join(stage, "control"), "control", m.ID, m.Host, 365*24*time.Hour, !m.EntryOnly)
-	if err != nil {
-		return i, a, err
+	if m.Kind() != cluster.Worker {
+		b.Token = node.Token
+		b.Control, err = issueLeaf(root, filepath.Join(stage, "control"), "control", m.ID, m.Host, 365*24*time.Hour, m.Kind().Votes())
+		if err != nil {
+			return i, a, err
+		}
 	}
 	raw, err := json.Marshal(b)
 	if err != nil {
@@ -198,7 +204,15 @@ func IssueInvitation(root string, m Machine, ttl time.Duration, seeds Client) (I
 	if err = os.Mkdir(archive, 0700); err != nil {
 		return i, a, fmt.Errorf("reserve node identity: %w", err)
 	}
+	if m.Kind() == cluster.Worker {
+		if err := recordWorkerRole(root, m.ID); err != nil {
+			return i, a, err
+		}
+	}
 	for plane, leaf := range map[string]Leaf{"api": b.API, "control": b.Control} {
+		if len(leaf.Cert) == 0 {
+			continue
+		}
 		dir := filepath.Join(archive, plane)
 		if err = os.Mkdir(dir, 0700); err != nil {
 			return i, a, err
@@ -229,14 +243,22 @@ func (i Invitation) Materialize(root string, w Welcome) error {
 	}
 	node := Node{Machine: m, Token: b.Token, Members: w.Members, Existing: true, Endpoints: w.Endpoints}
 	dir := filepath.Join(root, "nodes", m.ID)
-	if err = node.Cluster(dir).Validate(); err != nil {
+	if m.Kind() == cluster.Worker {
+		delete(node.Endpoints, m.ID)
+		node.Members = nil
+		if len(node.Endpoints) == 0 || node.Token != "" || len(b.Control.Key) != 0 {
+			return errors.New("invalid worker credentials")
+		}
+	} else if err = node.Cluster(dir).Validate(); err != nil {
 		return err
 	}
 	if err = b.API.Install(filepath.Join(dir, "api")); err != nil {
 		return err
 	}
-	if err = b.Control.Install(filepath.Join(dir, "control")); err != nil {
-		return err
+	if m.Kind() != cluster.Worker {
+		if err = b.Control.Install(filepath.Join(dir, "control")); err != nil {
+			return err
+		}
 	}
 	if err = local.Write(filepath.Join(dir, "config.json"), node); err != nil {
 		return err

@@ -15,6 +15,7 @@ import (
 	"slices"
 	"time"
 
+	"gdac/internal/api"
 	"gdac/internal/cluster"
 	"gdac/internal/config"
 	"gdac/internal/control"
@@ -23,10 +24,13 @@ import (
 	"gdac/internal/local"
 	"gdac/internal/packages"
 	"gdac/internal/runtime"
+	"gdac/internal/scheduler"
 	"golang.org/x/sys/unix"
 )
 
 type server struct {
+	worker     *api.Client
+	pending    workerPoll
 	nextChange time.Time
 	boot       string
 	catalog    control.Catalog
@@ -72,8 +76,17 @@ func Serve(ctx context.Context, root string) error {
 	if tlsConfig.Certificates[0].Leaf.Subject.CommonName != "node-"+cfg.ID {
 		return errors.New("node API identity mismatch")
 	}
+	if cfg.Kind() == cluster.Worker {
+		c, err := api.WorkerClient(dir, cfg)
+		if err != nil {
+			return err
+		}
+		s := newServer(dir, cfg, config.ID())
+		s.worker = c
+		return s.loop(ctx, tlsConfig)
+	}
 	seeds := filepath.Join(dir, "voters.json")
-	if cfg.EntryOnly {
+	if cfg.Kind() == cluster.Entry {
 		var voters []cluster.Member
 		if err := local.Read(seeds, &voters); err == nil && len(voters) > 0 {
 			cfg.Members = voters
@@ -84,7 +97,7 @@ func Serve(ctx context.Context, root string) error {
 		return err
 	}
 	defer db.Close()
-	if db.Voter() == cfg.EntryOnly {
+	if db.Voter() != cfg.Kind().Votes() {
 		return errors.New("node role disagrees with voter list")
 	}
 	ctx, cancel := context.WithCancel(ctx)
@@ -105,20 +118,10 @@ func Serve(ctx context.Context, root string) error {
 		return err
 	}
 	boot := config.ID()
-	ex := executor.Executor{Backend: runtime.Backend{Root: filepath.Join(dir, "work"), Node: cfg.ID}}
 	for ctx.Err() == nil {
 		instanceCtx, stop := context.WithCancel(ctx)
-		s := &server{boot: boot, cfg: cfg, dir: dir, db: db, executor: ex, preparing: map[string]control.Preparation{}, completed: make(chan prepared, 64)}
-		s.executor.Session = config.ID()
-		s.storage = &packages.Store{Root: filepath.Join(dir, "packages")}
-		s.copies = make(chan copyResult, 1)
-		s.checks = map[string]chan error{}
-		s.executor.Inputs = s.paths
-		s.executor.Verify = s.verify
-		s.facts = control.Facts{Session: s.executor.Session, Hardware: cfg.Hardware, Prepared: map[string]control.Preparation{}}
-		s.facts.Hardware.ID = cfg.ID
-		s.facts.DeclineAuto = cfg.AcceptAutoTransfer != nil && !*cfg.AcceptAutoTransfer
-		s.facts.Hardware.Unavailable = "waiting for resource sample"
+		s := newServer(dir, cfg, boot)
+		s.db = db
 		info, _ := json.Marshal(s.facts)
 		s.session, err = db.Register(instanceCtx, 6, info)
 		if err != nil {
@@ -157,14 +160,18 @@ func (s *server) loop(ctx context.Context, cert *tls.Config) error {
 	defer api.Close()
 	failed := make(chan error, 1)
 	go func() { failed <- api.Serve(tls.NewListener(listener, cert)) }()
-	log.Printf("node %s listening on %s (voter=%t)", s.cfg.ID, listener.Addr(), s.db.Voter())
+	log.Printf("node %s listening on %s (voter=%t)", s.cfg.ID, listener.Addr(), s.cfg.Kind().Votes())
+	var done <-chan struct{}
+	if s.session != nil {
+		done = s.session.Done()
+	}
 	ticker := time.NewTicker(180 * time.Millisecond)
 	defer ticker.Stop()
 	for {
 		select {
 		case <-ctx.Done():
 			return nil
-		case <-s.session.Done():
+		case <-done:
 			return nil
 		case err := <-failed:
 			return err
@@ -189,7 +196,10 @@ func fleet(v cluster.View) (control.Fleet, error) {
 		if n.Hardware.ID != id || n.Session == "" {
 			return nil, fmt.Errorf("invalid registration for %s", id)
 		}
-		if age := time.Now().UnixMilli() - n.SampledAt; age > 6000 || age < -6000 {
+		if !v.Network.Nodes[id].Kind().Executes() && v.Network.Nodes[id].Phase == cluster.Active {
+			n.Hardware = scheduler.Node{ID: id, Unavailable: "no compute role"}
+			n.Prepared = nil
+		} else if age := time.Now().UnixMilli() - n.SampledAt; age > 6000 || age < -6000 {
 			n.Hardware.Unavailable = "stale resource sample"
 		}
 		f[id] = n
@@ -200,11 +210,14 @@ func fleet(v cluster.View) (control.Fleet, error) {
 func (s *server) tick(parent context.Context) error {
 	ctx, cancel := context.WithTimeout(parent, 4*time.Second)
 	defer cancel()
+	if s.worker != nil {
+		return s.workerTick(parent, ctx)
+	}
 	v, err := s.db.Read(ctx)
 	if err != nil {
 		return err
 	}
-	if s.cfg.EntryOnly && v.Network.Changing() == "" {
+	if s.cfg.Kind() == cluster.Entry && v.Network.Changing() == "" {
 		voters := v.Network.Voters()
 		if len(voters) > 0 && !slices.Equal(voters, s.cfg.Members) {
 			s.db.Follow(v.Network)
@@ -215,6 +228,9 @@ func (s *server) tick(parent context.Context) error {
 		}
 	}
 	self := v.Network.Nodes[s.cfg.ID]
+	if self.Phase == cluster.Active && self.Kind() != s.cfg.Kind() {
+		return errors.New("node role disagrees with directory")
+	}
 	if self.Phase == cluster.Removed {
 		return cluster.ErrRetired
 	}
@@ -257,7 +273,7 @@ func (s *server) tick(parent context.Context) error {
 	}
 	s.recoverCleanup(st)
 	s.copyTick(parent, st)
-	if s.db.Voter() {
+	if s.cfg.Kind().Executes() {
 		s.updateFacts(parent, st, f)
 		info, err := json.Marshal(s.facts)
 		if err != nil {
@@ -294,4 +310,24 @@ func (s *server) tick(parent context.Context) error {
 		return s.session.Commit(ctx, v, data)
 	}
 	return s.session.Record(ctx, v, data)
+}
+
+func newServer(dir string, cfg config.Node, boot string) *server {
+	ex := executor.Executor{Backend: runtime.Backend{Root: filepath.Join(dir, "work"), Node: cfg.ID}}
+	s := &server{boot: boot, cfg: cfg, dir: dir, executor: ex, preparing: map[string]control.Preparation{}, completed: make(chan prepared, 64)}
+	s.executor.Session = config.ID()
+	s.storage = &packages.Store{Root: filepath.Join(dir, "packages")}
+	s.copies = make(chan copyResult, 1)
+	s.checks = map[string]chan error{}
+	s.executor.Inputs = s.paths
+	s.executor.Verify = s.verify
+	s.facts = control.Facts{Session: s.executor.Session, Hardware: cfg.Hardware, Prepared: map[string]control.Preparation{}}
+	s.facts.Hardware.ID = cfg.ID
+	s.facts.DeclineAuto = cfg.AcceptAutoTransfer != nil && !*cfg.AcceptAutoTransfer
+	s.facts.Hardware.Unavailable = "waiting for resource sample"
+
+	if !cfg.Kind().Executes() {
+		s.facts.Hardware = scheduler.Node{ID: cfg.ID, Unavailable: "no compute role"}
+	}
+	return s
 }

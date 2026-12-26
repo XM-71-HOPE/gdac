@@ -72,10 +72,7 @@ func jobStyle(state string) string {
 func (d *dashboard) nodeStatus(id string) (role, state string) {
 	role = "unknown"
 	if m, ok := d.members[id]; ok {
-		role = "compute"
-		if m.Compute == nil {
-			role = "entry"
-		}
+		role = string(m.Kind())
 	} else if id == d.view.Leader || len(d.view.Fleet[id].Hardware.GPUs) > 0 {
 		role = "compute"
 	}
@@ -83,7 +80,7 @@ func (d *dashboard) nodeStatus(id string) (role, state string) {
 	switch {
 	case !online:
 		return role, "offline"
-	case role == "entry":
+	case role == "entry" || role == "voter":
 		return role, "online"
 	case n.Hardware.Unavailable != "":
 		return role, "unavailable"
@@ -134,7 +131,7 @@ func (d *dashboard) listRow(id string, width, full int) string {
 			style = jobStyle(state)
 			n := d.view.Fleet[id].Hardware
 			gpus, ram = "-", "-"
-			if role == "compute" && state != "offline" {
+			if (role == "compute" || role == "worker") && state != "offline" {
 				gpus, ram = fmt.Sprint(len(n.GPUs)), n.RAM.String()
 			}
 			api = d.view.Endpoints[id]
@@ -219,7 +216,7 @@ func (d *dashboard) summary(width int) (string, string) {
 		role, state := d.nodeStatus(d.selected)
 		n := d.view.Fleet[d.selected].Hardware
 		shared, backfill, ram, gpus := "—", "—", "—", "—"
-		if role == "compute" && state != "offline" {
+		if (role == "compute" || role == "worker") && state != "offline" {
 			shared, backfill, ram, gpus = yes(n.Concurrent), yes(n.Backfill), n.RAM.String(), fmt.Sprint(len(n.GPUs))
 		}
 		return fields("Node", d.selected, "State", state, "GPUs", gpus, "Sharing", shared),

@@ -20,7 +20,23 @@ import (
 	"golang.org/x/sys/unix"
 )
 
+func (m Machine) Kind() cluster.Role {
+	if m.Role != "" {
+		return m.Role
+	}
+	if m.EntryOnly {
+		return cluster.Entry
+	}
+	return cluster.Compute
+}
+
+func (m Machine) validRole() bool {
+	r := m.Kind()
+	return (!m.EntryOnly || m.Role == "") && (r == cluster.Entry || r == cluster.Worker || r == cluster.Voter || r == cluster.Compute)
+}
+
 type Machine struct {
+	Role               cluster.Role   `json:"role,omitempty"`
 	ID                 string         `json:"id"`
 	Host               string         `json:"host"`
 	Port               int            `json:"port"`
@@ -32,10 +48,11 @@ type Machine struct {
 }
 
 type Node struct {
-	Existing bool `json:"existing,omitempty"`
+	Directory map[string]cluster.Participant `json:"directory,omitempty"`
+	Existing  bool                           `json:"existing,omitempty"`
 	Machine
-	Token     string            `json:"token"`
-	Members   []cluster.Member  `json:"voters"`
+	Token     string            `json:"token,omitempty"`
+	Members   []cluster.Member  `json:"voters,omitempty"`
 	Endpoints map[string]string `json:"endpoints"`
 }
 
@@ -58,14 +75,17 @@ func Bootstrap(dir string, nodes []Machine) error {
 	if len(nodes) == 0 {
 		return errors.New("no nodes specified")
 	}
-	endpoints := map[string]string{}
+	directory := cluster.Network{Nodes: map[string]cluster.Participant{}}
 	var voters []cluster.Member
 	used := map[string]bool{}
 	for _, m := range nodes {
-		if !identity.ValidName(m.ID) || len(m.ID) > 91 || endpoints[m.ID] != "" || net.ParseIP(m.Host) == nil || m.Port < 1 || m.Port > 65533 {
+		if !m.validRole() {
+			return fmt.Errorf("invalid node role on %q", m.ID)
+		}
+		if !identity.ValidName(m.ID) || len(m.ID) > 91 || directory.Nodes[m.ID].API != "" || net.ParseIP(m.Host) == nil || m.Port < 1 || m.Port > 65533 {
 			return fmt.Errorf("invalid node ID, IP address or base port: %q", m.ID)
 		}
-		if m.Virtual && (m.Hardware.RAM <= 0 || len(m.Hardware.GPUs) == 0 || m.EntryOnly) {
+		if m.Virtual && (m.Hardware.RAM <= 0 || len(m.Hardware.GPUs) == 0 || !m.Kind().Executes()) {
 			return fmt.Errorf("invalid virtual hardware on %s", m.ID)
 		}
 		if m.Virtual {
@@ -85,13 +105,15 @@ func Bootstrap(dir string, nodes []Machine) error {
 			}
 			used[addr] = true
 		}
-		endpoints[m.ID] = "https://" + m.Address(0)
-		if !m.EntryOnly {
-			voters = append(voters, cluster.Member{ID: m.ID, Client: "https://" + m.Address(1), Peer: "https://" + m.Address(2)})
+		p := m.Participant()
+		p.Phase = cluster.Active
+		directory.Nodes[m.ID] = p
+		if m.Kind().Votes() {
+			voters = append(voters, *p.Compute)
 		}
 	}
 	if len(voters) == 0 {
-		return errors.New("at least one compute voter is required")
+		return errors.New("at least one voter is required")
 	}
 	if err := os.Mkdir(dir, 0700); err != nil {
 		return fmt.Errorf("create new cluster directory: %w", err)
@@ -113,19 +135,34 @@ func Bootstrap(dir string, nodes []Machine) error {
 	if _, err := api.Issue(filepath.Join(dir, "client"), "operator"); err != nil {
 		return err
 	}
-	if err := local.Write(filepath.Join(dir, "client", "config.json"), Client{nodes[0].ID, endpoints}); err != nil {
+	endpoints := directory.Gateways()
+	primary := nodes[0].ID
+	if endpoints[primary] == "" {
+		primary = voters[0].ID
+	}
+	if err := local.Write(filepath.Join(dir, "client", "config.json"), Client{primary, endpoints}); err != nil {
 		return err
 	}
 	token := ID()
 	for _, m := range nodes {
 		root := filepath.Join(dir, "nodes", m.ID)
-		if _, err := control.Issue(filepath.Join(root, "control"), m.ID, m.Host); err != nil {
-			return err
+		node := Node{Machine: m, Endpoints: endpoints}
+		if m.Kind() == cluster.Worker {
+			if err := recordWorkerRole(dir, m.ID); err != nil {
+				return err
+			}
+		} else {
+			node.Directory = directory.Nodes
+			node.Token = token
+			node.Members = voters
+			if _, err := control.Issue(filepath.Join(root, "control"), m.ID, m.Host); err != nil {
+				return err
+			}
 		}
 		if _, err := api.Issue(filepath.Join(root, "api"), "node-"+m.ID, m.Host); err != nil {
 			return err
 		}
-		if err := local.Write(filepath.Join(root, "config.json"), Node{Machine: m, Token: token, Members: voters, Endpoints: endpoints}); err != nil {
+		if err := local.Write(filepath.Join(root, "config.json"), node); err != nil {
 			return err
 		}
 	}
@@ -140,6 +177,12 @@ func ParseMachines(data []byte) ([]Machine, error) {
 
 func (n Node) Cluster(dir string) cluster.Config {
 	return cluster.Config{Existing: n.Existing, ID: n.ID, Token: n.Token, Dir: filepath.Join(dir, "etcd"), Control: identity.In(filepath.Join(dir, "control")), Members: n.Members}
+}
+
+// Keep this marker in the issuer's offline archive. A missing control
+// certificate alone is not evidence that the node never received one.
+func recordWorkerRole(root, id string) error {
+	return local.Write(filepath.Join(root, "offline", id+".role"), cluster.Worker)
 }
 
 // RevokeNode updates the offline deployment tree. It never changes the
@@ -160,7 +203,7 @@ func RevokeNode(dir, id string) error {
 	if err != nil {
 		return err
 	}
-	known := make(map[string]bool)
+	known := make(map[string]cluster.Role)
 	for _, n := range nodes {
 		if !n.IsDir() {
 			continue
@@ -168,12 +211,20 @@ func RevokeNode(dir, id string) error {
 		if !identity.ValidName(n.Name()) {
 			return errors.New("invalid deployment node")
 		}
-		known[n.Name()] = true
+		var role cluster.Role
+		err := local.Read(filepath.Join(dir, "offline", n.Name()+".role"), &role)
+		if err != nil && !os.IsNotExist(err) {
+			return err
+		}
+		known[n.Name()] = role
 	}
-	if !known[id] {
+	if _, ok := known[id]; !ok {
 		return errors.New("unknown node")
 	}
 	for _, plane := range []string{"control", "api"} {
+		if plane == "control" && known[id] == cluster.Worker {
+			continue
+		}
 		name := id
 		if plane == "api" {
 			name = "node-" + id
@@ -183,6 +234,9 @@ func RevokeNode(dir, id string) error {
 			return err
 		}
 		for node := range known {
+			if plane == "control" && known[node] == cluster.Worker {
+				continue
+			}
 			if err := local.WriteBytes(identity.In(filepath.Join(dir, "nodes", node, plane)).CRL, b); err != nil {
 				return err
 			}

@@ -22,7 +22,33 @@ const (
 	Removed  = "removed"
 )
 
+// Role separates execution eligibility from membership of the voting group.
+type Role string
+
+const (
+	Compute Role = "compute"
+	Worker  Role = "worker"
+	Voter   Role = "voter"
+	Entry   Role = "entry"
+)
+
+func (r Role) Votes() bool    { return r == Compute || r == Voter }
+func (r Role) Executes() bool { return r == Compute || r == Worker }
+
+func (p Participant) Kind() Role {
+	if p.Role != "" {
+		return p.Role
+	}
+	// Older directories have only the voting member descriptor.
+	if p.Compute != nil {
+		return Compute
+	}
+	return Entry
+}
+
 type Participant struct {
+	Role Role `json:"role,omitempty"`
+	// Compute is the voting member descriptor. Keep the legacy wire name.
 	API     string  `json:"api"`
 	Compute *Member `json:"compute,omitempty"`
 	Phase   string  `json:"phase"`
@@ -50,6 +76,17 @@ func (n Network) Endpoints() map[string]string {
 		}
 	}
 	return result
+}
+
+// Gateways is the subset trusted to serve operator and worker requests.
+func (n Network) Gateways() map[string]string {
+	out := n.Endpoints()
+	for id := range out {
+		if n.Nodes[id].Kind() == Worker {
+			delete(out, id)
+		}
+	}
+	return out
 }
 
 func (n Network) Voters() []Member {

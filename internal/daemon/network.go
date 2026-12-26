@@ -131,9 +131,13 @@ func redeem(n *cluster.Network, c config.Claim, fingerprint string) (*config.Wel
 	case cluster.Adding:
 		return &config.Welcome{}, nil
 	case cluster.Learner, cluster.Active:
-		endpoints := n.Endpoints()
+		endpoints := n.Gateways()
 		endpoints[c.ID] = p.API
-		return &config.Welcome{Sealed: t.Sealed, Members: n.Voters(), Endpoints: endpoints}, nil
+		welcome := &config.Welcome{Sealed: t.Sealed, Endpoints: endpoints}
+		if p.Kind() != cluster.Worker {
+			welcome.Members = n.Voters()
+		}
+		return welcome, nil
 	default:
 		return nil, errors.New("node retired")
 	}
@@ -151,7 +155,7 @@ func retire(st *control.State, n *cluster.Network, id string) error {
 		return fmt.Errorf("membership change in progress for %s", other)
 	}
 	if p.Compute != nil && p.Phase == cluster.Active && len(n.Voters()) <= 1 {
-		return errors.New("cannot remove the last compute voter")
+		return errors.New("cannot remove the last voter")
 	}
 	if st.Handoffs[id] != nil {
 		return errors.New("handoff in progress")

@@ -25,6 +25,7 @@ Usage: gdac [--dir CLIENT_DIR] [--node NODE] [--json] <command> [options]
   start, stop  Manually manage the local daemon [--dir NODE_DIR]
   network  Show membership (network create is an alias for init)
   invite  Issue a private invitation (--id NODE --host IP --out FILE)
+          --role compute (default), worker (jobs only), voter (votes only), entry (API only)
   join    Enroll a new installation [--dir ROOT] INVITATION
   remove  Retire NODE without deleting its files
   leave   Retire this local node [--dir NODE_DIR]

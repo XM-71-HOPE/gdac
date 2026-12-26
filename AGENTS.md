@@ -34,7 +34,8 @@ design documents and maintainer discussions are primarily in Chinese.
 
 - Scheduling is deterministic and side-effect free. A plan cannot authorize
   execution. Count each allocation in full. Check new *indirect* waits too.
-- Only the compute majority can approve new commands. A valid start grant
+- Only a majority of voting members (`compute` and `voter`) can approve new
+  commands. Workers have no control store credentials. A valid start grant
   already received may be used once offline. Unknown execution retains its
   reservation until reconciled. Never blindly replay a command on restart.
   Users restart GDAC manually.

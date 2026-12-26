@@ -2,7 +2,7 @@
 
 GDAC schedules GPU jobs across Linux nodes. It can interrupt cooperative
 training jobs, run higher-priority work and restore the original jobs in
-order. A compute majority elects a scheduler. Executors keep local evidence
+order. A majority of voting members elects a scheduler. Executors keep local evidence
 so that a new scheduler can reconcile work after a crash.
 
 Start with [one virtual device](#run-a-private-development-node), the
@@ -231,12 +231,31 @@ termination remains a CLI command.
 
 ## Deploy multiple nodes
 
-Replace the example IPs with addresses on your private network. All
-compute hosts need to reach one another on TCP ports 9870 (GDAC), 9871
-(control client) and 9872 (voter replication). Operator clients only use
-9870. Keep clocks synchronized. Every control-plane host, including any
-entry-only host, must be trusted with cluster state and job execution.
-This release targets one administrative domain.
+Choose a role when granting a node its identity. GPU capacity and voting
+membership are independent. Operator credentials remain separate.
+
+| `--role` | Runs jobs | Votes and can lead | Trusted control API | Typical host |
+| --- | --- | --- | --- | --- |
+| `compute` (default) | Yes | Yes | Yes | Always-on workstation |
+| `worker` | Yes | No | No | Intermittent rental |
+| `voter` | No | Yes | Yes | Always-on server without a GPU |
+| `entry` | No | No | Yes | Trusted API gateway |
+
+A majority requires `floor(voters / 2) + 1` votes. With a home `compute`
+and one rented `worker`, the home machine alone has 1/1 votes. A disconnected
+worker retains its unresolved jobs and reservations. Other jobs can run at
+home. If home goes offline, already approved execution can continue but new
+commands, including completion hooks, need a majority. Adding a second voter
+requires 2/2 votes. Three voters tolerate losing one.
+
+Replace the example IPs with addresses on your private network. Keep clocks
+synchronized. Allow GDAC on TCP 9870 for operator access, worker polling and
+peer file transfers. Trusted hosts need access to voter client ports (9871).
+Voters also need mutual connectivity on 9872 for replication. Only deploy
+`compute`, `voter` and `entry` on machines trusted with all cluster state.
+Upgrade daemons and clients before using the new roles. Existing deployments
+retain their roles. To change a role, retire the old identity and enroll a
+new ID.
 
 ### Add a node to a running network
 
@@ -247,7 +266,7 @@ On the first host, use a fresh root and run the following.
 ```sh
 gdac init --id home --host 10.0.0.11
 gdac start
-gdac invite --id worker --host 10.0.0.12 --out worker.invite
+gdac invite --id rental --role worker --host 10.0.0.12 --out rental.invite
 ```
 
 `gdac network create` is an alias for `gdac init`. Issue invitations from
@@ -256,13 +275,15 @@ For a custom location, use `gdac invite --dir ROOT ...`. The issuing CLI
 needs access to a live majority. It signs locally. Keep the entire root
 private and send only the invitation file over a trusted channel. Whoever
 redeems the invitation first receives node access. Its default lifetime is
-30 minutes. Set `--ttl 10m` to shorten it. Use `--entry-only` for a
-non-voting API node, or `--virtual 16GiB` for a simulated compute node.
+30 minutes. Set `--ttl 10m` to shorten it. The legacy `--entry-only` flag
+is equivalent to `--role entry`. Choose one spelling. Use `--virtual 16GiB`
+with `compute` or `worker` for a simulated GPU. To bootstrap a network on a
+machine without compute capacity, use `gdac init --role voter`.
 
 On the worker, with a fresh root, run the following.
 
 ```sh
-gdac join worker.invite
+gdac join rental.invite
 gdac start
 ```
 
@@ -278,16 +299,27 @@ gdac network
 gdac status
 ```
 
-A compute node synchronizes as a non-voting learner, then joins the voter
-set. Finish one membership change before starting the next. A two-voter
-network needs both for new decisions. Add a third voter for single-host
-failure tolerance. The CLI remembers active endpoints after `status` or
-`network`. Refresh each operator client before retiring its only known
-endpoint. Local storage operations still target the selected node.
+A `compute` or `voter` joins as a learner and votes after promotion.
+Finish one membership change before starting the next. The CLI remembers
+trusted control endpoints after `status` or `network`. Refresh each operator
+client before retiring its only known endpoint.
+
+A `worker` receives a node API certificate only. It polls trusted endpoints
+for preparation requests, granted commands and authorized transfers. Use
+`gdac transfer REF --to rental` on a trusted endpoint or submit with
+`--auto-transfer`. Operator logs and output downloads contact the worker
+directly. Cluster management and local storage commands such as `import`,
+`prune` and `gc` require a trusted endpoint. Automated cleanup on trusted
+hosts never relies on a worker as the surviving copy.
+
+Workers still need to be trusted with the environments they prepare, data
+they receive, execution of assigned commands and accuracy of reports. Keep
+each worker's original node directory for reconciliation. A missing host
+or lost disk cannot prove that a running job stopped.
 
 Before retiring a worker, finish its jobs and transfers, fetch any outputs
 and preserve needed packages. Use `gdac leave` on the running worker or
-`gdac remove worker` from the operator host. Keep a majority online until
+`gdac remove rental` from the operator host. Keep a majority online until
 `gdac network` reports `removed`. Use `remove` to withdraw an unused
 invitation or an abandoned learner too. Retired node IDs stay reserved.
 Retirement leaves files on disk and does not revoke certificates.
@@ -311,8 +343,9 @@ only the matching `nodes/ID` directory to each machine. Start
 `gdacd --dir /path/to/ID` on each machine. Keep `offline/` and its signing
 keys offline. Give the operator the `client/` directory. Use
 `gdac --dir /path/to/client status` to confirm all three nodes are visible.
-Add `"entry_only":true` at initialization to run an additional API endpoint
-outside the voter set. Later additions can use the invitation workflow.
+Set `"role":"worker"`, `"role":"voter"` or `"role":"entry"` per host as
+needed. A topology needs at least one voting member. Older lists with
+`"entry_only":true` still work. Later additions can use invitations.
 
 By default, status, checks and job actions try the next endpoint after
 connection failure. Job actions reuse their original request ID. Use
@@ -322,7 +355,8 @@ host and do not change destinations on error.
 To revoke a node, run `gdac revoke --dir ./deployment NODE` on the offline
 deployment. Distribute the updated `control/revoked.der` and
 `api/revoked.der` to the corresponding directories of remaining nodes,
-and `client/revoked.der` to clients. Restart the remaining daemons manually
+and `client/revoked.der` to clients. Workers only use `api/revoked.der`.
+Restart the remaining daemons manually
 to close existing connections. Verify quorum before removing any voter.
 Revocation cannot recover data already copied or revoke a command grant
 already delivered. Certificates issued at initialization last one year.

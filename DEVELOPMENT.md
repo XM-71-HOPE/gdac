@@ -15,15 +15,34 @@ describe the target.
 
 ## Replicated state
 
-Each compute daemon hosts one embedded etcd voter. The scheduler competes for
-a leased key with a compare-and-swap transaction. A commit checks the key's
+Each `compute` and `voter` daemon hosts one embedded etcd voter. The
+scheduler competes for a leased key with a compare-and-swap transaction. A commit checks the key's
 creation revision, the lease, presence revisions, and the durable record's
-modification revision. Entry-only nodes cannot campaign. A failed RPC leaves
+modification revision. Workers and entry nodes cannot campaign. A failed RPC leaves
 the outcome uncertain. Always reread and identify operations by ID.
 
 Use `go test -v ./internal/cluster` for the loopback cluster test. It creates
 temporary certificates and storage, with no permanent services or ports.
 `go test -short ./...` skips network integration tests.
+
+## Independent execution and voting roles
+
+`TestWorkerOutageT10T13T65` covers T65a on loopback with two daemons and
+simulated GPUs. It enrolls a `worker` without control credentials, checks
+denied operator requests, transfers a package, starts a shell and kills the
+worker daemon. The sole voter schedules a local job while the disconnected
+job retains its allocation. The worker is restarted by the test. The output
+counter confirms one launch. Logs, authorized finalize, fetch and retirement
+are checked.
+
+`TestVotingOnlyMembership` covers T65b. Two voting-only servers and a worker
+join an existing compute voter. After losing the original voter, the remaining
+two elect a scheduler and dispatch to the worker, including a separate
+`on_failure` command. These tests exercise real local processes and TLS,
+with simulated GPU resources.
+
+Run `go test ./integration -run 'TestWorkerOutage|TestVotingOnly' -count=1`
+to repeat these two scenarios.
 
 ## Enrollment and job references
 
@@ -43,9 +62,10 @@ A crash or failed revocation leaves expiration to the cluster.
 The network directory and control record have separate revisions. Job writes
 compare both revisions. Retirement checks jobs and transfers against the same
 control revision. The membership worker checks the reserved peer URL in
-etcd to reconcile lost replies. Only promoted nodes can register as compute.
+etcd to reconcile lost replies. New voters register after promotion.
+Workers skip the membership change.
 A bootstrap TLS identity can redeem only its own ticket. The operator
-encrypts each node's two leaf key pairs locally, stores ciphertext with the
+encrypts each node's applicable leaf keys locally, stores ciphertext with the
 network and supplies the key in the private invitation. The first claimant
 persists a retry secret locally. Its digest protects redelivery until the
 daemon joins. Removal and certificate revocation remain separate operations.
@@ -195,10 +215,14 @@ concurrent allocations, selecting a stable minimum set of 16 victims.
 
 ## Operating limits and engineering choices
 
-- Hosts run the same daemon with a replicated membership directory. Entry
+- Hosts run the same daemon. Trusted hosts replicate or query the membership directory. Entry
   nodes and voters have privileged control access. Deploy only in one trusted
-  administrative domain. Network tests used loopback, not a public WAN or
-  rented hosts. Operators restart the daemon manually.
+  administrative domain. Workers can poll trusted gateways with their API
+  credentials and report evidence for local attempts. They require trusted
+  execution and truthful reports. The API accepts bounded requests (256 KiB).
+  Direct worker storage administration is outside this interface.
+  Network tests used loopback with simulated GPUs. Public WANs and rented
+  hosts have not been tested. Operators restart the daemon manually.
 - Control state uses a single replicated JSON snapshot and conditional writes.
   This makes grant, wait graph and lifecycle changes atomic. Job history and
   request receipts accumulate. The record must fit the embedded store's

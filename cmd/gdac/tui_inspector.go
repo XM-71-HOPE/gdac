@@ -181,6 +181,10 @@ func (s *detailSheet) node(id string) {
 		s.line(amber, "Waiting for node registration")
 		return
 	}
+	if role == "voter" {
+		s.line("", "Voting node · no compute resources")
+		return
+	}
 	if role == "entry" {
 		s.section("API access")
 		s.line("", "Non-voting entry node")

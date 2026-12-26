@@ -4,6 +4,7 @@
 package cluster
 
 import (
+	"bytes"
 	"context"
 	"crypto/tls"
 	"encoding/json"
@@ -234,6 +235,7 @@ func (s *Session) Publish(ctx context.Context, info []byte) error {
 }
 
 type Presence struct {
+	lease    client.LeaseID
 	Data     []byte
 	revision int64
 }
@@ -268,7 +270,7 @@ func (s *Store) Read(ctx context.Context) (View, error) {
 			v.Revision, v.State = kv.ModRevision, kv.Value
 		default:
 			if id, ok := strings.CutPrefix(k, activePrefix); ok {
-				v.Active[id] = Presence{kv.Value, kv.ModRevision}
+				v.Active[id] = Presence{Data: kv.Value, revision: kv.ModRevision, lease: client.LeaseID(kv.Lease)}
 			}
 		}
 	}
@@ -309,6 +311,52 @@ func (s *Session) cas(ctx context.Context, v View, state []byte, conds []client.
 	}
 	conds = append(conds, s.live(), client.Compare(client.ModRevision(networkKey), "=", v.NetworkRev), client.Compare(client.ModRevision(stateKey), "=", v.Revision))
 	r, err := s.store.kv.Txn(ctx).If(conds...).Then(client.OpPut(stateKey, string(state))).Commit()
+	if err != nil {
+		return err
+	}
+	if !r.Succeeded {
+		return ErrConflict
+	}
+	return nil
+}
+
+// RecordWorker attaches a worker registration to its own short lease. An API
+// gateway can disappear without withdrawing the worker's session. The caller
+// validates the node certificate and session before applying any evidence.
+func (s *Session) RecordWorker(ctx context.Context, v View, id string, facts, state []byte) error {
+	p := v.Network.Nodes[id]
+	if p.Phase != Active || p.Kind() != Worker || v.Network.Nodes[s.store.id].Phase != Active {
+		return ErrRetired
+	}
+	kv := s.store.kv
+	key := activePrefix + id
+	old, live := v.Active[id]
+	lease := old.lease
+	if !live {
+		l, err := kv.Grant(ctx, 6)
+		if err != nil {
+			return err
+		}
+		lease = l.ID
+	} else {
+		if _, err := kv.KeepAliveOnce(ctx, lease); err != nil {
+			return err
+		}
+	}
+	var ops []client.Op
+	if !bytes.Equal(old.Data, facts) {
+		ops = append(ops, client.OpPut(key, string(facts), client.WithLease(lease)))
+	}
+	if !bytes.Equal(v.State, state) {
+		ops = append(ops, client.OpPut(stateKey, string(state)))
+	}
+	// A poll without changes already has a linearizable snapshot.
+	if len(ops) == 0 {
+		return nil
+	}
+	r, err := kv.Txn(ctx).If(s.live(), client.Compare(client.ModRevision(networkKey), "=", v.NetworkRev),
+		client.Compare(client.ModRevision(stateKey), "=", v.Revision),
+		client.Compare(client.ModRevision(key), "=", old.revision)).Then(ops...).Commit()
 	if err != nil {
 		return err
 	}

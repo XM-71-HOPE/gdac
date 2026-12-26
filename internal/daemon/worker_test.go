@@ -1,0 +1,95 @@
+package daemon
+
+import (
+	"encoding/json"
+	"strings"
+	"testing"
+
+	"gdac/internal/cluster"
+	"gdac/internal/control"
+	"gdac/internal/domain"
+	"gdac/internal/scheduler"
+)
+
+func TestWorkerViewRedaction(t *testing.T) {
+	m := scheduler.Node{ID: "rented", RAM: 16, GPUs: []domain.GPU{{UUID: "v", VRAM: 16}}}
+	f := control.Fleet{"rented": {Hardware: m, Session: "lease"}}
+	j := &control.Job{ID: "test"}
+	j.Spec.Commands = domain.Commands{Start: "private-script", Finalize: "private-finalize"}
+	j.Spec.Requires.RAM = 1
+	j.Spec.Requires.GPU.VRAM = 1
+	other := *j
+	other.ID = "unrelated"
+	other.Spec.Requires.Node.ID = "home"
+	st := &control.State{Jobs: map[string]*control.Job{"test": j, "unrelated": &other}}
+	st.Catalog.Versions = map[string]*control.Version{"a@1.0.0": {Replicas: map[string]control.Replica{"rented": {Origin: "auto"}, "home": {Path: "private-link"}}}}
+	v := cluster.View{Network: cluster.Network{Nodes: map[string]cluster.Participant{"rented": {Phase: cluster.Active, Role: cluster.Worker}, "home": {Phase: cluster.Active, Role: cluster.Compute}}}}
+	view := func() workerView { return scopedView(st, v, "rented", f, true) }
+	redacted := func() {
+		got := view()
+		b, err := json.Marshal(got)
+		if err != nil || got.State.Jobs["test"] == nil || got.State.Jobs["unrelated"] != nil || strings.Contains(string(b), "private-") {
+			t.Fatalf("bad scope %s %v", b, err)
+		}
+	}
+	redacted()
+	a := &control.Attempt{ID: "one", Node: "rented", Main: control.Command{Kind: "start", ID: "cmd", Phase: control.Ready}}
+	j.Attempts = []*control.Attempt{a}
+	redacted()
+	a.Main.Phase = control.Granted
+	cmd := view().State.Jobs["test"].Spec.Commands
+	if cmd.Start != "private-script" || cmd.Finalize == "private-finalize" {
+		t.Fatal(cmd)
+	}
+	a.Main.Phase = control.Running
+	redacted()
+}
+
+func TestWorkerCannotGrantOrReleaseOtherJobs(t *testing.T) {
+	a := &control.Attempt{ID: "one", Node: "rented", Main: control.Command{ID: "cmd", Kind: "start", Phase: control.Ready, Owner: "lease"}}
+	j := &control.Job{ID: "test", Revision: 2, Attempts: []*control.Attempt{a}}
+	st := &control.State{Jobs: map[string]*control.Job{"test": j}}
+	evidence := attemptEvidence{Job: j.ID, Revision: 2, Attempt: a.ID, Released: true}
+	if recordEvidence(st, "rented", "lease", evidence) == nil || a.Released {
+		t.Fatal("released live command")
+	}
+	evidence.Released = false
+	for _, phase := range []control.Phase{control.Granted, control.Running, control.Exited} {
+		evidence.Reports = []control.Report{{Attempt: a.ID, Command: "cmd", Owner: "lease", Phase: phase}}
+		if recordEvidence(st, "rented", "lease", evidence) == nil || a.Main.Phase != control.Ready {
+			t.Fatal("ungrounded transition", phase)
+		}
+	}
+	a.Main.Phase = control.Granted
+	evidence.Released = true
+	if err := recordEvidence(st, "other", "lease", evidence); err != nil || a.Released || j.Started {
+		t.Fatal("foreign execution report", err)
+	}
+	if err := recordEvidence(st, "rented", "lease", evidence); err != nil || !a.Released || j.Result != control.Succeeded {
+		t.Fatal("valid exit", err)
+	}
+	if err := recordEvidence(st, "rented", "lease", evidence); err != nil || len(j.Attempts) != 1 {
+		t.Fatal("duplicate response", err)
+	}
+}
+
+func TestWorkerSessionAndSampleValidation(t *testing.T) {
+	st := &control.State{}
+	f := control.Fleet{"rented": {Session: "original"}}
+	p := workerPoll{Facts: control.Facts{Session: "new", Hardware: scheduler.Node{ID: "rented", Unavailable: "warming up"}}}
+	if applyPoll(st, "rented", f, p) == nil {
+		t.Fatal("stole a live session")
+	}
+	if applyPoll(st, "other", f, p) == nil {
+		t.Fatal("wrong node")
+	}
+	delete(f, "rented")
+	p.Facts.Hardware.Allocations = scheduler.Allocations{}
+	if applyPoll(st, "rented", f, p) == nil {
+		t.Fatal("worker injected an allocation")
+	}
+	p.Facts.Hardware.Allocations = nil
+	if err := applyPoll(st, "rented", f, p); err != nil || !f["rented"].Ephemeral {
+		t.Fatal(err)
+	}
+}

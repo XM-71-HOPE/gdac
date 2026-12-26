@@ -27,6 +27,7 @@ import (
 func initialize(args []string, out io.Writer) error {
 	f := flag.NewFlagSet("init", flag.ContinueOnError)
 	f.SetOutput(out)
+	role := f.String("role", "", "initial voting node: compute (default) or voter")
 	id := f.String("id", "local", "initial node ID")
 	host := f.String("host", "127.0.0.1", "initial node IP address")
 	pending := f.Bool("join", false, "initialize for enrollment only")
@@ -37,11 +38,11 @@ func initialize(args []string, out io.Writer) error {
 	if err := f.Parse(args); err != nil {
 		return err
 	}
-	if *root == "" || f.NArg() != 0 || *topology != "" && *virtual != "" {
-		return errors.New("usage: gdac init [--dir NEW_DIR] [--virtual 16GiB | --topology FILE | --join]")
+	if *root == "" || f.NArg() != 0 || *topology != "" && (*virtual != "" || *role != "") {
+		return errors.New("usage: gdac init [--dir NEW_DIR] [--role compute|voter] [--virtual 16GiB | --topology FILE | --join]")
 	}
 	if *pending {
-		if *topology != "" || *virtual != "" || *id != "local" || *host != "127.0.0.1" || *port != 9870 {
+		if *role != "" || *topology != "" || *virtual != "" || *id != "local" || *host != "127.0.0.1" || *port != 9870 {
 			return errors.New("node settings come from the invitation")
 		}
 		if err := initJoin(*root); err != nil {
@@ -50,7 +51,10 @@ func initialize(args []string, out io.Writer) error {
 		fmt.Fprintln(out, "Ready for gdac join in", *root)
 		return nil
 	}
-	nodes := []config.Machine{{ID: *id, Host: *host, Port: *port}}
+	if *role != "" && !cluster.Role(*role).Votes() {
+		return errors.New("initial node role must be compute or voter")
+	}
+	nodes := []config.Machine{{Role: cluster.Role(*role), ID: *id, Host: *host, Port: *port}}
 	if err := virtualGPU(&nodes[0], *virtual); err != nil {
 		return err
 	}
@@ -134,10 +138,7 @@ func remote(args []string, out io.Writer) error {
 		}
 		for _, id := range slices.Sorted(maps.Keys(nodes)) {
 			p := nodes[id]
-			role := "compute"
-			if p.Compute == nil {
-				role = "entry"
-			}
+			role := p.Kind()
 			fmt.Fprintf(out, "%s  %s  %s  %s\n", id, role, p.Phase, p.API)
 		}
 		return nil

@@ -26,7 +26,7 @@ func virtualGPU(m *config.Machine, value string) error {
 		return nil
 	}
 	var size domain.Bytes
-	if err := size.UnmarshalText([]byte(value)); err != nil || size == 0 || m.EntryOnly {
+	if err := size.UnmarshalText([]byte(value)); err != nil || size == 0 || !m.Kind().Executes() {
 		return errors.New("invalid virtual GPU capacity or node role")
 	}
 	m.Virtual = true
@@ -42,6 +42,7 @@ func invite(args []string, out io.Writer) error {
 	f.StringVar(&m.ID, "id", "", "new node ID")
 	f.StringVar(&m.Host, "host", "", "new node IP address")
 	f.IntVar(&m.Port, "port", 9870, "first of three ports")
+	role := f.String("role", "", "node role: compute (default), worker, voter or entry")
 	f.BoolVar(&m.EntryOnly, "entry-only", false, "non-voting API node")
 	ttl := f.Duration("ttl", 30*time.Minute, "time to redeem")
 	virtual := f.String("virtual", "", "simulated GPU capacity")
@@ -50,8 +51,12 @@ func invite(args []string, out io.Writer) error {
 		return err
 	}
 	if *root == "" || *dest == "" || f.NArg() != 0 {
-		return errors.New("usage: gdac invite [--dir ROOT] --id NODE --host IP --out NEW_FILE")
+		return errors.New("usage: gdac invite [--dir ROOT] --id NODE --host IP [--role ROLE] --out NEW_FILE")
 	}
+	if m.EntryOnly && *role != "" {
+		return errors.New("choose either --role or --entry-only")
+	}
+	m.Role = cluster.Role(*role)
 	if err := virtualGPU(&m, *virtual); err != nil {
 		return err
 	}
@@ -76,7 +81,7 @@ func invite(args []string, out io.Writer) error {
 	if err := m.CheckEndpoints(n.Nodes); err != nil {
 		return err
 	}
-	seeds := config.Client{Endpoints: n.Endpoints()}
+	seeds := config.Client{Endpoints: n.Gateways()}
 	for _, member := range n.Voters() {
 		if seeds.Endpoints[member.ID] != "" {
 			seeds.Default = member.ID
