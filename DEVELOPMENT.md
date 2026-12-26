@@ -227,6 +227,12 @@ name, recovered a duplicate-name submission as a local template and
 submitted an edited copy through the CLI. Both queued jobs retained
 their intended priority.
 
+The PTY test also submits a duplicate job name through both `:new` and
+`gdac new`. After each rejection it reopens the draft, checks that the
+edited priority survived, changes the name and submits once. The test
+checks the final job count and verifies the original template is unchanged.
+`TestDraftErrorScroll` checks long diagnostics at 24×12.
+
 `TestJobEditorAndTemplates`, `TestDefaultEditor`, `TestTemplateWriteBoundary`
 and `TestFailedSubmissionKeepsDraft` cover offline edits, editor arguments,
 failed writes, stale content and source preservation. `TestDashboardEditorFlow`,

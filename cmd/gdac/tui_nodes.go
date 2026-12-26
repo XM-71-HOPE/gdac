@@ -17,7 +17,7 @@ const (
 var nodeOptions = [...]struct{ label, on, off, detail string }{
 	nodeSharing:  {"Sharing", "Jobs can run together", "One job runs at a time", "A job with an exclusive GPU still gets that card to itself."},
 	nodeBackfill: {"Backfill", "Smaller jobs can pass waiting jobs", "Waiting jobs have first claim", "Backfill can delay a job that needs the same GPU or host RAM."},
-	nodeTransfer: {"Auto-transfer", "Accepts automatic package transfers", "Manual transfers only", "Only jobs submitted with --auto-transfer can request a copy."},
+	nodeTransfer: {"Auto-transfer", "Accepts automatic package transfers", "Manual transfers only", "The job must also allow transfers via auto_transfer or --auto-transfer."},
 	nodeLabels:   {"Labels", "", "", "Jobs can require or prefer these labels."},
 }
 

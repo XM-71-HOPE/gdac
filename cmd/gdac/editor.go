@@ -260,18 +260,26 @@ func (o commonOptions) author(ctx context.Context, args []string, in io.Reader, 
 			if err := b.editFile(ctx); err != nil {
 				return err
 			}
+			if b.invalid == nil && b.target != "" {
+				failure = writeTemplate(o.dir, b.target, b.data, b.original, out)
+				if failure == nil {
+					return nil
+				}
+			}
 		}
-		if b.invalid != nil {
+		// Keep the reason next to the edit prompt, even for long job files.
+		switch {
+		case b.invalid != nil:
 			fmt.Fprintln(out, "Invalid draft:", safeText(b.invalid.Error()))
 			fmt.Fprint(out, "[e] Edit again  [q] Discard > ")
-		} else if b.target != "" {
-			failure = writeTemplate(o.dir, b.target, b.data, b.original, out)
-			if failure == nil {
-				return nil
-			}
+		case failure != nil:
 			fmt.Fprintln(out, safeText(failure.Error()))
-			fmt.Fprint(out, "[t] Save as another template  [q] Discard > ")
-		} else {
+			fmt.Fprint(out, "[e] Edit again  ")
+			if b.target == "" {
+				fmt.Fprint(out, "[s] Submit  ")
+			}
+			fmt.Fprint(out, "[t] Save as template  [q] Discard > ")
+		default:
 			fmt.Fprintln(out, "Job preview")
 			for line := range strings.SplitSeq(b.preview, "\n") {
 				fmt.Fprintln(out, safeText(line))
@@ -293,7 +301,7 @@ func (o commonOptions) author(ctx context.Context, args []string, in io.Reader, 
 		switch strings.TrimSpace(scanner.Text()) {
 		case "e":
 			b.wantEdit = true
-		case "q", "\x1b", "":
+		case "q", "\x1b":
 			fmt.Fprintln(out, "Draft discarded")
 			return nil
 		case "t":
@@ -304,7 +312,6 @@ func (o commonOptions) author(ctx context.Context, args []string, in io.Reader, 
 					if failure == nil {
 						return nil
 					}
-					fmt.Fprintln(out, safeText(failure.Error()))
 				}
 			}
 		case "s":
@@ -317,7 +324,6 @@ func (o commonOptions) author(ctx context.Context, args []string, in io.Reader, 
 					return nil
 				}
 				failure = err
-				fmt.Fprintln(out, safeText(err.Error()))
 			}
 		}
 	}

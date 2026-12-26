@@ -244,10 +244,11 @@ network-wide name checks still depend on the server.
 | t | Save as a new local template without submitting |
 | Esc | Discard the draft in the dashboard |
 
-At the standalone CLI prompt, press Enter after each response. Use
-`q` to discard. Keep your editor open until you have saved the file.
-A nonzero editor exit rejects that edit. If submission fails, you can
-still save a template. Check the job list after a lost connection before
+If validation or submission fails, GDAC shows the reason and keeps your
+draft. Press `e` to edit it again, then `s` to submit the corrected version.
+In the dashboard, scroll with ↑/↓ to read a long error. At the CLI prompt,
+press Enter after each response and use `q` to discard. A nonzero editor
+exit rejects that edit. Check the job list after a lost connection before
 submitting an edited copy.
 
 ```sh

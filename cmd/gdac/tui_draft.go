@@ -66,6 +66,7 @@ func (d *dashboard) runEditor(ctx context.Context, fd int, prev *term.State, out
 func (d *dashboard) saveDraft(name string, original []byte) {
 	if err := changeTemplate(d.home, name, d.draft.data, original); err != nil {
 		d.draft.problem = err.Error()
+		d.draft.top = 0
 		return
 	}
 	name, _ = templateName(name)
@@ -132,6 +133,7 @@ func (d *dashboard) draftInput(k rune) *control.Action {
 		if b.invalid != nil || b.target != "" {
 			return nil
 		}
+		b.top = 0
 		if d.busy || d.offline != "" {
 			b.problem = "Waiting for the dashboard to reconnect or finish a request"
 			return nil
@@ -182,23 +184,33 @@ func (d *dashboard) drawDraft(lines []string, width int) {
 		if problem == "" && b.invalid != nil {
 			problem = b.invalid.Error()
 		}
-		if problem != "" {
-			msg := commandRows(problem, inner)
-			for _, line := range msg[:min(3, len(msg))] {
-				add(amber, line)
-			}
-			rows = append(rows, rule)
-		}
 		if b.rows == nil || b.wrapWidth != inner {
 			b.rows, b.wrapWidth = commandRows(b.preview, inner), inner
 		}
-		body := b.rows
-		b.page = min(len(body), len(lines)-len(rows)-7)
-		b.top = min(b.top, len(body)-b.page)
-		if w >= 35 && b.page < len(body) {
-			note = fmt.Sprintf("%d–%d / %d", b.top+1, b.top+b.page, len(body))
+		// A long server error may span a whole phone screen. Scroll it
+		// with the draft so the reason and the editor shortcut stay accessible.
+		var messages []string
+		bodyAt := 0
+		if problem != "" {
+			messages = commandRows(problem, inner)
+			bodyAt = len(messages) + 1 // separator
 		}
-		for _, line := range body[b.top : b.top+b.page] {
+		total := bodyAt + len(b.rows)
+		b.page = min(total, len(lines)-7)
+		b.top = min(b.top, total-b.page)
+		if w >= 35 && b.page < total {
+			note = fmt.Sprintf("%d–%d / %d", b.top+1, b.top+b.page, total)
+		}
+		for i := b.top; i < b.top+b.page; i++ {
+			if i < len(messages) {
+				add(amber, messages[i])
+				continue
+			}
+			if i < bodyAt {
+				rows = append(rows, rule)
+				continue
+			}
+			line := b.rows[i-bodyAt]
 			style := ""
 			if strings.HasPrefix(line, "[") {
 				style = teal

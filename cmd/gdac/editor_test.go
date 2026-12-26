@@ -301,7 +301,30 @@ func TestFailedSubmissionKeepsDraft(t *testing.T) {
 	fakeEditor(t, `test -s "$1"`)
 	var out bytes.Buffer
 	// No credentials here. The operator can still save the work locally.
-	if err := run([]string{"new", "../../examples/job.toml"}, strings.NewReader("s\nt\nlocal\n"), &out); err != nil || !strings.Contains(out.String(), "Saved @local") {
+	if err := run([]string{"new", "../../examples/job.toml"}, strings.NewReader("s\n\nt\nlocal\n"), &out); err != nil || !strings.Contains(out.String(), "Saved @local") {
 		t.Fatal(err, out.String())
+	}
+	if strings.Count(out.String(), "Job preview") != 1 || !strings.Contains(out.String(), "[e] Edit again") {
+		t.Fatal("submission error buried by preview", out.String())
+	}
+}
+
+func TestDraftErrorScroll(t *testing.T) {
+	d := dashboardFixture()
+	typeKeys(&d, "n")
+	b := d.draft
+	b.wantEdit = false
+	b.problem = strings.Repeat("long name ", 12) + "already in use"
+	var seen string
+	for range 4 {
+		seen += strings.Join(checkedRows(t, &d, 24, 12), "\n")
+		d.input(keyPgDown)
+	}
+	if !strings.Contains(seen, "already in use") {
+		t.Fatal("could not scroll to the end of the error", seen)
+	}
+	d.input('e')
+	if !b.wantEdit || string(b.data) != starter {
+		t.Fatal("edit lost the original draft")
 	}
 }

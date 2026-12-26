@@ -241,6 +241,11 @@ elif mode == 'fix':
     text = text.replace('start = ""', 'start = "exit 1"').replace('vram = "8 GiB"', 'vram = "32 GiB"')
 elif mode == 'edit':
     text = text.replace('priority = 0', 'priority = 17')
+elif mode == 'duplicate':
+    text = text.replace('priority = 17', 'priority = 19')
+elif mode in ('retry-cli', 'retry-tui'):
+    assert 'priority = 19' in text
+    text = text.replace('from-editor', mode)
 else:
     raise SystemExit(2)
 path.write_text(text)
@@ -271,9 +276,40 @@ path.write_text(text)
             os.write(master, b"s")
             expect(master, b"accepted")
             assert json.loads(cli("--json", "status", "from-editor"))["priority"] == 17
+            # The name is valid TOML but taken in this network. Reopening
+            # must keep the unsaved priority edit and leave @training alone.
+            os.write(master, b":new @training\r")
+            expect(master, b"Editor input > ")
+            os.write(master, b"duplicate\r")
+            expect(master, b"Job preview")
+            os.write(master, b"s")
+            expect(master, b"already")
+            os.write(master, b"e")
+            expect(master, b"Editor input > ")
+            os.write(master, b"retry-tui\r")
+            expect(master, b"Job preview")
+            os.write(master, b"s")
+            expect(master, b"accepted")
+            assert json.loads(cli("--json", "status", "retry-tui"))["priority"] == 19
             os.write(master, b"q")
             assert dashboard.wait(timeout=5) == 0
             assert termios.tcgetattr(slave) == before
+        with process([BIN / "gdac", "new", "@training"], stdin=slave, stdout=slave, stderr=slave,
+                     env=dict(env, GDAC_EDITOR=f'python3 "{editor}"')) as author:
+            expect(master, b"Editor input > ")
+            os.write(master, b"duplicate\r")
+            expect(master, b"[s] Submit")
+            os.write(master, b"s\r")
+            expect(master, b"[e] Edit again")
+            os.write(master, b"e\r")
+            expect(master, b"Editor input > ")
+            os.write(master, b"retry-cli\r")
+            expect(master, b"[s] Submit")
+            os.write(master, b"s\r")
+            assert author.wait(timeout=5) == 0
+        assert json.loads(cli("--json", "status", "retry-cli"))["priority"] == 19
+        assert 'priority = 17' in cli("template", "show", "training")
+        assert len(json.loads(cli("--json", "status"))["jobs"]) == 5
         print("Passed PTY, editor handoff, template submission, dry run, private venv and output verification")
 
 

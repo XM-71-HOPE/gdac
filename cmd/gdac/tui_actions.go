@@ -42,7 +42,7 @@ var jobOptions = [...]struct{ section, label, key, summary, detail string }{
 	viewLogs:        {"", "View logs", "", "Command output by attempt", "Logs open on the latest attempt's main command."},
 	retryPrep:       {"", "Retry preparation", "", "Nodes can retry failed setup", "Nodes where setup failed become eligible again."},
 	retryCancel:     {"", "Retry cancel", "", "The interrupt script runs again", "Some files may have changed."},
-	runAgain:        {"Reuse", "Run again", "", "Preview a new job with these settings", "Commands start from the beginning. Use a unique name for each open job."},
+	runAgain:        {"Reuse", "Run again", "", "Preview a new job with these settings", "If the original job is still open, the new job needs a different name."},
 	duplicateJob:    {"", "Duplicate and edit", "", "An editable copy of this job", "Changes apply only to the new draft."},
 	saveJobTemplate: {"", "Save as template", "", "A local copy of this job definition", "The template includes the current priority and bound dependencies."},
 }
@@ -446,7 +446,7 @@ func (d *dashboard) actionPanel(w, height int) []string {
 	case m.editing && m.selected == editPriority:
 		help = "Integer, min or max"
 	case m.editing && m.selected == renameJob:
-		help = "Open jobs need unique names."
+		help = "The new name should be unique among open jobs."
 	case m.selected == cancelJob && j.Suspended():
 		help, style = "Resumes on the original GPU first.", amber
 	case m.selected == forceStop:

@@ -1,29 +1,33 @@
-# GDAC job · Saving this draft does not start a job.
-# A job needs a name, a start command, host RAM and VRAM per GPU.
+# GDAC job · Saving this draft does not submit it.
+# Fill in name and start, then check the memory requests below.
 
-# Names are unique among open jobs. Closed names can be reused.
+# Your job name should be unique among open jobs.
 name = ""
-priority = 0        # Higher runs first. Ties follow queue order.
+priority = 0        # Higher values rank earlier. Ties follow queue order.
 
-# Optional settings belong above the first [table].
-# can_preempt = true           # May interrupt lower-priority jobs.
-# preemptible = true           # Requires both interrupt and resume below.
-# require = ["train:success"]  # Also accepts :start or :closed (default).
-# when = ["server:running"]    # Checked only at first start.
-# auto_transfer = false        # Enables copying missing inputs when true.
-# environment = "envs/train@1.0.0"  # Native by default.
+# Optional job settings go before the first [table].
+# can_preempt = true                # May interrupt lower-priority jobs.
+# preemptible = true                # May yield to higher-priority jobs.
+# require = ["train:success"]       # Also accepts :start or :closed (default).
+# when = ["server:running"]         # Checked only before the first launch.
+# auto_transfer = false             # If true, GDAC may copy missing inputs.
+# environment = "envs/train@1.0.0"  # Defaults to the native environment.
 
 [commands]
-# Runs via /bin/sh -c in /job on the selected node, outside your project directory.
-# inputs/ is read-only. outputs/ persists across attempts. tmp/ is per attempt.
-# Example: start = "echo hello > outputs/result"
+# GDAC runs commands via /bin/sh -c in /job on the selected node.
+# inputs/ is read-only. Use outputs/ for files you need across attempts
+# and tmp/ for files you need only during this attempt.
+# Example command: echo hello > outputs/result
 start = ""
 
-# Optional hooks. Interrupt returns after a checkpoint is safe to resume.
+# To support interruption, define both interrupt and resume.
+# For a pause or preemption, your interrupt script should report success
+# only when your job can safely resume.
 # interrupt = "bash inputs/code/interrupt.sh"
 # resume = "bash inputs/code/resume.sh"
-# finalize = "bash inputs/code/upload.sh"       # After successful execution.
-# on_failure = "bash inputs/code/report.sh"     # After execution failure.
+
+# finalize = "bash inputs/code/upload.sh"    # Runs before GDAC reports success.
+# on_failure = "bash inputs/code/report.sh"  # Runs if the job fails.
 
 [requires]
 ram = "8 GiB"       # Total host memory for this job.
@@ -33,7 +37,7 @@ count = 1           # Number of GPUs on a single node, or "all".
 vram = "8 GiB"      # Memory per GPU.
 # exclusive = "gpu" # "none" (default), "gpu" or "node".
 
-# The alias on the left becomes a directory under inputs/.
+# These aliases let your commands read from inputs/code and inputs/data.
 # [requires.package]
 # code = { name = "projects/train", version = "1.0.0" }
 # data = { name = "datasets/books", version = "1.4.0" }
