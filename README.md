@@ -70,3 +70,34 @@ contains administrator credentials in `client/`, private node credentials
 under `nodes/` and signing keys under `offline/`. Keep these directories out
 of source control and job inputs. Anyone with the client key can run commands.
 Use disposable test data while development continues.
+
+## Work with packages
+
+Node paths are local to the server selected by `--node`. By default, create
+an `inbox` directory under that node's directory and put a dataset in it.
+Additional allowed paths can be set as absolute `link_roots` on that node.
+Never authorize a directory containing node credentials. The package scanner
+rejects symbolic links. A link leaves the external directory in place. An
+import copies its contents into managed storage.
+
+```sh
+bin/gdac link "$HOME/gdac-demo/nodes/local/inbox/books" datasets/books@1.4.0
+bin/gdac verify datasets/books@1.4.0
+bin/gdac storage
+```
+
+Add a package requirement to a job and refer to `inputs/books` in its commands.
+
+```toml
+[requires.package]
+books = { name = "datasets/books", version = ">=1.2.0, <2.0.0" }
+```
+
+Use `gdac transfer datasets/books@1.4.0 --to NODE` for an explicit transfer.
+The command returns a transfer ID. Check `gdac storage` for completion.
+`gdac submit job.toml --auto-transfer` allows the scheduler to fill a missing
+input on an otherwise idle node. Use `gdac allow-auto datasets/books@1.4.0 false`
+to disable automatic transfer of all versions of the package. Preview cleanup
+with `gdac prune --node NODE --auto --unused-for 7d`. Applying the preview
+requires repeating the selection with `--apply`. A writable external link
+alone cannot justify removing the last managed copy.

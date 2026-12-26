@@ -17,6 +17,8 @@ import (
 	"gdac/internal/runtime"
 )
 
+var ErrChecking = errors.New("input verification in progress")
+
 type Executor struct {
 	Backend runtime.Backend
 	Session string
@@ -139,6 +141,9 @@ func (e *Executor) stepCommand(j *control.Job, a *control.Attempt, c *control.Co
 			return nil
 		}
 		if _, err := e.localSession(j); err != nil {
+			if errors.Is(err, ErrChecking) {
+				return nil
+			}
 			return report(control.Sealed, 0, err.Error())
 		}
 		if c.Phase == control.Ready {
@@ -183,6 +188,9 @@ func (e *Executor) stepCommand(j *control.Job, a *control.Attempt, c *control.Co
 				return nil
 			}
 			if _, err := e.Inputs(j); err != nil {
+				if errors.Is(err, ErrChecking) {
+					return nil
+				}
 				return seal(err.Error())
 			}
 		}

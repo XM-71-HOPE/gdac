@@ -9,6 +9,7 @@ import (
 	"log"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
 	"gdac/internal/api"
@@ -40,16 +41,25 @@ func readJSON(w http.ResponseWriter, r *http.Request, v any) bool {
 func (s *server) routes() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /v1/status", s.status)
+	mux.HandleFunc("POST /v1/storage", s.storageAction)
 	mux.HandleFunc("GET /v1/logs/{id}", s.logs)
 	mux.HandleFunc("POST /v1/actions", s.action)
 	mux.HandleFunc("POST /v1/check", s.action)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.TLS != nil && len(r.TLS.VerifiedChains) > 0 && r.Method == "GET" && strings.HasPrefix(r.URL.Path, "/v1/peer/") {
+			s.peer(w, r)
+			return
+		}
 		if r.TLS == nil || len(r.TLS.VerifiedChains) == 0 || r.TLS.PeerCertificates[0].Subject.CommonName != "operator" {
 			log.Printf("denied %s %q from %s", r.Method, r.URL.Path, r.RemoteAddr)
 			http.Error(w, "operator identity required", 403)
 			return
 		}
-		ctx, cancel := context.WithTimeout(r.Context(), 8*time.Second)
+		timeout := 8 * time.Second
+		if r.URL.Path == "/v1/storage" {
+			timeout = 24 * time.Hour
+		}
+		ctx, cancel := context.WithTimeout(r.Context(), timeout)
 		defer cancel()
 		mux.ServeHTTP(w, r.WithContext(ctx))
 	})
@@ -128,11 +138,23 @@ func (s *server) action(w http.ResponseWriter, r *http.Request) {
 					report[id] = n.Hardware.Unavailable
 					continue
 				}
-				if j.Spec.Requires.Node.ID != "" && j.Spec.Requires.Node.ID != id {
-					report[id] = "node does not match"
+				if err := n.Hardware.MatchesIdle(j.Spec.Requires.Requirements); err != nil {
+					report[id] = err.Error()
 					continue
 				}
-				report[id] = fmt.Sprintf("unverified: %s environment and %d input packages", j.Spec.Environment.Runtime, len(j.Spec.Requires.Packages))
+				inputs, _, err := st.Catalog.Resolve(j, id, false, f)
+				if err != nil {
+					report[id] = err.Error()
+					continue
+				}
+				kind := j.Spec.Environment.Runtime
+				if kind == "" {
+					kind = "native"
+				}
+				if j.Spec.Environment.Package != "" {
+					kind = j.Spec.Environment.Package
+				}
+				report[id] = fmt.Sprintf("hardware matches, %d catalog inputs available. Files and %s environment unverified", len(inputs), kind)
 			}
 			respond(w, report)
 			return

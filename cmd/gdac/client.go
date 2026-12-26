@@ -89,6 +89,8 @@ func remote(args []string, out io.Writer) error {
 		return err
 	}
 	switch args[0] {
+	case "link", "import", "transfer", "verify", "unlink", "pin", "allow-auto", "storage", "prune":
+		return storage(ctx, c, o.node, args, out)
 	case "status", "logs":
 		var st api.Status
 		if err := c.Call(ctx, o.node, "/v1/status", nil, &st); err != nil {

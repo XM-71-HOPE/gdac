@@ -110,3 +110,15 @@ func (n Node) visitSets(r domain.Requirements, visit func([]domain.GPU)) error {
 	}
 	return nil
 }
+
+// MatchesIdle performs only structural and hardware checks. It makes no
+// reservation and intentionally ignores contention with existing jobs.
+func (n Node) MatchesIdle(r domain.Requirements) error {
+	if err := r.Validate(); err != nil {
+		return err
+	}
+	if len(n.GPUs) == 0 {
+		return fmt.Errorf("no managed GPUs")
+	}
+	return n.visitSets(r, func([]domain.GPU) {})
+}

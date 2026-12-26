@@ -64,18 +64,20 @@ type Input struct {
 }
 
 type Attempt struct {
-	ID          string     `json:"id"`
-	Node        string     `json:"node"`
-	GPUs        []string   `json:"gpus"`
-	Main        Command    `json:"main"`
-	Stops       []*Command `json:"stops,omitempty"`
-	Finalize    *Command   `json:"finalize,omitempty"`
-	OnFailure   *Command   `json:"on_failure,omitempty"`
-	StopFailed  bool       `json:"stop_failed,omitempty"` // failed while main was still alive
-	Interrupted string     `json:"interrupted,omitempty"`
-	Kill        bool       `json:"kill,omitempty"`
-	Released    bool       `json:"released,omitempty"` // local resource verification
-	Uncertain   string     `json:"uncertain,omitempty"`
+	Inputs      map[string]Input `json:"inputs,omitempty"`
+	Instance    string           `json:"instance,omitempty"`
+	ID          string           `json:"id"`
+	Node        string           `json:"node"`
+	GPUs        []string         `json:"gpus"`
+	Main        Command          `json:"main"`
+	Stops       []*Command       `json:"stops,omitempty"`
+	Finalize    *Command         `json:"finalize,omitempty"`
+	OnFailure   *Command         `json:"on_failure,omitempty"`
+	StopFailed  bool             `json:"stop_failed,omitempty"` // failed while main was still alive
+	Interrupted string           `json:"interrupted,omitempty"`
+	Kill        bool             `json:"kill,omitempty"`
+	Released    bool             `json:"released,omitempty"` // local resource verification
+	Uncertain   string           `json:"uncertain,omitempty"`
 }
 
 func (a *Attempt) Stop() *Command {
@@ -97,9 +99,9 @@ func (a *Attempt) Commands() []*Command {
 }
 
 type Job struct {
-	Generation uint64 `json:"generation,omitempty"`
-	ID   string      `json:"id"`
-	Spec domain.Spec `json:"spec"`
+	Generation uint64      `json:"generation,omitempty"`
+	ID         string      `json:"id"`
+	Spec       domain.Spec `json:"spec"`
 	domain.Rank
 	Intent     Intent                `json:"intent"`
 	Started    bool                  `json:"started"`
@@ -157,6 +159,7 @@ type Receipt struct {
 }
 
 type State struct {
+	Catalog  Catalog             `json:"catalog"`
 	Handoffs map[string]*Handoff `json:"handoffs,omitempty"`
 	Sequence uint64              `json:"sequence"`
 	Jobs     map[string]*Job     `json:"jobs"`

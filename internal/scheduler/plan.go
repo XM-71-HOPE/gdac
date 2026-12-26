@@ -13,7 +13,11 @@ import (
 // Request is a runnable candidate. Its caller resolves intent, dependencies,
 // package availability and the two preemption policy switches before planning.
 type Request struct {
-	ID string `json:"id"`
+	// Preserve a first-start condition until the leader can check it at
+	// grant time. This is not a lifetime dependency.
+	KeepRunning  []string          `json:"keep_running,omitempty"`
+	VendorByNode map[string]string `json:"vendor_by_node,omitempty"`
+	ID           string            `json:"id"`
 	domain.Rank
 	Requires    domain.Requirements `json:"requires"`
 	Prefers     domain.Preference   `json:"prefers,omitempty"`
@@ -225,6 +229,14 @@ func Schedule(s Snapshot) (Plan, error) {
 		}
 		w := best.node
 		w.target = best.target
+		for _, id := range r.KeepRunning {
+			for _, host := range work {
+				if a, ok := host.target[id]; ok {
+					a.Held = true
+					host.target[id] = a
+				}
+			}
+		}
 		if w.guard != nil {
 			w.guard.limit -= r.Requires.RAM
 		}
@@ -257,6 +269,12 @@ func (w *workingNode) place(r Request) (*choice, []string, string) {
 	var best *choice
 	var ids []string
 	var reason string
+	if vendor := r.VendorByNode[w.ID]; vendor != "" {
+		if want := r.Requires.GPU.Vendor; want != "" && norm(want) != norm(vendor) {
+			return nil, nil, "environment and GPU vendors conflict"
+		}
+		r.Requires.GPU.Vendor = vendor
+	}
 	err := w.visitSets(r.Requires, func(cards []domain.GPU) {
 		g := r.Requires.GPU
 		a := Allocation{Rank: r.Rank, RAM: r.Requires.RAM, VRAM: map[string]domain.Bytes{}, Exclusive: g.Exclusive, Held: true}

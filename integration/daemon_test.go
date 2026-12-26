@@ -249,3 +249,49 @@ finalize="echo finalized > outputs/final"
 		t.Fatalf("launch count: %s %v", launches, err)
 	}
 }
+
+func TestPackageTransferAndRetentionT07T68(t *testing.T) {
+	r := newRig(t, 2)
+	path := r.dir + "/deployment/nodes/n0/inbox/corpus"
+	if err := os.MkdirAll(path, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path+"/data", []byte("verified\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	ref := "datasets/corpus@1.4.0"
+	r.cli("link", path, ref)
+	file := r.file("package.toml", `name="transfer"
+[requires]
+ram="1 GiB"
+[requires.node]
+id="n1"
+[requires.gpu]
+vram="8 GiB"
+[requires.package]
+corpus={name="datasets/corpus",version=">=1.3.0,<2.0.0"}
+[commands]
+start="cat inputs/corpus/data"
+`)
+	r.cli("submit", file, "--auto-transfer")
+	r.wait("n0", func(st api.Status) bool {
+		j := st.Jobs["job-1"]
+		return j != nil && j.Result == control.Succeeded && j.Allocation == nil
+	})
+	if r.cli("logs", "job-1") != "verified\n" {
+		t.Fatal("wrong replica")
+	}
+	if got := r.cli("prune", "--node", "n1", "--auto", "--apply"); !strings.Contains(got, "writable") {
+		t.Fatal(got)
+	}
+	if out := r.cli("transfer", ref, "--to", "n1"); !strings.Contains(out, `"done": true`) {
+		t.Fatal(out)
+	}
+	r.cli("import", path, ref)
+	if got := r.cli("prune", "--node", "n1", "--auto", "--apply"); !strings.Contains(got, "removed replica") {
+		t.Fatal(got)
+	}
+	if _, err := os.Stat(path + "/data"); err != nil {
+		t.Fatal("removed source", err)
+	}
+}

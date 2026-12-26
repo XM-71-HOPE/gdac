@@ -1,0 +1,285 @@
+package daemon
+
+import (
+	"context"
+	"crypto/tls"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log"
+	"maps"
+	"net/http"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	"gdac/internal/config"
+	"gdac/internal/control"
+	"gdac/internal/identity"
+	"gdac/internal/local"
+	"gdac/internal/packages"
+)
+
+func (s *server) peer(w http.ResponseWriter, r *http.Request) {
+	cn := r.TLS.PeerCertificates[0].Subject.CommonName
+	target, ok := strings.CutPrefix(cn, "node-")
+	deny := func() {
+		log.Printf("denied replica request from %q for %q", cn, r.URL.Path)
+		http.Error(w, "no matching transfer or verification authorization", 403)
+	}
+	if !ok || s.cfg.Endpoints[target] == "" {
+		deny()
+		return
+	}
+	st, _, err := s.state(r.Context())
+	if err != nil {
+		http.Error(w, err.Error(), 503)
+		return
+	}
+	kind, id, ok := strings.Cut(strings.TrimPrefix(r.URL.Path, "/v1/peer/"), "/")
+	if !ok {
+		deny()
+		return
+	}
+	c := st.Catalog
+	if kind == "keep" {
+		p := c.Pruning[id]
+		if p.ID == "" || p.ID != r.URL.Query().Get("lock") || p.Keep != s.cfg.ID || p.Target != target || !c.Available(p.Ref, s.cfg.ID) {
+			deny()
+			return
+		}
+		v := c.Versions[p.Ref]
+		if v.Digest != id || v.Replicas[s.cfg.ID].Origin == "link" {
+			deny()
+			return
+		}
+		if err := packages.Verify(s.storage.Path(id), id); err != nil {
+			http.Error(w, err.Error(), 409)
+			return
+		}
+		respond(w, id)
+		return
+	}
+	t := c.Transfers[id]
+	if t == nil || t.Source != s.cfg.ID || t.Target != target || t.Done || !c.Available(t.Ref, s.cfg.ID) {
+		deny()
+		return
+	}
+	v := c.Versions[t.Ref]
+	if v.Digest != t.Digest || !packages.DigestOK(t.Digest) {
+		deny()
+		return
+	}
+	var m packages.Manifest
+	if err := local.Read(s.manifestPath(t.Digest), &m); err != nil {
+		http.Error(w, "manifest unavailable", 409)
+		return
+	}
+	if kind == "manifest" {
+		respond(w, m)
+		return
+	}
+	index, err := strconv.Atoi(r.URL.Query().Get("entry"))
+	if kind != "file" || err != nil || index < 0 || index >= len(m) || m[index].Dir {
+		deny()
+		return
+	}
+	digest, _, err := m.Identify()
+	if err != nil || digest != t.Digest {
+		deny()
+		return
+	}
+	path, err := s.replicaPath(v)
+	if err != nil {
+		deny()
+		return
+	}
+	file, err := packages.OpenFile(path, m[index])
+	if err != nil {
+		http.Error(w, "file unavailable", 409)
+		return
+	}
+	defer file.Close()
+	w.Header().Set("Content-Length", strconv.FormatInt(m[index].Size, 10))
+	_, _ = io.CopyN(w, file, m[index].Size)
+}
+
+func (s *server) peerGet(ctx context.Context, node, action string) (io.ReadCloser, error) {
+	remote := s.cfg.Endpoints[node]
+	if remote == "" {
+		return nil, errors.New("unknown remote node")
+	}
+	cert, err := identity.In(filepath.Join(s.dir, "api")).TLS()
+	if err != nil {
+		return nil, err
+	}
+	cert.VerifyConnection = func(c tls.ConnectionState) error {
+		if c.PeerCertificates[0].Subject.CommonName != "node-"+node {
+			return errors.New("wrong peer")
+		}
+		return nil
+	}
+	tr := http.Transport{TLSClientConfig: cert, DisableKeepAlives: true}
+	req, err := http.NewRequestWithContext(ctx, "GET", remote+"/v1/peer/"+action, nil)
+	if err != nil {
+		return nil, err
+	}
+	res, err := tr.RoundTrip(req)
+	if err != nil {
+		return nil, err
+	}
+	if res.StatusCode != 200 {
+		res.Body.Close()
+		return nil, fmt.Errorf("peer %s: %s", node, res.Status)
+	}
+	return res.Body, nil
+}
+
+type copyResult struct {
+	id  string
+	err error
+}
+
+func (s *server) receive(ctx context.Context, t control.Transfer) error {
+	if packages.Verify(s.storage.Path(t.Digest), t.Digest) == nil {
+		m, err := packages.Scan(s.storage.Path(t.Digest))
+		if err != nil {
+			return err
+		}
+		return s.saveManifest(m, t.Digest)
+	}
+	body, err := s.peerGet(ctx, t.Source, "manifest/"+t.ID)
+	if err != nil {
+		return err
+	}
+	var m packages.Manifest
+	err = json.NewDecoder(io.LimitReader(body, 128<<20)).Decode(&m)
+	body.Close()
+	if err != nil {
+		return err
+	}
+	err = s.storage.Receive(m, t.Digest, func(i int, _ packages.Entry) (io.ReadCloser, error) {
+		return s.peerGet(ctx, t.Source, "file/"+t.ID+"?entry="+strconv.Itoa(i))
+	})
+	if err != nil {
+		return err
+	}
+	return s.saveManifest(m, t.Digest)
+}
+
+// At most one active destination writer. Keep the result until the state
+// commit is observable; a lost CAS must not trigger another network copy.
+func (s *server) copyTick(ctx context.Context, st *control.State) {
+	c := &st.Catalog
+	if s.copying != "" {
+		t := c.Transfers[s.copying]
+		if t == nil || t.Done {
+			s.copying = ""
+			s.finished = nil
+			return
+		}
+		if s.finished == nil {
+			select {
+			case r := <-s.copies:
+				s.finished = &r
+			default:
+				return
+			}
+		}
+		t.Done = true
+		err := s.finished.err
+		if err == nil {
+			origin := "manual"
+			if t.Job != "" {
+				origin = "auto"
+			}
+			err = c.Register(t.Target, t.Ref, t.Digest, c.Versions[t.Ref].Size, control.Replica{Origin: origin, LastUsed: time.Now().Unix()})
+		}
+		if err != nil {
+			t.Error = err.Error()
+			if j := st.Jobs[t.Job]; j != nil && j.Result == "" {
+				if j.Rejected == nil {
+					j.Rejected = map[string]string{}
+				}
+				j.Rejected[t.Target] = "transfer: " + t.Error
+				j.Problem = "transfer failed: " + t.Error
+			}
+		}
+		return
+	}
+	for _, id := range slices.Sorted(maps.Keys(c.Transfers)) {
+		t := c.Transfers[id]
+		if t.Target != s.cfg.ID || t.Done {
+			continue
+		}
+		s.copying = id
+		go func(copy control.Transfer) {
+			s.copies <- copyResult{copy.ID, s.receive(ctx, copy)}
+		}(*t)
+		return
+	}
+}
+
+// removeReplica protects the keeper in the replicated ledger first. A lost
+// response after deletion leaves that protection intact for reconciliation.
+func (s *server) removeReplica(ctx context.Context, ref string, before time.Time, auto bool) (string, error) {
+	var digest string
+	target := s.cfg.ID
+	lock := control.Protection{ID: config.ID(), Target: target, Ref: ref}
+	shared := false
+	err := s.record(ctx, func(st *control.State, f control.Fleet) error {
+		keeper, why := st.PruneCandidate(ref, target, f, auto, before)
+		if why != "" {
+			return errors.New(why)
+		}
+		lock.Keep = keeper
+		c := &st.Catalog
+		digest = c.Versions[ref].Digest
+		shared = false
+		for other, v := range c.Versions {
+			if other != ref && v.Digest == digest {
+				if r, ok := v.Replicas[target]; ok && r.Origin != "link" {
+					shared = true
+				}
+			}
+		}
+		if c.Pruning == nil {
+			c.Pruning = map[string]control.Protection{}
+		}
+		c.Pruning[digest] = lock
+		return nil
+	})
+	if err != nil {
+		return "", err
+	}
+	finish := func(remove bool) error {
+		return s.record(ctx, func(st *control.State, f control.Fleet) error {
+			if st.Catalog.Pruning[digest] != lock {
+				return errors.New("cleanup ownership changed")
+			}
+			if remove {
+				delete(st.Catalog.Versions[ref].Replicas, target)
+			}
+			delete(st.Catalog.Pruning, digest)
+			return nil
+		})
+	}
+	body, err := s.peerGet(ctx, lock.Keep, "keep/"+digest+"?lock="+lock.ID)
+	var got string
+	if err == nil {
+		err = json.NewDecoder(body).Decode(&got)
+		body.Close()
+	}
+	if err != nil || got != digest {
+		return "skipped: keeper not verified", finish(false)
+	}
+	if !shared {
+		if err := s.storage.DeleteManaged(digest); err != nil {
+			return "", err
+		}
+	}
+	return "removed replica", finish(true)
+}

@@ -68,6 +68,9 @@ func (c *Client) Call(ctx context.Context, node, path string, in, out any) error
 	}
 	tr := &http.Transport{TLSClientConfig: cfg, DisableKeepAlives: true}
 	h := http.Client{Transport: tr, Timeout: 15 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	if path == "/v1/storage" {
+		h.Timeout = 24 * time.Hour
+	}
 	method := http.MethodGet
 	var body io.Reader
 	if in != nil {
@@ -92,4 +95,21 @@ func (c *Client) Call(ctx context.Context, node, path string, in, out any) error
 		return fmt.Errorf("%s: %s", resp.Status, bytes.TrimSpace(b))
 	}
 	return json.NewDecoder(resp.Body).Decode(out)
+}
+
+type StorageAction struct {
+	Kind          string `json:"kind"`
+	Path          string `json:"path,omitempty"`
+	Ref           string `json:"ref,omitempty"`
+	Target        string `json:"target,omitempty"`
+	Enabled       bool   `json:"enabled,omitempty"`
+	Auto          bool   `json:"auto,omitempty"`
+	UnusedSeconds int64  `json:"unused_seconds,omitempty"`
+	Apply         bool   `json:"apply,omitempty"`
+}
+
+type Cleanup struct {
+	Ref    string `json:"ref"`
+	Reason string `json:"reason"`
+	Bytes  int64  `json:"bytes"`
 }

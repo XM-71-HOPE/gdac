@@ -22,6 +22,7 @@ func (j *Job) assign(node string, gpus []string) *Attempt {
 		kind = "resume"
 	}
 	a := &Attempt{ID: id, Node: node, GPUs: slices.Clone(gpus), Main: Command{ID: id + "-" + kind, Kind: kind, Phase: Planned}}
+	a.Instance, a.Inputs = j.Instance, j.Inputs
 	j.Attempts = append(j.Attempts, a)
 	j.Revision++
 	return a
@@ -111,6 +112,9 @@ func (j *Job) Observe(r Report) error {
 		return errors.New("different executor")
 	}
 	if op.Phase == r.Phase && op.Code == r.Code && op.Detail == r.Detail {
+		if r.Phase == Running {
+			a.Uncertain = ""
+		}
 		return nil
 	}
 	switch r.Phase {

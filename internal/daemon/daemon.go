@@ -20,11 +20,18 @@ import (
 	"gdac/internal/executor"
 	"gdac/internal/identity"
 	"gdac/internal/local"
+	"gdac/internal/packages"
 	"gdac/internal/runtime"
 	"golang.org/x/sys/unix"
 )
 
 type server struct {
+	catalog   control.Catalog
+	checks    map[string]chan error
+	finished  *copyResult
+	storage   *packages.Store
+	copying   string
+	copies    chan copyResult
 	dir       string
 	cfg       config.Node
 	db        *cluster.Store
@@ -72,10 +79,14 @@ func Serve(ctx context.Context, root string) error {
 		instanceCtx, stop := context.WithCancel(ctx)
 		s := &server{cfg: cfg, dir: dir, db: db, executor: ex, preparing: map[string]control.Preparation{}, completed: make(chan prepared, 64)}
 		s.executor.Session = config.ID()
+		s.storage = &packages.Store{Root: filepath.Join(dir, "packages")}
+		s.copies = make(chan copyResult, 1)
+		s.checks = map[string]chan error{}
 		s.executor.Inputs = s.paths
 		s.executor.Verify = s.verify
 		s.facts = control.Facts{Session: s.executor.Session, Hardware: cfg.Hardware, Prepared: map[string]control.Preparation{}}
 		s.facts.Hardware.ID = cfg.ID
+		s.facts.DeclineAuto = cfg.AcceptAutoTransfer != nil && !*cfg.AcceptAutoTransfer
 		s.facts.Hardware.Unavailable = "waiting for resource sample"
 		info, _ := json.Marshal(s.facts)
 		s.session, err = db.Register(instanceCtx, 6, info)
@@ -169,6 +180,7 @@ func (s *server) tick(parent context.Context) error {
 	if f[s.cfg.ID].Session != s.executor.Session {
 		return cluster.ErrNoSession
 	}
+	s.copyTick(parent, st)
 	if s.db.Voter() {
 		s.updateFacts(parent, st)
 		info, err := json.Marshal(s.facts)

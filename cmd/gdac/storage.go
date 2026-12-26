@@ -1,0 +1,91 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"math"
+	"strconv"
+	"strings"
+	"time"
+
+	"gdac/internal/api"
+)
+
+func storage(ctx context.Context, c *api.Client, node string, args []string, out io.Writer) error {
+	a := api.StorageAction{Kind: args[0]}
+	args = args[1:]
+	switch a.Kind {
+	case "link", "import":
+		if len(args) != 2 {
+			return fmt.Errorf("usage: gdac %s /node/path NAME@VERSION", a.Kind)
+		}
+		a.Path, a.Ref = args[0], args[1]
+	case "transfer":
+		if len(args) != 3 || args[1] != "--to" {
+			return errors.New("usage: gdac transfer NAME@VERSION --to NODE")
+		}
+		a.Ref, a.Target = args[0], args[2]
+	case "verify", "unlink":
+		if len(args) != 1 {
+			return errors.New("expected NAME@VERSION")
+		}
+		a.Ref = args[0]
+	case "pin", "allow-auto":
+		if len(args) != 2 {
+			return errors.New("expected NAME@VERSION true|false")
+		}
+		enabled, err := strconv.ParseBool(args[1])
+		if err != nil {
+			return err
+		}
+		a.Ref, a.Enabled = args[0], enabled
+	case "storage", "prune":
+		for i := 0; i < len(args); i++ {
+			switch args[i] {
+			case "--auto":
+				a.Auto = true
+			case "--dry-run":
+				a.Apply = false
+			case "--apply":
+				a.Apply = true
+			case "--node", "--unused-for":
+				i++
+				if i == len(args) {
+					return errors.New("missing option value")
+				}
+				if args[i-1] == "--node" {
+					node = args[i]
+					continue
+				}
+				input := args[i]
+				if d, ok := strings.CutSuffix(input, "d"); ok {
+					n, err := strconv.ParseUint(d, 10, 16)
+					if err != nil {
+						return errors.New("invalid duration")
+					}
+					input = strconv.Itoa(int(n)*24) + "h"
+				}
+				d, err := time.ParseDuration(input)
+				if err != nil || d < 0 {
+					return errors.New("invalid duration")
+				}
+				a.UnusedSeconds = int64(math.Ceil(d.Seconds()))
+			default:
+				if strings.HasPrefix(args[i], "-") || a.Ref != "" {
+					return fmt.Errorf("unexpected argument %q", args[i])
+				}
+				a.Ref = args[i]
+			}
+		}
+		if a.Apply && !a.Auto && a.Ref == "" {
+			return errors.New("select --auto or one package before applying cleanup")
+		}
+	}
+	var result any
+	if err := c.Call(ctx, node, "/v1/storage", a, &result); err != nil {
+		return err
+	}
+	return printJSON(out, result)
+}

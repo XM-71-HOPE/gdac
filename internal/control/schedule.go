@@ -12,17 +12,45 @@ import (
 // Facts are published with an expiring lease. The executor can only pick up
 // fresh grants bearing its current process identity.
 type Facts struct {
-	SampledAt int64 `json:"sampled_at"`
-	Session  string                 `json:"session"`
-	Hardware scheduler.Node         `json:"hardware"`
-	Prepared map[string]Preparation `json:"prepared,omitempty"`
+	DeclineAuto bool                   `json:"decline_auto,omitempty"`
+	SampledAt   int64                  `json:"sampled_at"`
+	Session     string                 `json:"session"`
+	Hardware    scheduler.Node         `json:"hardware"`
+	Prepared    map[string]Preparation `json:"prepared,omitempty"`
 }
 
 type Preparation struct {
-	Instance string           `json:"instance,omitempty"`
-	Inputs   map[string]Input `json:"inputs,omitempty"`
-	Problem  string           `json:"problem,omitempty"`
-	Failed   bool             `json:"failed,omitempty"`
+	Generation uint64           `json:"generation,omitempty"`
+	Vendor     string           `json:"gpu_vendor,omitempty"`
+	Instance   string           `json:"instance,omitempty"`
+	Inputs     map[string]Input `json:"inputs,omitempty"`
+	Problem    string           `json:"problem,omitempty"`
+	Failed     bool             `json:"failed,omitempty"`
+}
+
+func (s *State) prepared(j *Job, node string, p Preparation) string {
+	if p.Generation != j.Generation && !j.Started {
+		return "waiting for a new preparation"
+	}
+	if p.Problem != "" {
+		return p.Problem
+	}
+	if p.Instance == "" {
+		return "environment or inputs not ready"
+	}
+	if j.Started && j.Instance != p.Instance {
+		return "original instance unavailable"
+	}
+	if len(j.Requirements()) > 0 {
+		current, _, err := s.Catalog.Resolve(j, node, false, nil)
+		if err != nil {
+			return err.Error()
+		}
+		if !maps.Equal(p.Inputs, current) {
+			return "input selection changed"
+		}
+	}
+	return ""
 }
 
 type Fleet map[string]Facts
@@ -101,6 +129,15 @@ func (s *State) Build(f Fleet) (scheduler.Snapshot, map[string]string) {
 		}
 	}
 	keys := s.keys()
+	keep := map[string]bool{}
+	for _, j := range s.Jobs {
+		if a := j.Latest(); !j.Started && a != nil && a.Main.Pending() {
+			for _, rule := range j.Spec.When {
+				id, _ := domain.Dependency(rule)
+				keep[id] = true
+			}
+		}
+	}
 	for _, id := range keys {
 		j := s.Jobs[id]
 		if j.Result != "" || j.Intent == Pause || j.Allocation != nil || busy[id] {
@@ -117,18 +154,20 @@ func (s *State) Build(f Fleet) (scheduler.Snapshot, map[string]string) {
 			CanPreempt: domain.Enabled(j.Spec.CanPreempt), Unavailable: map[string]string{}}
 		if j.Started {
 			r.Requires.Node.ID = j.Latest().Node
+		} else {
+			for _, rule := range j.Spec.When {
+				upstream, _ := domain.Dependency(rule)
+				r.KeepRunning = append(r.KeepRunning, upstream)
+			}
 		}
+		r.VendorByNode = map[string]string{}
 		for node, n := range f {
 			p := n.Prepared[id]
-			switch {
-			case j.Rejected[node] != "":
+			r.VendorByNode[node] = p.Vendor
+			if j.Rejected[node] != "" {
 				r.Unavailable[node] = j.Rejected[node]
-			case p.Problem != "":
-				r.Unavailable[node] = p.Problem
-			case p.Instance == "":
-				r.Unavailable[node] = "environment or inputs not ready"
-			case j.Started && p.Instance != j.Instance:
-				r.Unavailable[node] = "original instance unavailable"
+			} else if why := s.prepared(j, node, p); why != "" {
+				r.Unavailable[node] = why
 			}
 		}
 		snap.Queue = append(snap.Queue, r)
@@ -155,9 +194,9 @@ func (s *State) Build(f Fleet) (scheduler.Snapshot, map[string]string) {
 			suspended := a.Released && j.Suspended() && j.Intent != Pause
 			ready := info.Prepared[id]
 			if suspended {
-				claim.Held = ready.Instance == "" || ready.Instance != j.Instance || ready.Problem != ""
+				claim.Held = s.prepared(j, node, ready) != ""
 			} else {
-				claim.Held = j.Status() != "running" || a.StopFailed || j.Intent != Run
+				claim.Held = keep[id] || j.Status() != "running" || a.StopFailed || j.Intent != Run
 			}
 			claim.CanYield = !claim.Held && domainCanYield(j)
 			claim.CanPreempt = domain.Enabled(j.Spec.CanPreempt)
@@ -183,7 +222,7 @@ func (s *State) Preview(f Fleet) (scheduler.Plan, error) {
 func (s *State) valid(h *Handoff, f Fleet) bool {
 	for _, d := range h.Plan {
 		j := s.Jobs[d.Job]
-		if j.Result != "" || j.Intent == Pause || s.WaitingFor(j, f.live) != "" || !f.live(d.Node) {
+		if j.Result != "" || j.Intent == Pause || s.WaitingFor(j, f.live) != "" || !f.live(d.Node) || s.prepared(j, d.Node, f[d.Node].Prepared[d.Job]) != "" {
 			return false
 		}
 		for _, id := range d.NewWaits {
@@ -230,6 +269,19 @@ func (s *State) Reconcile(f Fleet) error {
 	if s.Handoffs == nil {
 		s.Handoffs = map[string]*Handoff{}
 	}
+	for _, node := range slices.Sorted(maps.Keys(f)) {
+		for id, p := range f[node].Prepared {
+			j := s.Jobs[id]
+			if j == nil || !p.Failed || p.Generation != j.Generation || j.Started || j.Result != "" || j.Allocation != nil {
+				continue
+			}
+			if j.Rejected == nil {
+				j.Rejected = map[string]string{}
+			}
+			j.Rejected[node] = p.Problem
+			j.Problem = "preparation failed on " + node + ": " + p.Problem
+		}
+	}
 	s.reconcileHandoffs(f)
 	if err := s.settle(); err != nil {
 		return err
@@ -257,6 +309,7 @@ func (s *State) Reconcile(f Fleet) error {
 	if err != nil {
 		return err
 	}
+	s.autoTransfers(f, p)
 	byNode := map[string][]scheduler.Dispatch{}
 	for _, d := range p.Dispatches {
 		byNode[d.Node] = append(byNode[d.Node], d)

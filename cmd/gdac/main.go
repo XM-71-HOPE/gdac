@@ -23,6 +23,8 @@ Usage: gdac [--dir CLIENT_DIR] [--node NODE] [--json] <command> [options]
   check   Validate a job without submitting or running it
   status  Show current jobs, nodes and waiting reasons
   logs    Read command output by job ID
+  link, import, verify, unlink, transfer              Manage packages
+  storage, pin, allow-auto, prune                      Inspect and clean replicas
   pause, resume, cancel, retry-cancel, kill, retry    Control a job
   priority, can-preempt, preemptible                  Change policy
 

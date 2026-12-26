@@ -119,3 +119,40 @@ func TestReassignmentT64(t *testing.T) {
 		t.Fatal("retried after actual start")
 	}
 }
+
+func TestWhenProtectsUntilGrant(t *testing.T) {
+	s, a := newState(t)
+	a.Spec.Requires.GPU.VRAM = 16 * domain.GiB
+	a.Spec.Requires.Node.ID = "A"
+	f := Fleet{"A": fixture("A", a)}
+	round(t, s, f)
+	start(t, s, a, &a.Latest().Main)
+	h := spec()
+	h.Requires.Node.ID = "B"
+	h.Priority = 10
+	h.When = []string{a.ID + ":running"}
+	first, err := s.Apply(Action{RequestID: "first", Kind: "submit", Spec: &h})
+	if err != nil {
+		t.Fatal(err)
+	}
+	x := spec()
+	x.Priority = 5
+	x.Requires.Node.ID = "A"
+	last, err := s.Apply(Action{RequestID: "last", Kind: "submit", Spec: &x})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f["B"] = fixture("B", first)
+	f["A"] = fixture("A", a, last)
+	for range 2 {
+		round(t, s, f)
+	}
+	if first.Latest() == nil || a.Latest().Stop() != nil {
+		t.Fatal("preempted when target before first grant")
+	}
+	confirm(t, first, &first.Latest().Main, Ready, 0)
+	round(t, s, f)
+	if first.Latest().Main.Phase != Granted || a.Latest().Stop() == nil {
+		t.Fatal("protected when target after grant")
+	}
+}

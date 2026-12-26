@@ -1,0 +1,323 @@
+package daemon
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"maps"
+	"net/http"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"time"
+
+	"gdac/internal/api"
+	"gdac/internal/cluster"
+	"gdac/internal/control"
+	"gdac/internal/local"
+	"gdac/internal/packages"
+)
+
+func (s *server) state(ctx context.Context) (*control.State, cluster.View, error) {
+	v, err := s.db.Read(ctx)
+	if err != nil {
+		return nil, v, err
+	}
+	st, err := control.Decode(v.State)
+	return st, v, err
+}
+
+func (s *server) record(ctx context.Context, update func(*control.State, control.Fleet) error) error {
+	for {
+		st, v, err := s.state(ctx)
+		if err != nil {
+			return err
+		}
+		f, err := fleet(v)
+		if err != nil {
+			return err
+		}
+		if err := update(st, f); err != nil {
+			return err
+		}
+		data, err := json.Marshal(st)
+		if err != nil {
+			return err
+		}
+		if err := s.session.Record(ctx, v, data); !errors.Is(err, cluster.ErrConflict) {
+			return err
+		}
+	}
+}
+
+func (s *server) permitted(dir string) bool {
+	if !filepath.IsAbs(dir) || filepath.Clean(dir) != dir {
+		return false
+	}
+	roots := append(slices.Clone(s.cfg.LinkRoots), filepath.Join(s.dir, "inbox"))
+	for _, root := range roots {
+		if !filepath.IsAbs(root) || root == "/" {
+			continue
+		}
+		rel, err := filepath.Rel(root, dir)
+		if err != nil || (rel != "." && !filepath.IsLocal(rel)) {
+			continue
+		}
+		if root != filepath.Join(s.dir, "inbox") {
+			if x, _ := filepath.Rel(s.dir, dir); filepath.IsLocal(x) {
+				continue
+			}
+			if x, _ := filepath.Rel(dir, s.dir); filepath.IsLocal(x) {
+				continue
+			}
+		}
+		return true
+	}
+	return false
+}
+
+func (s *server) manifestPath(digest string) string {
+	return filepath.Join(s.storage.Root, "manifests", digest)
+}
+func (s *server) saveManifest(m packages.Manifest, digest string) error {
+	if !packages.DigestOK(digest) {
+		return errors.New("invalid digest")
+	}
+	path := s.manifestPath(digest)
+	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+		return err
+	}
+	return local.Write(path, m)
+}
+
+func (s *server) replicaPath(v *control.Version) (string, error) {
+	r, ok := v.Replicas[s.cfg.ID]
+	if !ok || !packages.DigestOK(v.Digest) {
+		return "", errors.New("missing local replica")
+	}
+	if r.Origin == "link" {
+		if !s.permitted(r.Path) {
+			return "", errors.New("link outside approved roots")
+		}
+		return r.Path, nil
+	}
+	return s.storage.Path(v.Digest), nil
+}
+
+func (s *server) storageAction(w http.ResponseWriter, r *http.Request) {
+	var a api.StorageAction
+	if !readJSON(w, r, &a) {
+		return
+	}
+	ctx := r.Context()
+	if a.Kind == "prune" {
+		plan, err := s.prune(ctx, a)
+		if err != nil {
+			http.Error(w, err.Error(), 409)
+			return
+		}
+		respond(w, plan)
+		return
+	}
+	var reply any
+	var digest string
+	var size int64
+	var reg control.Replica
+	var checked *control.Version
+	var invalid string
+	switch a.Kind {
+	case "link", "import":
+		if _, _, err := packages.ParseRef(a.Ref); err != nil || !s.permitted(a.Path) {
+			http.Error(w, "expected name@version and an absolute path under the node inbox or an approved link root", 400)
+			return
+		}
+		m, err := packages.Scan(a.Path)
+		if err != nil {
+			http.Error(w, err.Error(), 400)
+			return
+		}
+		digest, size, err = m.Identify()
+		if err != nil {
+			http.Error(w, err.Error(), 400)
+			return
+		}
+		reg = control.Replica{Origin: a.Kind, LastUsed: time.Now().Unix()}
+		if a.Kind == "import" {
+			if err := s.storage.Import(a.Path, m, digest); err != nil {
+				http.Error(w, err.Error(), 409)
+				return
+			}
+		} else {
+			reg.Path = a.Path
+		}
+		if err := s.saveManifest(m, digest); err != nil {
+			http.Error(w, err.Error(), 500)
+			return
+		}
+	case "verify":
+		st, _, err := s.state(ctx)
+		if err != nil {
+			http.Error(w, err.Error(), 503)
+			return
+		}
+		checked = st.Catalog.Versions[a.Ref]
+		if checked == nil {
+			http.Error(w, "unknown version", 404)
+			return
+		}
+		dir, err := s.replicaPath(checked)
+		if err != nil {
+			http.Error(w, err.Error(), 409)
+			return
+		}
+		if err := packages.Verify(dir, checked.Digest); err != nil {
+			invalid = err.Error()
+		}
+	case "storage":
+		st, _, err := s.state(ctx)
+		if err != nil {
+			http.Error(w, err.Error(), 503)
+			return
+		}
+		respond(w, st.Catalog)
+		return
+	}
+	err := s.record(ctx, func(st *control.State, f control.Fleet) error {
+		c := &st.Catalog
+		node := s.cfg.ID
+		switch a.Kind {
+		case "link", "import":
+			if err := c.Register(node, a.Ref, digest, size, reg); err != nil {
+				return err
+			}
+			reply = c.Versions[a.Ref]
+		case "transfer":
+			t, err := c.Request(a.Ref, a.Target, "", f)
+			if err != nil {
+				return err
+			}
+			reply = t
+		case "pin", "verify", "unlink", "allow-auto":
+			v := c.Versions[a.Ref]
+			if v == nil {
+				return errors.New("unknown package version")
+			}
+			if c.Pruning[v.Digest].ID != "" {
+				return errors.New("cleanup already pending")
+			}
+			if a.Kind == "allow-auto" {
+				if c.NoAuto == nil {
+					c.NoAuto = map[string]bool{}
+				}
+				c.NoAuto[v.Name] = !a.Enabled
+				reply = a.Enabled
+				return nil
+			}
+			rep, ok := v.Replicas[node]
+			if !ok {
+				return errors.New("not present on this node")
+			}
+			switch a.Kind {
+			case "pin":
+				rep.Pinned = a.Enabled
+			case "verify":
+				if checked.Replicas[node] != rep {
+					return errors.New("replica changed, verify again")
+				}
+				rep.Invalid = invalid
+			case "unlink":
+				if rep.Origin != "link" {
+					return errors.New("unlink only applies to external directories")
+				}
+				if inUse(st, v, node) {
+					return errors.New("replica in use")
+				}
+				delete(v.Replicas, node)
+				reply = v
+				return nil
+			}
+			v.Replicas[node] = rep
+			reply = rep
+		default:
+			return errors.New("unknown storage operation")
+		}
+		return nil
+	})
+	if err != nil {
+		http.Error(w, err.Error(), 409)
+		return
+	}
+	respond(w, reply)
+}
+
+func inUse(st *control.State, v *control.Version, node string) bool {
+	for _, j := range st.Jobs {
+		if j.Result != "" && (j.Latest() == nil || j.Latest().Released) {
+			continue
+		}
+		for _, r := range j.Requirements() {
+			if r.Name == v.Name && r.Matches(v.Version) {
+				return true
+			}
+		}
+	}
+	for _, t := range st.Catalog.Transfers {
+		if !t.Done && t.Digest == v.Digest && (t.Source == node || t.Target == node) {
+			return true
+		}
+	}
+	return false
+}
+
+func (s *server) prune(ctx context.Context, a api.StorageAction) ([]api.Cleanup, error) {
+	if a.UnusedSeconds < 0 || a.UnusedSeconds > 100*365*86400 {
+		return nil, errors.New("invalid unused duration")
+	}
+	st, v, err := s.state(ctx)
+	if err != nil {
+		return nil, err
+	}
+	f, err := fleet(v)
+	if err != nil {
+		return nil, err
+	}
+	before := time.Now().Add(-time.Duration(a.UnusedSeconds) * time.Second)
+	node := s.cfg.ID
+	var plan []api.Cleanup
+	for _, ref := range slices.Sorted(maps.Keys(st.Catalog.Versions)) {
+		ver := st.Catalog.Versions[ref]
+		if a.Ref != "" && ref != a.Ref {
+			continue
+		}
+		if _, ok := ver.Replicas[node]; !ok {
+			continue
+		}
+		row := api.Cleanup{Ref: ref}
+		keeper, why := st.PruneCandidate(ref, node, f, a.Auto, before)
+		if why != "" {
+			row.Reason = why
+			plan = append(plan, row)
+			continue
+		}
+		row.Reason = fmt.Sprintf("eligible if %s confirms protected copy", keeper)
+		row.Bytes = ver.Size
+		for alt, other := range st.Catalog.Versions {
+			if alt != ref && other.Digest == ver.Digest && other.Replicas[node].Origin != "" && other.Replicas[node].Origin != "link" {
+				row.Bytes = 0
+			}
+		}
+		if a.Apply {
+			row.Reason, err = s.removeReplica(ctx, ref, before, a.Auto)
+			if err != nil {
+				return plan, err
+			}
+			if !strings.HasPrefix(row.Reason, "removed") {
+				row.Bytes = 0
+			}
+		}
+		plan = append(plan, row)
+	}
+	return plan, nil
+}

@@ -10,7 +10,7 @@ describe the target.
 | Job lifecycle, dependencies and command grants | TOML spec validation, request deduplication, deterministic transitions and leader reconciliation tested with synthetic executor evidence. Includes T01, T03, T04, T15, T20–21, T50–54, T58, T60, T64, T66–67 paths. CLI integration covers check, deduplicated submit, pause, resume, finalize, logs and node recovery. |
 | Replicated state, authenticated node communication and failover | A three-member embedded etcd test with TLS and an entry-only client checks election, stale term and stale snapshot rejection, persistence of a simulated grant and minority loss of quorum. Separate three-daemon integration test T65 kills the leader, waits for takeover, lets a real shell exit and restarts the original daemon. One launch and authorized finalize verified on loopback with virtual GPU budgets. |
 | Execution and supervision | Real Bubblewrap commands, duplicate delivery, explicit termination, adopted descendants, read-only inputs and uv instance reuse across attempts passed on Linux. Docker adapter unverified against a live engine. |
-| Package transfer, cleanup and isolated environments | Planned |
+| Package transfer, cleanup and isolated environments | T07 staging, T22 and T30 automatic transfers, T61 repair and T68 retention checks tested. Two-daemon TLS transfer, job input read, deduplication and protected cleanup exercised with a small local package. |
 | Terminal client and operations guide | CLI and single-node guide available. TUI and additional operations in progress. |
 
 ## Replicated state
@@ -34,3 +34,12 @@ The target requires a local filesystem and working unprivileged namespaces.
 The daemon does not need to be a systemd service. A lost watcher with no
 terminal evidence must be reconciled as unknown. The private journal never
 belongs in an input or writable job mount.
+
+## Storage and job admission
+
+Manifest and file streams are separate from replicated catalog records.
+Automatic copies are authorized before a target fetches a file. Cleanup takes
+a replicated protection on the content digest and asks the keeper for a fresh
+verification. Interrupted cleanup retains protection until reconciled. The
+first-start `when` test protects an upstream running job from later candidates
+until the dependent's grant, then releases that protection.
