@@ -160,6 +160,27 @@ func (s *server) updateFacts(ctx context.Context, st *control.State) {
 	}
 	if time.Now().UnixMilli()-s.facts.SampledAt >= 2000 {
 		s.facts.Hardware = s.hardware(ctx)
+		if !s.cfg.Virtual && s.facts.Hardware.Unavailable == "" {
+			roots := map[int]string{}
+			for _, j := range st.Jobs {
+				a := j.Latest()
+				if a == nil || a.Node != s.cfg.ID || a.Released {
+					continue
+				}
+				for _, cmd := range a.Commands() {
+					if cmd.Done() || cmd.Pending() {
+						continue
+					}
+					v, err := s.executor.Backend.InspectCommand(cmd.ID)
+					if err == nil && v.Started && !v.Done && !v.Unknown && v.WatcherPID > 0 && v.Attempt == a.ID {
+						roots[v.WatcherPID] = a.ID
+					}
+				}
+			}
+			query, cancel := context.WithTimeout(ctx, 1500*time.Millisecond)
+			s.facts.Hardware.Measured = resources.Attribute(query, roots)
+			cancel()
+		}
 		s.facts.SampledAt = time.Now().UnixMilli()
 	}
 	out := map[string]control.Preparation{}

@@ -35,7 +35,7 @@ func watch(dir string) error {
 	if c.ID != filepath.Base(dir) {
 		return errors.New("wrong command directory")
 	}
-	status := Status{ID: c.ID, Attempt: c.Session.Attempt}
+	status := Status{WatcherPID: os.Getpid(), ID: c.ID, Attempt: c.Session.Attempt}
 	save := func() error { return local.Write(filepath.Join(dir, "status"), status) }
 	seal := func(err error) error { status.Done = true; status.Detail = err.Error(); return save() }
 	if err := save(); err != nil {

@@ -58,7 +58,9 @@ func ports(t *testing.T, n int) []int {
 	return out
 }
 
-func newRig(t *testing.T, size int) *rig {
+func newRig(t *testing.T, size int) *rig { return buildRig(t, size, true) }
+
+func buildRig(t *testing.T, size int, virtual bool) *rig {
 	t.Helper()
 	if testing.Short() {
 		t.Skip("needs loopback listeners and Linux namespaces")
@@ -87,6 +89,12 @@ func newRig(t *testing.T, size int) *rig {
 	for i, p := range ports(t, size) {
 		id := fmt.Sprintf("n%d", i)
 		nodes = append(nodes, config.Machine{ID: id, Host: "127.0.0.1", Port: p, Virtual: true, Hardware: scheduler.Node{RAM: 64 * domain.GiB, Concurrent: true, GPUs: []domain.GPU{{UUID: "virtual-0", Name: "gpu0", VRAM: 16 * domain.GiB}}}})
+	}
+	if !virtual {
+		for i := range nodes {
+			nodes[i].Virtual = false
+			nodes[i].Hardware = scheduler.Node{}
+		}
 	}
 	b, _ := json.Marshal(nodes)
 	r.file("machines.json", string(b))
@@ -293,5 +301,72 @@ start="cat inputs/corpus/data"
 	}
 	if _, err := os.Stat(path + "/data"); err != nil {
 		t.Fatal("removed source", err)
+	}
+}
+
+func TestNVIDIAProbe(t *testing.T) {
+	if os.Getenv("GDAC_TEST_NVIDIA") != "1" {
+		t.Skip("opt-in real NVIDIA identity check")
+	}
+	r := buildRig(t, 1, false)
+	file := r.file("probe.toml", `name="device-probe"
+[requires]
+ram="128 MiB"
+[requires.gpu]
+vram="64 MiB"
+[commands]
+start="""
+set -eu
+nvidia-smi --query-gpu=uuid --format=csv,noheader
+echo "$CUDA_VISIBLE_DEVICES"
+"""
+`)
+	r.cli("submit", file)
+	st := r.wait("n0", func(st api.Status) bool {
+		j := st.Jobs["job-1"]
+		return j != nil && j.Result != "" && j.Allocation == nil
+	})
+	j := st.Jobs["job-1"]
+	log := r.cli("logs", "job-1")
+	if j.Result != control.Succeeded || !strings.Contains(log, j.Latest().GPUs[0]+"\n"+j.Latest().GPUs[0]) {
+		t.Fatalf("device identity check: %s: %s", j.Result, log)
+	}
+}
+
+func TestPreemptAndResume(t *testing.T) {
+	r := newRig(t, 1)
+	file := r.file("training.toml", `name="training"
+priority=1
+[requires]
+ram="1 GiB"
+[requires.gpu]
+vram="12 GiB"
+[commands]
+start="for i in $(seq 600); do test -f tmp/stop && break; sleep 0.05; done; echo saved >outputs/step"
+interrupt="echo $GDAC_INTERRUPT_REASON; touch tmp/stop"
+resume="test -s outputs/step && echo resumed"
+`)
+	r.cli("submit", file)
+	r.wait("n0", func(st api.Status) bool { return st.Jobs["job-1"].Status() == "running" })
+	top := r.file("urgent.toml", `name="urgent"
+priority=3
+[requires]
+ram="1 GiB"
+[requires.gpu]
+vram="10 GiB"
+[commands]
+start="echo rendering; sleep 0.5"
+`)
+	r.cli("submit", top)
+	st := r.wait("n0", func(st api.Status) bool {
+		j := st.Jobs["job-1"]
+		return j.Result == control.Succeeded && st.Jobs["job-2"].Result == control.Succeeded
+	})
+	j := st.Jobs["job-1"]
+	if len(j.Attempts) != 2 || j.Attempts[0].Interrupted != "preempt" || len(j.Attempts[0].Stops) != 1 {
+		t.Fatalf("wrong handoff: %+v", j)
+	}
+	if got := r.cli("logs", "job-1", j.Attempts[0].Stop().ID); got != "preempt\n" {
+		t.Fatal(got)
 	}
 }

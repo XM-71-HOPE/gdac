@@ -2,11 +2,13 @@ package runtime
 
 import (
 	"errors"
+	"fmt"
 	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 
 	"gdac/internal/identity"
@@ -58,11 +60,15 @@ func (s Session) variables(reason string) []string {
 }
 
 func baseArgs() []string {
-	return []string{"--unshare-pid", "--as-pid-1", "--unshare-ipc", "--cap-drop", "ALL",
+	args := []string{"--unshare-pid", "--as-pid-1", "--unshare-ipc", "--cap-drop", "ALL",
 		"--ro-bind", "/usr", "/usr", "--ro-bind", "/bin", "/bin", "--ro-bind", "/lib", "/lib",
-		"--ro-bind-try", "/lib64", "/lib64", "--ro-bind", "/etc", "/etc", "--ro-bind", "/sys", "/sys",
+		"--ro-bind-try", "/lib64", "/lib64", "--ro-bind", "/sys", "/sys",
 		"--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp", "--tmpfs", "/dev/shm",
 		"--dir", "/job", "--dir", "/job/inputs", "--chdir", "/job"}
+	for _, name := range []string{"hosts", "resolv.conf", "nsswitch.conf", "passwd", "group", "ld.so.cache", "localtime", "ssl/certs", "pki/ca-trust", "pki/tls/certs"} {
+		args = append(args, "--ro-bind-try", "/etc/"+name, "/etc/"+name)
+	}
+	return args
 }
 
 func mounts(s Session) []string {
@@ -92,7 +98,10 @@ func execution(c Command) (*exec.Cmd, error) {
 		env := filepath.Join(s.Instance, "venv")
 		args = append(args, "--bind", env, env)
 	}
-	devices, _ := filepath.Glob("/dev/nvidia*")
+	devices, err := devicesFor(s.GPUs)
+	if err != nil {
+		return nil, err
+	}
 	for _, dev := range devices {
 		args = append(args, "--dev-bind", dev, dev)
 	}
@@ -100,4 +109,46 @@ func execution(c Command) (*exec.Cmd, error) {
 	cmd := exec.Command("bwrap", args...)
 	cmd.Env = s.variables(c.Reason)
 	return cmd, nil
+}
+
+// Map a physical UUID to its current device minor. Never bind the full
+// machine's GPU set just because a virtual or partial request was made.
+func devicesFor(ids []string) ([]string, error) {
+	if len(ids) == 0 || !strings.HasPrefix(ids[0], "GPU-") {
+		return nil, nil
+	}
+	info, _ := filepath.Glob("/proc/driver/nvidia/gpus/*/information")
+	devices := map[string]string{}
+	for _, file := range info {
+		data, err := os.ReadFile(file)
+		if err != nil {
+			continue
+		}
+		var id, minor string
+		for line := range strings.SplitSeq(string(data), "\n") {
+			k, v, _ := strings.Cut(line, ":")
+			switch k {
+			case "GPU UUID":
+				id = strings.TrimSpace(v)
+			case "Device Minor":
+				minor = strings.TrimSpace(v)
+			}
+		}
+		if _, err := strconv.ParseUint(minor, 10, 32); err == nil && id != "" {
+			devices[id] = "/dev/nvidia" + minor
+		}
+	}
+	out := []string{"/dev/nvidiactl"}
+	for _, id := range ids {
+		if devices[id] == "" {
+			return nil, fmt.Errorf("no verified device for %s", id)
+		}
+		out = append(out, devices[id])
+	}
+	for _, dev := range []string{"/dev/nvidia-uvm", "/dev/nvidia-uvm-tools", "/dev/nvidia-modeset"} {
+		if _, err := os.Stat(dev); err == nil {
+			out = append(out, dev)
+		}
+	}
+	return out, nil
 }

@@ -43,3 +43,19 @@ a replicated protection on the content digest and asks the keeper for a fresh
 verification. Interrupted cleanup retains protection until reconciled. The
 first-start `when` test protects an upstream running job from later candidates
 until the dependent's grant, then releases that protection.
+
+## Resource and restart evidence
+
+The Linux sampler uses NVIDIA driver utilities and /proc. It attributes
+observable descendants of locked command watchers by Attempt ID, credits
+those measurements once, and keeps unclassified usage in the external
+budget. Containers are charged conservatively when attribution is missing.
+A real single-card probe on an NVIDIA GeForce RTX 5060 Ti compared the
+visible UUID inside a native job with the allocated UUID. Repeat explicitly
+with `GDAC_TEST_NVIDIA=1 go test -count=1 -run TestNVIDIAProbe ./integration`.
+This probe queries the device and does not train on it.
+
+The runtime checkpoint test trains a tiny CPU regression model and resumes
+from init, evaluation and checkpoint boundaries. Final weights match a
+continuous run (T11). A separate CLI integration test interrupts real shell
+commands on a virtual device and resumes the original training job.

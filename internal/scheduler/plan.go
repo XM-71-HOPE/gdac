@@ -121,6 +121,9 @@ func prepare(s Snapshot) ([]*workingNode, []Request, error) {
 			}
 			seen[id] = true
 		}
+		if err := n.normalize(); err != nil {
+			return nil, nil, err
+		}
 		w := &workingNode{Node: n, target: maps.Clone(n.Allocations), blocked: n.Unavailable, resumes: map[string]Dispatch{}}
 		if w.target == nil {
 			w.target = Allocations{}

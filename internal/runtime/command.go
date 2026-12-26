@@ -43,13 +43,14 @@ type Command struct {
 }
 
 type Status struct {
-	ID      string
-	Attempt string
-	Started bool
-	Done    bool
-	Exit    int
-	Detail  string
-	Unknown bool
+	WatcherPID int
+	ID         string
+	Attempt    string
+	Started    bool
+	Done       bool
+	Exit       int
+	Detail     string
+	Unknown    bool
 }
 
 func (b Backend) commandDir(id string) (string, error) {

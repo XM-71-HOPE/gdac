@@ -409,3 +409,22 @@ func TestReversalRetainsItsInterrupt(t *testing.T) {
 		t.Fatalf("lost or repeated interrupt for B: %+v", p)
 	}
 }
+
+func TestMeasuredMemoryChargedOnceT06(t *testing.T) {
+	n := node("N", 16)
+	n.Allocations["A"] = claim("A.1", domain.Max, 8)
+	n.External = Usage{RAM: 40 * gb, VRAM: map[string]domain.Bytes{"g0": 10 * gb}}
+	n.Measured = map[string]Usage{"A.1": {RAM: 32 * gb, VRAM: map[string]domain.Bytes{"g0": 9 * gb}}}
+	r := req("B", 1, 6)
+	r.Requires.RAM = 24 * gb
+	p := plan(t, []Node{n}, r)
+	checkJobs(t, p, "B")
+	if p.Nodes["N"].Peak.VRAM["g0"] != 15*gb || p.Nodes["N"].Peak.RAM != 56*gb {
+		t.Fatal(p)
+	}
+	r.Requires.GPU.VRAM = 7 * gb
+	checkJobs(t, plan(t, []Node{n}, r))
+	r.Requires.GPU.VRAM = 6 * gb
+	delete(n.Measured, "A.1")
+	checkJobs(t, plan(t, []Node{n}, r))
+}

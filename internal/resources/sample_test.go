@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"gdac/internal/domain"
+	"gdac/internal/scheduler"
 )
 
 func TestMeasurements(t *testing.T) {
@@ -19,5 +20,13 @@ func TestMeasurements(t *testing.T) {
 		if _, _, err := parseCards(record); err == nil {
 			t.Fatal(record)
 		}
+	}
+}
+
+func TestOnlyAttributeKnownCommands(t *testing.T) {
+	u := map[string]scheduler.Usage{}
+	attributeCards("GPU-1, 1, 60\nGPU-1, 2, 80\nGPU-1, 4, N/A\nGPU-1, 3, 900\n", map[int]string{1: "a", 2: "a", 4: "b"}, u)
+	if len(u) != 1 || u["a"].VRAM["GPU-1"] != 140*domain.MiB {
+		t.Fatal(u)
 	}
 }

@@ -11,15 +11,16 @@ import (
 // Node budgets exclude the operating system's safety margin. External holds
 // measured usage outside the graph; never charge a managed process twice.
 type Node struct {
-	ID          string       `json:"id"`
-	Labels      []string     `json:"labels,omitempty"`
-	RAM         domain.Bytes `json:"ram"`
-	GPUs        []domain.GPU `json:"gpus"`
-	Concurrent  bool         `json:"concurrent"`
-	Backfill    bool         `json:"backfill"`
-	External    Usage        `json:"external,omitempty"`
-	Unavailable string       `json:"unavailable,omitempty"`
-	Allocations Allocations  `json:"allocations,omitempty"`
+	Measured    map[string]Usage `json:"measured,omitempty"`
+	ID          string           `json:"id"`
+	Labels      []string         `json:"labels,omitempty"`
+	RAM         domain.Bytes     `json:"ram"`
+	GPUs        []domain.GPU     `json:"gpus"`
+	Concurrent  bool             `json:"concurrent"`
+	Backfill    bool             `json:"backfill"`
+	External    Usage            `json:"external,omitempty"`
+	Unavailable string           `json:"unavailable,omitempty"`
+	Allocations Allocations      `json:"allocations,omitempty"`
 }
 
 func (n Node) validate() error {
@@ -81,7 +82,7 @@ func (n Node) measure(a Allocations) (Usage, error) {
 	}
 	weights := make([]domain.Bytes, len(g.ids))
 	for i, id := range g.ids {
-		weights[i] = a[id].RAM
+		weights[i] = max(a[id].RAM, n.Measured[a[id].Attempt].RAM)
 	}
 	ram, err := g.peak(weights)
 	if err != nil {
@@ -90,7 +91,7 @@ func (n Node) measure(a Allocations) (Usage, error) {
 	u := Usage{RAM: ram, VRAM: map[string]domain.Bytes{}}
 	for _, c := range n.GPUs {
 		for i, id := range g.ids {
-			weights[i] = a[id].VRAM[c.UUID]
+			weights[i] = max(a[id].VRAM[c.UUID], n.Measured[a[id].Attempt].VRAM[c.UUID])
 		}
 		b, err := g.peak(weights)
 		if err != nil {
@@ -119,3 +120,40 @@ func (n Node) measure(a Allocations) (Usage, error) {
 }
 
 func (n Node) budget(c domain.GPU) domain.Bytes { return c.VRAM - n.External.VRAM[c.UUID] }
+
+// normalize subtracts attributable usage exactly once from the raw measured
+// total. measure adds the greater of the request and the observation. On an
+// interrupt the observation disappears, but the full request is retained.
+func (n *Node) normalize() error {
+	n.External.VRAM = maps.Clone(n.External.VRAM)
+	seen := map[string]bool{}
+	for _, a := range n.Allocations {
+		if a.Attempt == "" {
+			continue
+		}
+		if seen[a.Attempt] {
+			return fmt.Errorf("duplicate attempt %s", a.Attempt)
+		}
+		seen[a.Attempt] = true
+		u, ok := n.Measured[a.Attempt]
+		if !ok {
+			continue
+		}
+		if u.RAM < 0 {
+			return fmt.Errorf("negative sample for %s", a.Attempt)
+		}
+		n.External.RAM = max(0, n.External.RAM-u.RAM)
+		for id, v := range u.VRAM {
+			if v < 0 {
+				return fmt.Errorf("negative GPU sample for %s", a.Attempt)
+			}
+			if _, known := n.External.VRAM[id]; known {
+				n.External.VRAM[id] = max(0, n.External.VRAM[id]-v)
+			}
+		}
+	}
+	if _, ok := n.Measured[""]; ok {
+		return fmt.Errorf("measurement without an attempt ID")
+	}
+	return nil
+}
