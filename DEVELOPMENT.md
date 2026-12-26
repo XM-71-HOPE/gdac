@@ -207,6 +207,14 @@ sequences. `TestFilterEditing`, `TestEditorClustersAndScrolling` and
 `TestEditingAcrossPrompts` cover filter reuse, cursor movement across CJK
 text and emoji, horizontal scrolling, priorities and node labels.
 
+The PTY test runs `:plan --live` and `:gdac node local` from Overview.
+At 38 columns it edits a queued job with `:priority`, checks the result
+through a separate client and opens JSON output. The TUI receives an
+explicit client directory while the environment points elsewhere.
+`TestCommand*` and `TestDashboardCommands` exercise quoting, history,
+confirmation, output limits, Unicode wrapping, and returning to each tab.
+Destructive confirmation tests inspect pending arguments without execution.
+
 `TestNodePolicyRestart` verifies persistent node edits on a virtual device.
 `TestDashboardNodeRoles` checks that a worker edit carries its session and
 revision, and that the voting-only leader has no compute settings. A separate

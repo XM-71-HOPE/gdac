@@ -86,24 +86,33 @@ type commonOptions struct {
 	dir     string
 	json    bool
 	request string
+	fromTUI bool
 }
 
-func remote(args []string, out io.Writer) error {
+func (o *commonOptions) parseFlags(args []string, out io.Writer) ([]string, error) {
 	flags := flag.NewFlagSet("gdac", flag.ContinueOnError)
 	flags.SetOutput(out)
-	var o commonOptions
-	flags.StringVar(&o.dir, "dir", config.ClientDir(), "client credentials directory")
-	flags.StringVar(&o.node, "node", "", "API endpoint to contact")
+	flags.StringVar(&o.dir, "dir", o.dir, "client credentials directory")
+	flags.StringVar(&o.node, "node", o.node, "API endpoint to contact")
 	flags.BoolVar(&o.json, "json", false, "print JSON")
 	flags.StringVar(&o.request, "request-id", config.ID(), "idempotency key")
 	if err := flags.Parse(args); err != nil {
+		return nil, err
+	}
+	return flags.Args(), nil
+}
+
+func (o commonOptions) remote(ctx context.Context, args []string, out io.Writer) error {
+	args, err := o.parseFlags(args, out)
+	if err != nil {
 		return err
 	}
-	args = flags.Args()
 	if len(args) == 0 {
 		return errors.New("missing command")
 	}
-	ctx := context.Background()
+	if o.fromTUI && args[0] == "tui" {
+		return errors.New("already in the dashboard")
+	}
 	c, err := api.Open(o.dir)
 	if err != nil {
 		return err

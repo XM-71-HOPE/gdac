@@ -157,6 +157,12 @@ start = "python -c 'import sys; assert sys.prefix != sys.base_prefix' && echo ve
             expect(master, b"terminal-smoke")
             os.write(master, b"o")
             expect(master, b"GPU VRAM")
+            os.write(master, b":plan --live\r")
+            expect(master, b"Simulation only. No jobs will run.")
+            os.write(master, b":gdac node local\r")
+            expect(master, b"Backfill On")
+            os.write(master, b"ho")
+            expect(master, b"[1 Jobs")
             os.write(master, b"q")
             assert dashboard.wait(timeout=5) == 0
             assert termios.tcgetattr(slave) == before
@@ -195,10 +201,20 @@ start = "python -c 'import sys; assert sys.prefix != sys.base_prefix' && echo ve
             '[commands]\nstart = "exit 1"\n'
         )
         cli("submit", "@waiting")
-        with process([BIN / "gdac", "tui"], stdin=slave, stdout=slave,
-                     stderr=slave, env=env) as dashboard:
+        # The command line must inherit an explicit --dir even if GDAC_HOME
+        # points elsewhere. Confirm the change through a separate CLI client.
+        with process([BIN / "gdac", "--dir", root / "client", "--node", "local", "tui"],
+                     stdin=slave, stdout=slave, stderr=slave,
+                     env=dict(env, GDAC_HOME=str(work / "missing"))) as dashboard:
             expect(master, b"waiting")
-            os.write(master, b"\r\r42\r")
+            os.write(master, b':priority "waiting" 21\r')
+            expect(master, b"Command")
+            assert json.loads(cli("--json", "status", "waiting"))["priority"] == 21
+            os.write(master, b":--json status waiting\r")
+            expect(master, b'"name": "waiting"')
+            os.write(master, b"h\r")
+            expect(master, b"Job actions")
+            os.write(master, b"\r42\r")
             expect(master, b"accepted")
             assert json.loads(cli("--json", "status", "waiting"))["priority"] == 42
             os.write(master, b"j\r")

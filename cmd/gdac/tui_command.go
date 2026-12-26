@@ -1,0 +1,348 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"slices"
+	"strings"
+	"unicode"
+
+	"github.com/rivo/uniseg"
+)
+
+// Split arguments without invoking a shell. An empty quoted argument is
+// significant, for example when clearing a node's labels.
+func commandArgs(line string) ([]string, error) {
+	var args []string
+	var word strings.Builder
+	var quote rune
+	escaped, started := false, false
+	flush := func() {
+		if started {
+			args = append(args, word.String())
+			word.Reset()
+			started = false
+		}
+	}
+	for _, r := range line {
+		switch {
+		case escaped:
+			word.WriteRune(r)
+			escaped = false
+		case r == '\\' && quote != '\'':
+			escaped, started = true, true
+		case quote != 0:
+			if r == quote {
+				quote = 0
+			} else {
+				word.WriteRune(r)
+			}
+		case r == '\'' || r == '"':
+			quote, started = r, true
+		case unicode.IsSpace(r):
+			flush()
+		default:
+			word.WriteRune(r)
+			started = true
+		}
+	}
+	if escaped {
+		return nil, errors.New("unfinished escape")
+	}
+	if quote != 0 {
+		return nil, errors.New("unclosed quote")
+	}
+	flush()
+	if len(args) > 0 && args[0] == "gdac" {
+		args = args[1:]
+		if len(args) == 0 {
+			return []string{"help"}, nil
+		}
+	}
+	return args, nil
+}
+
+// Use the CLI flag parser so a gateway or --json cannot bypass a prompt.
+func commandConfirmation(args []string) string {
+	var opts commonOptions
+	rest, err := opts.parseFlags(args, io.Discard)
+	if err != nil || len(rest) == 0 {
+		return ""
+	}
+	switch rest[0] {
+	case "kill", "cancel", "retry-cancel", "remove", "unlink":
+		if len(rest) == 2 {
+			if rest[0] == "kill" {
+				return "kill"
+			}
+			return "yes"
+		}
+	case "leave", "stop", "revoke":
+		if len(rest) == 2 && (rest[1] == "--help" || rest[1] == "-h") {
+			return ""
+		}
+		return "yes"
+	case "gc", "prune":
+		if slices.Contains(rest, "--apply") {
+			return "yes"
+		}
+	}
+	return ""
+}
+
+// Limit the result even when the CLI streams an entire job log. Returning
+// an error stops the log reader instead of downloading discarded chunks.
+const commandLimit = 64 << 10
+
+var errOutputLimit = errors.New("output truncated at 64 KiB")
+
+type commandOutput struct {
+	buf       bytes.Buffer
+	truncated bool
+}
+
+func (w *commandOutput) Write(p []byte) (int, error) {
+	remaining := commandLimit - w.buf.Len()
+	if len(p) > remaining {
+		w.truncated = true
+		w.buf.Write(p[:remaining])
+		return remaining, errOutputLimit
+	}
+	return w.buf.Write(p)
+}
+
+type commandResult struct {
+	output            string
+	failed, truncated bool
+}
+
+func dashboardCommand(ctx context.Context, home, node string, args []string) commandResult {
+	var out commandOutput
+	opts := commonOptions{dir: home, node: node, fromTUI: true}
+	err := opts.run(ctx, args, nil, &out)
+	failed := err != nil && !errors.Is(err, flag.ErrHelp) && !errors.Is(err, errOutputLimit)
+	if failed {
+		out.buf.Reset()
+		out.truncated = false
+		_, _ = io.WriteString(&out, err.Error())
+	}
+	text := strings.ToValidUTF8(strings.TrimSuffix(out.buf.String(), "\n"), "�")
+	if text == "" {
+		text = "No output"
+	}
+	return commandResult{text, failed, out.truncated}
+}
+
+type commandBar struct {
+	lineEditor
+	index           int
+	draft           string
+	hint            string
+	confirm         string
+	answer          lineEditor
+	pending         []string
+	running, hidden bool
+	result          *commandResult
+	top, page       int
+	wrapWidth       int
+	rows            []string
+}
+
+func (d *dashboard) openCommand() {
+	d.command = &commandBar{index: len(d.historyLines)}
+}
+
+func (d *dashboard) commandInput(k rune) {
+	b := d.command
+	switch {
+	case b.running:
+		if k == 27 {
+			b.hidden = true
+		}
+	case b.result != nil:
+		switch k {
+		case 27, 'q', 'h', '\r', '\n':
+			d.command = nil
+		case ':':
+			d.openCommand()
+		case 'e':
+			b.result, b.top, b.rows = nil, 0, nil
+		default:
+			b.top = scrollOffset(k, b.top, b.page)
+		}
+	case k == 27:
+		d.command = nil
+	case k == '\r' || k == '\n':
+		line := string(b.text)
+		args, err := commandArgs(line)
+		if err != nil {
+			b.hint = err.Error()
+			return
+		}
+		if len(args) == 0 {
+			d.command = nil
+			return
+		}
+		if b.confirm == "" {
+			b.confirm = commandConfirmation(args)
+			if b.confirm != "" {
+				return
+			}
+		} else if string(b.answer.text) != b.confirm {
+			b.answer.setText("")
+			b.hint = "Confirmation did not match"
+			return
+		}
+		if n := len(d.historyLines); n == 0 || d.historyLines[n-1] != line {
+			d.historyLines = append(d.historyLines, line)
+			if len(d.historyLines) > 50 {
+				d.historyLines = d.historyLines[1:]
+			}
+		}
+		b.index = len(d.historyLines)
+		b.confirm, b.hint, b.answer = "", "", lineEditor{}
+		b.pending, b.running = args, true
+	case b.confirm != "":
+		b.hint = ""
+		b.answer.edit(k)
+	case k == keyUp || k == keyDown:
+		if b.index == len(d.historyLines) {
+			b.draft = string(b.text)
+		}
+		if k == keyUp {
+			b.index = max(0, b.index-1)
+		} else {
+			b.index = min(len(d.historyLines), b.index+1)
+		}
+		b.hint = ""
+		if b.index < len(d.historyLines) {
+			b.setText(d.historyLines[b.index])
+		} else {
+			b.setText(b.draft)
+		}
+	default:
+		if b.edit(k) {
+			b.hint = ""
+		}
+	}
+}
+
+func (d *dashboard) commandKey(width, used int) string {
+	key := "  : command"
+	if d.command != nil && d.command.hidden {
+		if d.command.running {
+			key = "  : running"
+		} else {
+			key = "  : result"
+		}
+	}
+	if used+len(key) <= width {
+		return key
+	}
+	if used+7 <= width {
+		return "  : cmd"
+	}
+	return ""
+}
+
+// The command line occupies the two footer rows in every view. The result
+// floats over the same live view with its own scroll position.
+func (d *dashboard) drawCommand(lines []string, width int) {
+	b := d.command
+	if b.result != nil {
+		d.drawCommandResult(lines, width)
+		return
+	}
+	row := len(lines) - 2
+	prefix := "  :"
+	if width < narrowWidth {
+		prefix = " :"
+	}
+	if b.running || b.confirm != "" {
+		lines[row] = d.paint(teal, cell(prefix+string(b.text), width))
+	} else {
+		lines[row] = d.paint(teal, prefix) + d.paint(bright, b.visible(width-len(prefix)))
+	}
+	hint, style := " Enter run  Esc back", dim
+	if width >= 36 {
+		hint = " Enter run  ↑↓ history  Esc back"
+	}
+	if width >= 70 {
+		hint = "  Enter run   ↑↓ history   ←→ move   Esc back   Type help for commands"
+	}
+	switch {
+	case b.running:
+		hint, style = " Running…  Esc hide", teal
+	case b.hint != "":
+		hint, style = " "+b.hint, amber
+	case b.confirm != "":
+		prompt := " Type " + b.confirm + " > "
+		lines[row+1] = d.paint(amber, prompt+b.answer.visible(width-len(prompt)))
+		return
+	}
+	lines[row+1] = d.paint(style, cell(hint, width))
+}
+
+func (d *dashboard) drawCommandResult(lines []string, width int) {
+	b := d.command
+	w := min(132, max(23, width*9/10))
+	inner := w - 4
+	if b.rows == nil || b.wrapWidth != inner {
+		b.rows, b.wrapWidth = commandRows(b.result.output, inner), inner
+	}
+	b.page = min(len(b.rows), len(lines)-8)
+	b.top = min(b.top, len(b.rows)-b.page)
+	title, style := "Command", teal
+	if b.result.failed {
+		title, style = "Error", coral
+	} else if b.result.truncated {
+		title, style = "Truncated", amber
+	}
+	note := ""
+	if w >= 35 && len(b.rows) > b.page {
+		note = fmt.Sprintf("%d–%d / %d", b.top+1, b.top+b.page, len(b.rows))
+	}
+	rule := d.paint(edge, strings.Repeat("─", inner))
+	rows := []string{d.paint(style, cell(":"+string(b.text), inner)), rule}
+	rows = append(rows, b.rows[b.top:b.top+b.page]...)
+	keys := "↑↓  e edit Esc back"
+	if inner >= 38 {
+		keys = "↑↓ scroll  e edit  : command  Esc back"
+	}
+	if inner >= 56 {
+		keys = "↑↓ scroll   PgUp/Dn page   e edit   : command   Esc back"
+	}
+	rows = append(rows, rule, d.paint(dim, cell(keys, inner)))
+	d.overlayPanel(lines, d.panel(w, title, note, rows, memoryGroup{}), width, w)
+}
+
+// Keep CLI columns intact on wide screens. Prefer line breaks between
+// words on mobile, splitting long IDs and paths only at grapheme boundaries.
+func commandRows(output string, width int) []string {
+	var rows []string
+	for raw := range strings.SplitSeq(output, "\n") {
+		line := safeText(raw)
+		g := uniseg.NewGraphemes(line)
+		start, used, split, splitWidth := 0, 0, 0, 0
+		for g.Next() {
+			from, to := g.Positions()
+			if used+g.Width() > width {
+				if split <= start || strings.TrimSpace(line[start:split]) == "" {
+					split, splitWidth = from, used
+				}
+				rows = append(rows, cell(line[start:split], width))
+				start, used = split, used-splitWidth
+			}
+			used += g.Width()
+			if g.LineBreak() == uniseg.LineCanBreak {
+				split, splitWidth = to, used
+			}
+		}
+		rows = append(rows, cell(line[start:], width))
+	}
+	return rows
+}

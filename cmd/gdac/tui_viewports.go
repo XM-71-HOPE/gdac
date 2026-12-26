@@ -3,6 +3,8 @@ package main
 import (
 	"fmt"
 	"strings"
+
+	"github.com/rivo/uniseg"
 )
 
 type resourcePanel int
@@ -111,6 +113,7 @@ func (d *dashboard) panelKeys(w int) string {
 	if w >= 99 {
 		keys = "  ↑↓ scroll  PgUp/Dn page  Enter " + cell(action, 7) + "  o back  Tab view  q quit"
 	}
+	keys += d.commandKey(w-used, uniseg.StringWidth(keys))
 	return out.String() + d.paint(dim, cell(keys, w-used))
 }
 

@@ -205,6 +205,7 @@ snapshot. The dashboard never schedules work locally.
 | u / d | Scroll details up or down, or page through Overview |
 | K / J | Scroll details up or down |
 | PgUp / PgDn / Home / End | Page or jump within details or Overview |
+| : | Open the GDAC command line or return to a command running in the background |
 | v | Toggle the detail summary and JSON. The JSON can include full commands and environment settings |
 | / | Edit the current job name or ID filter. Ctrl+U then Enter clears it |
 | s | Submit a TOML path or @template |
@@ -218,6 +219,31 @@ In a text field, use ← and → to move by character, Home and End to jump,
 Backspace and Delete to erase on either side, and Ctrl+U to clear the field.
 Ctrl+A and Ctrl+E also jump to the start and end. Enter applies the edit.
 Esc discards it and keeps the previous value.
+
+### Run CLI commands in the dashboard
+
+Press `:` on any tab, then type a command and press Enter. The leading
+`gdac` is optional. Try `:help`, `:status`, `:plan --live` or
+`:priority train 20`. Use quotes for spaces, as in
+`:check "experiments/test run.toml"`. The command line accepts single
+quotes, double quotes and backslash escapes. It does not invoke a shell,
+expand variables or run pipelines.
+
+Use ↑ and ↓ to recall up to 50 commands from this session. History stays
+in memory. Scroll the result with ↑/↓ or PgUp/PgDn. Press `e` to edit the
+command, `:` for another command or Esc to return. While a command is
+running, Esc hides it and `:` brings it back. It continues running while
+hidden. The dashboard displays up to 64 KiB per result. For longer logs,
+use **View logs** or the standalone CLI.
+
+Client commands inherit the dashboard's client directory and API endpoint.
+Local commands such as `start`, `stop` and `invite` use their usual local
+directories. Supply their own `--dir` when working with a different
+deployment. Commands that cancel jobs, stop services, retire nodes or
+apply cleanup require confirmation. Nested `tui` and `plan -` are unavailable
+because the dashboard owns the terminal input.
+
+### Action menus
 
 Action menus overlay the live list and inspector. Each row explains the
 current setting or the effect of an action. On narrow screens, the

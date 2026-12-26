@@ -58,20 +58,22 @@ type dashboard struct {
 	view          api.Status
 	tab, previous dashboardTab
 	listCursor
-	cursors     [2]listCursor
-	overviewTop int
-	panels      overviewPanels
-	menu        *actionMenu
-	history     map[cardKey]samples
-	dispatch    dispatchWindow
-	color       bool
-	details     bool
-	raw         bool
-	scroll      int
-	page        int
-	members     map[string]cluster.Participant
-	filter      string
-	prompt      string
+	cursors      [2]listCursor
+	overviewTop  int
+	panels       overviewPanels
+	menu         *actionMenu
+	command      *commandBar
+	historyLines []string
+	history      map[cardKey]samples
+	dispatch     dispatchWindow
+	color        bool
+	details      bool
+	raw          bool
+	scroll       int
+	page         int
+	members      map[string]cluster.Participant
+	filter       string
+	prompt       string
 	lineEditor
 	target  string
 	notice  string
@@ -204,6 +206,18 @@ func (d *dashboard) switchTab(tab dashboardTab) {
 func (d *dashboard) input(k rune) (*control.Action, bool) {
 	if k == 3 {
 		return nil, true
+	}
+	if d.command != nil && !d.command.hidden {
+		d.commandInput(k)
+		return nil, false
+	}
+	if k == ':' && d.prompt == "" && (d.menu == nil || !d.menu.editing) {
+		if d.command != nil {
+			d.command.hidden = false
+		} else {
+			d.openCommand()
+		}
+		return nil, false
 	}
 	if d.menu != nil {
 		return d.menuInput(k), false
@@ -453,6 +467,7 @@ func tui(c *api.Client, node, home string, out io.Writer, start dashboardTab) er
 	logs := make(chan logReply, 1)
 	var stopLog context.CancelFunc
 	notifications := make(chan string, 1)
+	results := make(chan commandResult, 1)
 	d := dashboard{tab: start, home: home, offline: "connecting", color: os.Getenv("NO_COLOR") == ""}
 	ticker := time.NewTicker(time.Second)
 	defer ticker.Stop()
@@ -486,6 +501,11 @@ func tui(c *api.Client, node, home string, out io.Writer, start dashboardTab) er
 	}
 	refresh()
 	for {
+		if b := d.command; b != nil && b.pending != nil {
+			args := b.pending
+			b.pending = nil
+			go func() { results <- dashboardCommand(ctx, home, node, args) }()
+		}
 		if view := d.currentLog(); view != nil && view.pending {
 			if stopLog != nil {
 				stopLog()
@@ -506,6 +526,9 @@ func tui(c *api.Client, node, home string, out io.Writer, start dashboardTab) er
 			return nil
 		case <-resize:
 			screen = terminalScreen{}
+		case result := <-results:
+			d.command.running, d.command.result = false, &result
+			refresh()
 		case reply := <-logs:
 			if view := d.currentLog(); view == reply.view {
 				view.status = ""

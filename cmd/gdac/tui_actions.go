@@ -326,6 +326,10 @@ func (d *dashboard) overlayActions(lines []string, width int) {
 	}
 	w := min(maxWidth, max(23, width*9/10))
 	panel := render(w, len(lines)-2)
+	d.overlayPanel(lines, panel, width, w)
+}
+
+func (d *dashboard) overlayPanel(lines, panel []string, width, w int) {
 	top, left := (len(lines)-len(panel))/2, (width-w)/2
 	// Leave one cell of air between clipped text and the two borders.
 	gap := strings.Repeat(" ", min(1, left))

@@ -116,7 +116,7 @@ func (v *logView) request(ctx context.Context, client *api.Client, replies chan<
 	}
 }
 
-func (d *dashboard) logFrame(width, height int) string {
+func (d *dashboard) logRows(width, height int) []string {
 	v := d.menu.log
 	cmd := v.commands[v.index]
 	head := fmt.Sprintf("Logs  %d/%d", v.index+1, len(v.commands))
@@ -149,5 +149,5 @@ func (d *dashboard) logFrame(width, height int) string {
 		keys = " ↑↓ move  ←→ command"
 	}
 	lines = append(lines, d.paint(dim, cell(keys, width)), d.paint(dim, cell(" r refresh  Esc back", width)))
-	return strings.Join(lines, "\r\n")
+	return lines
 }

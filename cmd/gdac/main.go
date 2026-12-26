@@ -35,7 +35,7 @@ Usage: gdac [--dir CLIENT_DIR] [--node NODE] [--json] <command> [options]
   submit  Submit FILE or @TEMPLATE [--name NAME] [--auto-transfer] [--require JOB:EVENT]
           [--when JOB:running] [--exclusive | --exclusive-node]
   check   Validate a job without submitting or running it
-  tui     Open the interactive dashboard [--overview]
+  tui     Open the interactive dashboard [--overview]. Press : for commands
   status  Show current jobs, nodes and waiting reasons
   fetch   Retrieve completed outputs (JOB NEW_DIR)
   logs    Read command output by job ID
@@ -60,6 +60,12 @@ func main() {
 }
 
 func run(args []string, in io.Reader, out io.Writer) error {
+	return commonOptions{dir: config.ClientDir()}.run(context.Background(), args, in, out)
+}
+
+// The dashboard supplies the same arguments as the standalone CLI, with its
+// client directory and gateway as defaults. Never change process-wide flags.
+func (o commonOptions) run(ctx context.Context, args []string, in io.Reader, out io.Writer) error {
 	if len(args) == 0 {
 		args = []string{"help"}
 	}
@@ -88,17 +94,17 @@ func run(args []string, in io.Reader, out io.Writer) error {
 		if len(args) > 1 && args[1] == "create" {
 			return initialize(args[2:], out)
 		}
-		return remote(args, out)
+		return o.remote(ctx, args, out)
 	case "init":
 		return initialize(args[1:], out)
 	case "plan":
-		return simulate(args[1:], in, out)
+		return o.simulate(ctx, args[1:], in, out)
 	default:
-		return remote(args, out)
+		return o.remote(ctx, args, out)
 	}
 }
 
-func simulate(args []string, in io.Reader, out io.Writer) error {
+func (o commonOptions) simulate(ctx context.Context, args []string, in io.Reader, out io.Writer) error {
 	f := flag.NewFlagSet("plan", flag.ContinueOnError)
 	f.SetOutput(io.Discard)
 	live := f.Bool("live", false, "read the current scheduler input from GDAC")
@@ -116,12 +122,12 @@ func simulate(args []string, in io.Reader, out io.Writer) error {
 		if f.NArg() != 0 {
 			return errors.New("choose either --live or a snapshot file")
 		}
-		c, err := api.Open(config.ClientDir())
+		c, err := api.Open(o.dir)
 		if err != nil {
 			return err
 		}
 		var snap scheduler.Snapshot
-		if err := c.Call(context.Background(), "", "/v1/snapshot", nil, &snap); err != nil {
+		if err := c.Call(ctx, o.node, "/v1/snapshot", nil, &snap); err != nil {
 			return err
 		}
 		return showPlan(out, snap, *asJSON)
@@ -136,6 +142,9 @@ func simulate(args []string, in io.Reader, out io.Writer) error {
 		}
 		defer file.Close()
 		in = file
+	}
+	if in == nil {
+		return errors.New("no stdin in the dashboard. Use plan --live or a snapshot file")
 	}
 	var s scheduler.Snapshot
 	dec := json.NewDecoder(in)

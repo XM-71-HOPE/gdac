@@ -365,15 +365,20 @@ func (d *dashboard) frame(width, height int) string {
 	if width < 23 || height < 12 {
 		return cell("Need 24×12 · q quit", max(1, width))
 	}
-	if d.currentLog() != nil {
-		return d.logFrame(width, height)
+	var lines []string
+	switch {
+	case d.currentLog() != nil:
+		lines = d.logRows(width, height)
+	case d.tab == overviewTab:
+		lines = d.overview(width, height)
+	default:
+		lines = d.listRows(width, height)
+		if d.menu != nil {
+			d.overlayActions(lines, width)
+		}
 	}
-	if d.tab == overviewTab {
-		return d.overview(width, height)
-	}
-	lines := d.listRows(width, height)
-	if d.menu != nil {
-		d.overlayActions(lines, width)
+	if d.command != nil && !d.command.hidden {
+		d.drawCommand(lines, width)
 	}
 	return strings.Join(lines, "\r\n")
 }
@@ -501,7 +506,7 @@ func (d *dashboard) listRows(width, height int) []string {
 		return lines
 	}
 	if width < narrowWidth {
-		line(dim, " jk move l info  q quit")
+		line(dim, " jk move l info  q quit"+d.commandKey(width, 23))
 		switch {
 		case d.details:
 			line("", " Enter actions  h back")
@@ -521,7 +526,7 @@ func (d *dashboard) listRows(width, height int) []string {
 		}
 		help += cell(filter, 10) + "q quit"
 	}
-	line(dim, help)
+	line(dim, help+d.commandKey(width, uniseg.StringWidth(help)))
 	switch {
 	case d.details:
 		mode := "v JSON"

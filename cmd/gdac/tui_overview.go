@@ -187,14 +187,14 @@ func (d *dashboard) fleetSummary() fleetSummary {
 	return fleet
 }
 
-func (d *dashboard) overview(width, height int) string {
+func (d *dashboard) overview(width, height int) []string {
 	fleet := d.fleetSummary()
 	lines := d.heading(width, 0, 0)
 	d.panels.tiled = width >= 77 && height >= 20
 	if d.panels.tiled {
 		lines = append(lines, d.fleetPanels(width, fleet)...)
 		lines = append(lines, d.devicePanels(width, height-len(lines)-1, fleet)...)
-		return strings.Join(append(lines, d.panelKeys(width)), "\r\n")
+		return append(lines, d.panelKeys(width))
 	}
 	head, body := d.compactResources(width, fleet)
 	lines = append(lines, head...)
@@ -209,12 +209,13 @@ func (d *dashboard) overview(width, height int) string {
 	if width >= narrowWidth {
 		keys = "  ↑↓ scroll  PgUp/Dn  o back   Tab view   q quit"
 	}
+	keys += d.commandKey(width, uniseg.StringWidth(keys))
 	if width >= 77 && last > 0 {
 		note := fmt.Sprintf("%d–%d / %d", d.overviewTop+1, d.overviewTop+d.page, len(body))
 		keys = cell(keys, width-25) + rightCell(note, 23) + "  "
 	}
 	lines = append(lines, d.paint(dim, cell(keys, width)))
-	return strings.Join(lines, "\r\n")
+	return lines
 }
 
 // Short windows and portrait terminals keep a pinned numeric summary and
