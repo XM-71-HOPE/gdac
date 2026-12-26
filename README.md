@@ -211,8 +211,12 @@ snapshot. The dashboard never schedules work locally.
 | Esc | Dismiss a prompt |
 | q / Ctrl+C | Quit from the dashboard without stopping the daemon. In menus, q backs out and Ctrl+C quits |
 
-Action menus overlay the live list and inspector. Esc returns to the
-previous view. Press Enter in **Node actions** to switch a setting, or
+Action menus overlay the live list and inspector. Each row explains the
+current setting or the effect of an action. On narrow screens, the
+description appears below the list for the selected row. Input hints
+appear while editing. Esc returns to the previous view.
+
+Press Enter in **Node actions** to switch a setting, or
 choose **Labels** to edit a comma-separated list. Ctrl+U clears the input.
 Press Enter to save or Esc to discard. See [node settings](#edit-a-compute-node).
 

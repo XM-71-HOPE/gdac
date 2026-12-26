@@ -14,11 +14,11 @@ const (
 	nodeLabels
 )
 
-var nodeOptions = [...]struct{ label, help string }{
-	nodeSharing:  {"Sharing", "Allow jobs to run together on this node"},
-	nodeBackfill: {"Backfill", "Let smaller jobs pass a waiting job"},
-	nodeTransfer: {"Auto-transfer", "Accept new automatic package transfers"},
-	nodeLabels:   {"Labels", "Match jobs by node labels"},
+var nodeOptions = [...]struct{ label, on, off, detail string }{
+	nodeSharing:  {"Sharing", "Jobs can run together", "One job runs at a time", "A job with an exclusive GPU still gets that card to itself."},
+	nodeBackfill: {"Backfill", "Smaller jobs can pass waiting jobs", "Waiting jobs have first claim", "Backfill can delay a job that needs the same GPU or host RAM."},
+	nodeTransfer: {"Auto-transfer", "Accepts automatic package transfers", "Manual transfers only", "Only jobs submitted with --auto-transfer can request a copy."},
+	nodeLabels:   {"Labels", "", "", "Jobs can require or prefer these labels."},
 }
 
 func (d *dashboard) nodeReadOnly(id string) string {
@@ -84,29 +84,47 @@ func (d *dashboard) nodeActionPanel(w, height int) []string {
 	}
 	rows := []string{head}
 	if height >= 13 {
-		rows = append(rows, d.paint(columnHead, "Scheduling "+strings.Repeat("─", inner-11)))
+		rows = append(rows, d.paint(columnHead, "Settings "+strings.Repeat("─", inner-9)))
 	}
-	values := [...]string{onOff(f.Hardware.Concurrent), onOff(f.Hardware.Backfill), onOff(!f.DeclineAuto), strings.Join(f.Hardware.Labels, ", ")}
-	if values[nodeLabels] == "" {
-		values[nodeLabels] = "—"
+	enabled := [...]bool{nodeSharing: f.Hardware.Concurrent, nodeBackfill: f.Hardware.Backfill, nodeTransfer: !f.DeclineAuto}
+	help := nodeOptions[m.selected].detail
+	switch {
+	case m.selected == nodeSharing && !enabled[nodeSharing]:
+		help = "This limit applies to the whole node, even if another GPU is free."
+	case m.selected == nodeBackfill && !enabled[nodeBackfill]:
+		help = "Later jobs can use other GPUs if enough host RAM remains."
+	case m.selected == nodeTransfer && !enabled[nodeTransfer]:
+		help = "Automatic transfers already in progress continue."
 	}
 	for i, opt := range nodeOptions {
-		prefix, style, value := "  ", "", values[i]
+		var value, summary string
+		if actionKey(i) == nodeLabels {
+			value = strings.Join(f.Hardware.Labels, ", ")
+			if value == "" {
+				value = "—"
+			}
+		} else {
+			value, summary = toggleText(enabled[i], opt.on, opt.off)
+		}
+		prefix, style := "  ", ""
 		if why != "" {
 			style = dim
 			if f.Session == "" || f.Policy == nil {
-				value = "—"
+				value, summary = "—", ""
 			}
 		}
 		if actionKey(i) == m.selected {
 			prefix, style = "› ", highlight
+			if inner < 59 && summary != "" {
+				help = summary
+			}
 		}
 		row := prefix + cell(opt.label, 14)
 		switch {
 		case actionKey(i) == nodeLabels && inner >= 59:
 			row += "       " + cell(value, inner-23)
 		case inner >= 59:
-			row += rightCell(value, 4) + "   " + cell(opt.help, inner-23)
+			row += rightCell(value, 4) + "   " + cell(summary, inner-23)
 		case actionKey(i) == nodeLabels:
 			row = prefix + cell(opt.label, 7) + rightCell(value, inner-9)
 		default:
@@ -117,11 +135,11 @@ func (d *dashboard) nodeActionPanel(w, height int) []string {
 	if height >= 11 {
 		rows = append(rows, d.paint(edge, strings.Repeat("─", inner)))
 	}
-	help, style := nodeOptions[m.selected].help, dim
-	footer := "↑↓ select   Enter change   Esc back"
-	if inner < 36 {
-		footer = "↑↓  Enter  Esc back"
+	verb := "toggle"
+	if m.selected == nodeLabels {
+		verb = "edit"
 	}
+	footer := actionKeys(inner, verb, why == "")
 	hints := min(3, height-len(rows)-3)
 	if inner >= 40 {
 		hints = min(2, hints)
@@ -136,13 +154,10 @@ func (d *dashboard) nodeActionPanel(w, height int) []string {
 		}
 		help = "Comma-separated. Ctrl+U clears all."
 		if hints == 1 && inner < len(help) {
-			help = "Ctrl+U clears all"
+			help = "Ctrl+U clears input"
 		}
-	} else if m.selected == nodeLabels {
-		help = "Enter to edit labels for job matching."
-	} else if inner >= 59 {
-		help = "Enter toggles this setting. Changes persist after restart."
 	}
+	style := dim
 	switch {
 	case d.busy:
 		help, style = "Saving settings…", teal

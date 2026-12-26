@@ -26,18 +26,20 @@ const (
 	retryCancel
 )
 
-var jobOptions = [...]struct{ section, label, key, help string }{
-	editPriority: {"Scheduling", "Priority", "+", "Set an integer, min or max"},
-	editPreempt:  {"", "Can preempt", "", "May interrupt lower-priority jobs"},
-	editYield:    {"", "Preemptible", "", "May yield to higher-priority jobs"},
-	pauseJob:     {"Lifecycle", "Pause", "p", "Hold this job until you resume it"},
-	resumeJob:    {"", "Resume", "r", "Return this job to scheduling"},
-	cancelJob:    {"", "Cancel", "c", "Close without completing the job"},
-	forceStop:    {"", "Force stop", "", "Stop without saving progress"},
-	renameJob:    {"Management", "Rename", "", "Rename and keep the same job ID"},
-	viewLogs:     {"", "View logs", "", "Read output from a command"},
-	retryPrep:    {"", "Retry preparation", "", "Retry rejected environments"},
-	retryCancel:  {"", "Retry cancel", "", "Retry the cancellation command"},
+// The row describes the setting or outcome. Input syntax belongs to the
+// editor, and the footer describes what the keys do.
+var jobOptions = [...]struct{ section, label, key, summary, detail string }{
+	editPriority: {"Scheduling", "Priority", "+", "Higher values take precedence", "Ties follow the original queue order."},
+	editPreempt:  {"", "Can preempt", "", "May interrupt lower-priority jobs", "GDAC looks for free resources before interrupting another job."},
+	editYield:    {"", "Preemptible", "", "May yield to higher-priority jobs", "This setting only affects future interruptions."},
+	pauseJob:     {"Lifecycle", "Pause", "p", "The job waits until you resume it", "The job keeps its place in the queue but releases its resources."},
+	resumeJob:    {"", "Resume", "r", "The job rejoins the queue", "The job competes for resources at its current priority."},
+	cancelJob:    {"", "Cancel", "c", "Cancellation cannot be undone", "A canceled job cannot resume."},
+	forceStop:    {"", "Force stop", "", "GDAC skips the interrupt script", "Unsaved work may be lost."},
+	renameJob:    {"Management", "Rename", "", "The job ID stays the same", "Existing dependencies still refer to this job."},
+	viewLogs:     {"", "View logs", "", "Command output by attempt", "Logs open on the latest attempt's main command."},
+	retryPrep:    {"", "Retry preparation", "", "Nodes can retry failed setup", "Nodes where setup failed become eligible again."},
+	retryCancel:  {"", "Retry cancel", "", "The interrupt script runs again", "Some files may have changed."},
 }
 
 // Pin the full ID. Sorting, renaming and filtering can all change which
@@ -112,7 +114,7 @@ func (d *dashboard) disabled(j *control.Job, option actionKey) string {
 		}
 		if option == resumeJob {
 			if j.Intent != control.Pause {
-				return "No manual pause"
+				return "No pause requested"
 			}
 		} else {
 			if option == pauseJob && j.Intent == control.Pause {
@@ -124,7 +126,7 @@ func (d *dashboard) disabled(j *control.Job, option actionKey) string {
 		}
 	case retryPrep:
 		if len(j.Rejected) == 0 {
-			return "No rejected preparations"
+			return "No failed setup to retry"
 		}
 	case retryCancel:
 		if j.Intent != control.Cancel || a == nil || !a.StopFailed || a.Stop() == nil || a.Stop().Reason != "cancel" || a.Main.Phase != control.Running || a.Uncertain != "" || a.Kill {
@@ -141,16 +143,28 @@ func onOff(enabled bool) string {
 	return "Off"
 }
 
-func actionValue(j *control.Job, option actionKey) string {
+func toggleText(enabled bool, on, off string) (value, summary string) {
+	if enabled {
+		return onOff(enabled), on
+	}
+	return onOff(enabled), off
+}
+
+func jobOptionText(j *control.Job, option actionKey) (value, summary string) {
+	if j == nil {
+		return "", ""
+	}
+	summary = jobOptions[option].summary
 	switch option {
 	case editPriority:
-		return priority(j.Priority)
+		return priority(j.Priority), summary
 	case editPreempt:
-		return onOff(domain.Enabled(j.Spec.CanPreempt))
+		return toggleText(domain.Enabled(j.Spec.CanPreempt), summary, "Cannot interrupt other jobs")
 	case editYield:
-		return onOff(domain.Enabled(j.Spec.Preemptible) && j.Spec.Commands.Interrupt != "" && j.Spec.Commands.Resume != "")
+		enabled := domain.Enabled(j.Spec.Preemptible) && j.Spec.Commands.Interrupt != "" && j.Spec.Commands.Resume != ""
+		return toggleText(enabled, summary, "Protected from new preemptions")
 	}
-	return ""
+	return "", summary
 }
 
 func (d *dashboard) menuInput(k rune) *control.Action {
@@ -303,7 +317,7 @@ func (m *actionMenu) question() string {
 	case renameJob:
 		return "Name"
 	case forceStop:
-		return "Stop! Type kill"
+		return "Stop? Type kill"
 	case retryCancel:
 		return "Retry? Type yes"
 	default:
@@ -333,7 +347,7 @@ func (d *dashboard) actionPanel(w, height int) []string {
 	m := d.menu
 	j := d.view.Jobs[m.id]
 	inner := w - 4
-	wide := inner >= 65
+	wide := inner >= 67
 	state, name := "missing", m.id
 	if j != nil {
 		_, state, _ = jobLine(d.view, j)
@@ -349,24 +363,20 @@ func (d *dashboard) actionPanel(w, height int) []string {
 	}
 	rows := []string{head}
 	var list []string
+	help := jobOptions[m.selected].detail
 	cursor := 0
 	for i, o := range jobOptions {
 		key := actionKey(i)
 		if o.section != "" {
 			list = append(list, d.paint(columnHead, o.section+" "+strings.Repeat("─", inner-len(o.section)-1)))
 		}
-		reason := d.disabled(j, key)
-		help := o.help
 		style := ""
 		if key == forceStop {
 			style = coral
 		}
-		value := ""
-		if j != nil {
-			value = actionValue(j, key)
-		}
-		if reason != "" {
-			style, help = dim, reason
+		value, summary := jobOptionText(j, key)
+		if d.disabled(j, key) != "" {
+			style = dim
 			if value == "" {
 				value = "—"
 			}
@@ -376,10 +386,13 @@ func (d *dashboard) actionPanel(w, height int) []string {
 			cursor = len(list)
 			prefix = "› "
 			style = highlight
+			if !wide && !m.editing {
+				help = summary
+			}
 		}
 		var row string
 		if wide {
-			row = prefix + cell(o.label, 19) + cell(o.key, 2) + rightCell(value, 9) + "  " + cell(help, inner-34)
+			row = prefix + cell(o.label, 19) + cell(o.key, 2) + rightCell(value, 9) + "  " + cell(summary, inner-34)
 		} else {
 			space := min(9, max(4, inner-21))
 			if value == "" {
@@ -401,7 +414,8 @@ func (d *dashboard) actionPanel(w, height int) []string {
 	top := min(max(0, cursor-visible+2), len(list)-visible)
 	rows = append(rows, list[top:top+visible]...)
 	rows = append(rows, d.paint(edge, strings.Repeat("─", inner)))
-	help, style := jobOptions[m.selected].help, dim
+	style := dim
+	disabled := d.disabled(j, m.selected)
 	switch {
 	case d.busy:
 		help, style = "Sending request…", teal
@@ -409,24 +423,16 @@ func (d *dashboard) actionPanel(w, height int) []string {
 		help, style = m.err, amber
 	case d.notice != "":
 		help, style = d.notice, teal
-	case d.disabled(j, m.selected) != "":
-		help, style = d.disabled(j, m.selected), amber
+	case disabled != "":
+		help, style = disabled, amber
+	case m.editing && m.selected == editPriority:
+		help = "Integer, min or max"
+	case m.editing && m.selected == renameJob:
+		help = "Open jobs need unique names."
 	case m.selected == cancelJob && j.Suspended():
 		help, style = "Resumes on the original GPU first.", amber
 	case m.selected == forceStop:
-		help, style = "Unsaved work may be lost.", coral
-	case m.selected == editPreempt || m.selected == editYield:
-		change := "enable"
-		if actionValue(j, m.selected) == "On" {
-			change = "disable"
-		}
-		if wide {
-			help = "Press Enter to " + change + " this permission."
-		} else {
-			help = "Enter to " + change + ". " + help + "."
-		}
-	case wide && m.selected == editPriority && !m.editing:
-		help = "Higher values run first. Ties keep their original queue order."
+		help, style = jobOptions[forceStop].detail, coral
 	}
 	if m.editing {
 		label := m.question() + " > "
@@ -442,10 +448,16 @@ func (d *dashboard) actionPanel(w, height int) []string {
 	for _, line := range actionHint(help, inner, hintRows) {
 		rows = append(rows, d.paint(style, cell(line, inner)))
 	}
-	footer := "↑↓ select   Enter choose   Esc back"
-	if inner < 36 {
-		footer = "↑↓  Enter  Esc back"
+	verb := "choose"
+	switch m.selected {
+	case editPriority, renameJob:
+		verb = "edit"
+	case editPreempt, editYield:
+		verb = "toggle"
+	case viewLogs:
+		verb = "open"
 	}
+	footer := actionKeys(inner, verb, disabled == "")
 	if m.editing {
 		footer = "Enter save   Esc back"
 		if m.selected == forceStop || m.selected == cancelJob || m.selected == retryCancel {
@@ -457,6 +469,23 @@ func (d *dashboard) actionPanel(w, height int) []string {
 	}
 	rows = append(rows, d.paint(teal, cell(footer, inner)))
 	return d.panel(w, title, "", rows, memoryGroup{})
+}
+
+func actionKeys(width int, verb string, enabled bool) string {
+	key := ""
+	if enabled {
+		key = "Enter " + verb
+	}
+	if width >= 36 {
+		return "↑↓ select   " + cell(key, 12) + "   Esc back"
+	}
+	if width >= 25 {
+		return "↑↓  " + cell(key, 12) + " Esc back"
+	}
+	if !enabled {
+		return "↑↓ select  Esc back"
+	}
+	return "↑↓  Enter  Esc back"
 }
 
 // Wrap the short hints at word boundaries. A single long identifier

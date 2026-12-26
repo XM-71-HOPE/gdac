@@ -26,6 +26,42 @@ func typeKeys(d *dashboard, text string) *control.Action {
 	return a
 }
 
+func TestActionDescriptions(t *testing.T) {
+	for _, width := range []int{38, 80, 120} {
+		d := actionFixture()
+		check := func(want, unwanted string) {
+			t.Helper()
+			frame := strings.Join(checkedRows(t, &d, width, 30), "\n")
+			if !strings.Contains(frame, want) || strings.Contains(frame, unwanted) {
+				t.Fatalf("width %d: expected %q without %q\n%s", width, want, unwanted, frame)
+			}
+		}
+		check("Higher values take precedence", "min or max")
+		d.input('+')
+		check("Integer, min or max", "Enter edit")
+		typeKeys(&d, "\x1bj")
+		check("May interrupt", "Cannot interrupt")
+		d.view.Jobs["a"].Spec.CanPreempt = new(false)
+		check("Cannot interrupt other jobs", "May interrupt")
+		d.menu.selected = resumeJob
+		check("No pause requested", "Enter choose")
+
+		f := d.view.Fleet["box"]
+		f.Session, f.Policy = "session", &control.NodePolicy{}
+		d.view.Fleet["box"] = f
+		typeKeys(&d, "\x1b2\r")
+		check("One job runs at a time", "Jobs can run together")
+		f.Hardware.Concurrent = true
+		d.view.Fleet["box"] = f
+		check("Jobs can run together", "One job runs at a time")
+		typeKeys(&d, "jj")
+		check("Accepts automatic", "Manual transfers only")
+		f.DeclineAuto = true
+		d.view.Fleet["box"] = f
+		check("Manual transfers only", "Accepts automatic")
+	}
+}
+
 func TestActionMenuPolicy(t *testing.T) {
 	d := actionFixture()
 	if d.menu == nil || d.menu.id != "a" {

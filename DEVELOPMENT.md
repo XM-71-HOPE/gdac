@@ -176,6 +176,8 @@ The PTY test also toggles backfill in **Node actions** and reads the setting
 through the CLI. `TestActionOverlayCells` and `TestActionOverlayPreservesDashboard`
 check live updates, color boundaries, wide characters and restoring the
 inspector. `TestNodeActionMenu` exercises the node editor down to 24×12.
+`TestActionDescriptions` checks the priority input hint, disabled actions
+and live descriptions of job and node settings at 38, 80 and 120 columns.
 
 `TestNodePolicyRestart` verifies persistent node edits on a virtual device.
 `TestLiveEnrollment` edits a compute node through an entry node and runs a
