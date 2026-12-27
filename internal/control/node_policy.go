@@ -44,7 +44,7 @@ func (p NodePolicy) ApplyTo(f *Facts) {
 
 func (s *State) ApplyNodePolicy(a Action, f Fleet) error {
 	e := a.Node
-	if a.Kind != "node-policy" || e == nil || e.ID == "" || a.Job != "" || a.Spec != nil || a.Name != "" || a.Priority != nil || a.CanPreempt != nil || a.Preemptible != nil {
+	if a.Kind != "node-policy" || e == nil || e.ID == "" || a.Job != "" || a.Spec != nil || a.Name != "" || a.Description != "" || a.Priority != nil || a.CanPreempt != nil || a.Preemptible != nil {
 		return errors.New("expected a node policy change")
 	}
 	key, err := a.fingerprint()

@@ -24,6 +24,8 @@ Update the index when adding or moving a document.
   [ENGINEERING.md](docs/design/ENGINEERING.md) describes the proposed
   architecture. Check actual implementation status before relying on a
   proposed library or command.
+- [TERMINAL.md](docs/design/TERMINAL.md) covers CLI reports, TUI layout,
+  keyboard behavior, editor handoff and user-facing language.
 - [SCHEDULER.md](docs/design/SCHEDULER.md) and
   [PREEMPTION.md](docs/design/PREEMPTION.md) specify placement, strict
   recovery, and accounting.

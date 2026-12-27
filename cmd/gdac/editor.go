@@ -42,7 +42,7 @@ func editorArgs() ([]string, error) {
 
 // Only the operator's editor setting is executable. A private directory
 // accommodates editors that save by renaming a sibling over the draft.
-func editTOML(ctx context.Context, data []byte) ([]byte, error) {
+func editBuffer(ctx context.Context, file string, data []byte) ([]byte, error) {
 	args, err := editorArgs()
 	if err != nil {
 		return nil, err
@@ -52,7 +52,7 @@ func editTOML(ctx context.Context, data []byte) ([]byte, error) {
 		return nil, err
 	}
 	defer os.RemoveAll(dir)
-	path, err := filepath.Abs(filepath.Join(dir, "job.toml"))
+	path, err := filepath.Abs(filepath.Join(dir, file))
 	if err != nil {
 		return nil, err
 	}
@@ -64,18 +64,57 @@ func editTOML(ctx context.Context, data []byte) ([]byte, error) {
 	if err := cmd.Run(); err != nil {
 		return nil, fmt.Errorf("editor: %w", err)
 	}
-	return packages.ReadSmall(filepath.Dir(path), "job.toml", maxDraft)
+	return packages.ReadSmall(filepath.Dir(path), file, maxDraft)
 }
 
-// An empty target means a new job. A template editor keeps the exact bytes
-// it opened to detect another writer while the terminal was handed off.
+// Template edits pin the original bytes. Description edits pin the job ID.
+// A draft with neither target creates a new job.
 type jobDraft struct {
 	data, original []byte
 	target         string
+	descriptionID  string
 	spec           domain.Spec
 	invalid        error
 	preview        string
 	wantEdit       bool
+}
+
+func descriptionDraft(j *control.Job) (*jobDraft, error) {
+	if j.Result != "" || j.Latest() != nil && (j.Latest().Finalize != nil || j.Latest().OnFailure != nil) {
+		return nil, errors.New("job is closing or already closed")
+	}
+	b := &jobDraft{descriptionID: j.ID, wantEdit: true}
+	b.spec.Name = j.Spec.Name
+	b.setDescription(j.Spec.Description)
+	return b, nil
+}
+
+func (b *jobDraft) setDescription(text string) {
+	b.spec.Description = text
+	b.invalid = domain.ValidateDescription(text)
+	b.preview = text
+	b.data = []byte(text)
+	if text != "" {
+		// Keep the editor's final line ending separate from the stored text.
+		b.data = append(b.data, '\n')
+	}
+}
+
+func (b *jobDraft) action(request string) *control.Action {
+	if b.descriptionID != "" {
+		return &control.Action{Kind: "describe", Job: b.descriptionID, Description: b.spec.Description, RequestID: request}
+	}
+	return &control.Action{Kind: "submit", Spec: &b.spec, RequestID: request}
+}
+
+func (b *jobDraft) title() string {
+	if b.descriptionID == "" {
+		return "Job preview"
+	}
+	if b.spec.Description == "" {
+		return "Clear description"
+	}
+	return "Description"
 }
 
 func (b *jobDraft) load(data []byte) {
@@ -98,9 +137,18 @@ func (b *jobDraft) load(data []byte) {
 
 func (b *jobDraft) editFile(ctx context.Context) error {
 	b.wantEdit = false
-	data, err := editTOML(ctx, b.data)
+	name := "job.toml"
+	if b.descriptionID != "" {
+		name = "description.txt"
+	}
+	data, err := editBuffer(ctx, name, b.data)
 	if err != nil {
 		return err
+	}
+	if b.descriptionID != "" {
+		text := strings.ReplaceAll(string(data), "\r\n", "\n")
+		b.setDescription(strings.TrimSuffix(text, "\n"))
+		return nil
 	}
 	b.load(data)
 	return nil
@@ -151,6 +199,7 @@ func specTOML(s domain.Spec) ([]byte, error) {
 
 func editorCommand(args []string) bool {
 	return len(args) > 0 && args[0] == "new" ||
+		len(args) == 2 && args[0] == "describe" ||
 		len(args) > 1 && args[0] == "template" && (args[1] == "new" || args[1] == "edit")
 }
 
@@ -181,6 +230,15 @@ func openDraft(home string, args []string, lookup jobLookup) (*jobDraft, error) 
 	data := []byte(starter)
 	var err error
 	switch {
+	case args[0] == "describe":
+		if len(args) != 2 {
+			return nil, errors.New("usage: gdac describe JOB [TEXT]")
+		}
+		j, err := lookup(args[1])
+		if err != nil {
+			return nil, err
+		}
+		return descriptionDraft(j)
 	case args[0] == "template":
 		if len(args) != 3 {
 			return nil, errors.New("usage: gdac template new|edit NAME")
@@ -240,7 +298,7 @@ func (o commonOptions) author(ctx context.Context, args []string, in io.Reader, 
 		return templateCommand(o.dir, args, o.json, out, lookup)
 	}
 	if o.fromTUI {
-		return errors.New("use :new or :template new|edit NAME without global flags")
+		return errors.New("use :new, :describe JOB or :template new|edit NAME without global flags")
 	}
 	if o.json {
 		return errors.New("interactive editing does not support --json")
@@ -276,6 +334,16 @@ func (o commonOptions) author(ctx context.Context, args []string, in io.Reader, 
 		case b.invalid != nil:
 			v.line(0, "31", "Invalid draft: "+b.invalid.Error())
 			fmt.Fprint(out, "[e] Edit again  [q] Discard > ")
+		case b.descriptionID != "":
+			v.heading(b.title() + " · " + b.spec.Name)
+			v.fields([2]string{"Job ID", b.descriptionID})
+			for line := range strings.SplitSeq(b.preview, "\n") {
+				v.line(2, "", line)
+			}
+			if failure != nil {
+				v.line(0, "31", failure.Error())
+			}
+			fmt.Fprint(out, "[s] Save  [e] Edit  [q] Discard > ")
 		case failure != nil:
 			v.line(0, "31", failure.Error())
 			fmt.Fprint(out, "[e] Edit again  ")
@@ -313,7 +381,7 @@ func (o commonOptions) author(ctx context.Context, args []string, in io.Reader, 
 			fmt.Fprintln(out, "Draft discarded")
 			return nil
 		case "t":
-			if b.invalid == nil {
+			if b.invalid == nil && b.descriptionID == "" {
 				fmt.Fprint(out, "Template name > ")
 				if scanner.Scan() {
 					failure = writeTemplate(o.dir, scanner.Text(), b.data, nil, out)
@@ -326,7 +394,7 @@ func (o commonOptions) author(ctx context.Context, args []string, in io.Reader, 
 			if b.invalid == nil && b.target == "" {
 				c, err := api.Open(o.dir)
 				if err == nil {
-					err = o.action(ctx, c, control.Action{Kind: "submit", RequestID: o.request, Spec: &b.spec}, out)
+					err = o.action(ctx, c, *b.action(o.request), out)
 				}
 				if err == nil {
 					return nil

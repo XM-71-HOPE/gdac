@@ -4,6 +4,8 @@
 
 # Job names should be unique among open jobs.
 name = ""
+# Optional notes for operators. Visible in job details and search.
+description = ""
 priority = 0        # Higher values rank earlier. Ties follow queue order.
 
 # Optional job settings go before the first [table].

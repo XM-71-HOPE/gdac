@@ -120,7 +120,10 @@ func (q jobQuery) ids(st api.Status, search string, now int64) []string {
 	var ids []string
 	search = strings.ToLower(search)
 	for id, j := range st.Jobs {
-		if q.matches(st, j, now) && (search == "" || strings.Contains(strings.ToLower(id+" "+j.Spec.Name), search)) {
+		if q.matches(st, j, now) && (search == "" ||
+			strings.Contains(strings.ToLower(id), search) ||
+			strings.Contains(strings.ToLower(j.Spec.Name), search) ||
+			strings.Contains(strings.ToLower(j.Spec.Description), search)) {
 			ids = append(ids, id)
 		}
 	}
@@ -134,9 +137,10 @@ func (q jobQuery) ids(st api.Status, search string, now int64) []string {
 type nodeQuery struct{ role, state string }
 
 type listOptions struct {
-	job  jobQuery
-	node nodeQuery
-	mode reportMode
+	job    jobQuery
+	node   nodeQuery
+	search string
+	mode   reportMode
 }
 
 func parseList(args []string, asJSON bool) (listOptions, error) {
@@ -156,6 +160,7 @@ func parseList(args []string, asJSON bool) (listOptions, error) {
 		f.BoolVar(&open, "open", false, "")
 		f.StringVar(&q.state, "state", "", "")
 		f.StringVar(&q.node, "node", "", "")
+		f.StringVar(&opts.search, "search", "", "")
 		f.StringVar(&q.sort, "sort", "", "")
 		f.StringVar(&q.order, "order", "", "")
 		f.StringVar(&since, "since", "", "")

@@ -125,7 +125,7 @@ func (d *dashboard) draftInput(k rune) *control.Action {
 	case 'e':
 		b.wantEdit = true
 	case 't':
-		if b.invalid == nil {
+		if b.invalid == nil && b.descriptionID == "" {
 			b.prompt, b.problem = "save", ""
 			b.setText("")
 		}
@@ -143,7 +143,10 @@ func (d *dashboard) draftInput(k rune) *control.Action {
 		}
 		b.sending = true
 		b.problem = "Submitting…"
-		return &control.Action{Kind: "submit", Spec: &b.spec, RequestID: b.request}
+		if b.descriptionID != "" {
+			b.problem = "Saving description…"
+		}
+		return b.action(b.request)
 	default:
 		b.top = scrollOffset(k, b.top, b.page)
 	}
@@ -154,7 +157,7 @@ func (d *dashboard) drawDraft(lines []string, width int) {
 	b := d.draft
 	w := min(88, max(23, width*9/10))
 	inner := w - 4
-	title, note := "Job preview", ""
+	title, note := b.title(), ""
 	var rows []string
 	add := func(style, s string) { rows = append(rows, d.paint(style, cell(s, inner))) }
 	rule := d.paint(edge, strings.Repeat("─", inner))
@@ -174,6 +177,13 @@ func (d *dashboard) drawDraft(lines []string, width int) {
 		add(amber, b.problem)
 		add(dim, "Enter ok  Esc back")
 	} else {
+		if b.descriptionID != "" {
+			name := b.spec.Name
+			if j := d.view.Jobs[b.descriptionID]; j != nil {
+				name = j.Spec.Name
+			}
+			add(teal, shortID(d.view.Jobs, b.descriptionID)+"  ·  "+name)
+		}
 		if b.target != "" {
 			title = "Template " + b.target
 		}
@@ -196,7 +206,7 @@ func (d *dashboard) drawDraft(lines []string, width int) {
 			bodyAt = len(messages) + 1 // separator
 		}
 		total := bodyAt + len(b.rows)
-		b.page = min(total, len(lines)-7)
+		b.page = min(total, len(lines)-7-len(rows))
 		b.top = min(b.top, total-b.page)
 		if w >= 35 && b.page < total {
 			note = fmt.Sprintf("%d–%d / %d", b.top+1, b.top+b.page, total)
@@ -212,17 +222,19 @@ func (d *dashboard) drawDraft(lines []string, width int) {
 			}
 			line := b.rows[i-bodyAt]
 			style := ""
-			if strings.HasPrefix(line, "[") {
+			if b.descriptionID == "" && strings.HasPrefix(line, "[") {
 				style = teal
 			}
-			if strings.HasPrefix(line, "#") {
+			if b.descriptionID == "" && strings.HasPrefix(line, "#") {
 				style = dim
 			}
 			add(style, line)
 		}
 		rows = append(rows, rule)
 		keys := "e edit"
-		if b.invalid == nil {
+		if b.invalid == nil && b.descriptionID != "" {
+			keys += "  s save"
+		} else if b.invalid == nil {
 			if b.target == "" {
 				keys += "  s submit"
 			}
@@ -232,7 +244,7 @@ func (d *dashboard) drawDraft(lines []string, width int) {
 		}
 		add(bright, keys)
 		keys = "↑↓ scroll  Esc back"
-		if b.invalid == nil && inner < 29 {
+		if b.descriptionID == "" && b.invalid == nil && inner < 29 {
 			keys = "t save as  Esc back"
 		}
 		if inner >= 45 {

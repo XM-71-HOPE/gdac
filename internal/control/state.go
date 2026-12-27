@@ -184,6 +184,7 @@ func Decode(data []byte) (*State, error) {
 type Action struct {
 	Node        *NodeEdit        `json:"node,omitempty"`
 	Name        string           `json:"name,omitempty"`
+	Description string           `json:"description,omitempty"`
 	RequestID   string           `json:"request_id"`
 	Kind        string           `json:"kind"`
 	Job         string           `json:"job,omitempty"`
@@ -209,6 +210,16 @@ func (a Action) fingerprint() (string, error) {
 func (s *State) Apply(a Action) (*Job, error) {
 	if a.Node != nil {
 		return nil, errors.New("unexpected node settings in job action")
+	}
+	if a.Kind == "describe" {
+		if a.Spec != nil || a.Name != "" || a.Priority != nil || a.Preemptible != nil || a.CanPreempt != nil {
+			return nil, errors.New("describe only accepts a job reference and description")
+		}
+		if err := domain.ValidateDescription(a.Description); err != nil {
+			return nil, err
+		}
+	} else if a.Description != "" {
+		return nil, errors.New("use describe to edit a job or set spec.description on submit")
 	}
 	key, err := a.fingerprint()
 	if err != nil {
@@ -281,6 +292,8 @@ func (j *Job) change(a Action) error {
 	switch a.Kind {
 	case "rename":
 		j.Spec.Name = a.Name
+	case "describe":
+		j.Spec.Description = a.Description
 	case "policy":
 		if a.Priority != nil {
 			j.Priority = *a.Priority

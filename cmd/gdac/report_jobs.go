@@ -92,6 +92,17 @@ func (r *report) jobs(st api.Status, ids []string, mode reportMode) {
 	r.hint(`use "gdac job <id>" for details`)
 }
 
+func (r *report) description(text string) {
+	if text == "" {
+		return
+	}
+	fmt.Fprintln(r)
+	r.heading("Description")
+	for line := range strings.SplitSeq(text, "\n") {
+		r.line(2, "", line)
+	}
+}
+
 func (r *report) job(st api.Status, j *control.Job) {
 	node, state, why := jobLine(st, j)
 	fields := describeSpec(j.Spec)
@@ -102,6 +113,7 @@ func (r *report) job(st api.Status, j *control.Job) {
 	r.heading("Job " + j.Spec.Name)
 	r.fields([2]string{"ID", j.ID}, [2]string{"State", state}, [2]string{"Closed", closedTime(j, "2006-01-02 15:04:05 MST")}, [2]string{"Reason", why},
 		[2]string{"Node", node}, [2]string{"Priority", priority(j.Priority)}, [2]string{"Attempts", fmt.Sprint(len(j.Attempts))}, [2]string{"Progress", p})
+	r.description(j.Spec.Description)
 	fmt.Fprintln(r)
 	r.heading("Requirements")
 	r.fields([2]string{"GPUs", fields.count}, [2]string{"VRAM/GPU", fields.vram}, [2]string{"Host RAM", fields.ram}, [2]string{"Environment", fields.environment})
@@ -173,10 +185,14 @@ func (r *report) network(nodes map[string]cluster.Participant, mode reportMode) 
 func (r *report) action(a control.Action, j *control.Job) {
 	verb := map[string]string{
 		"submit": "Submitted", "rename": "Renamed", "policy": "Updated settings for",
-		"pause": "Requested pause for", "resume": "Requested resume for",
+		"describe": "Updated description for",
+		"pause":    "Requested pause for", "resume": "Requested resume for",
 		"cancel": "Requested cancellation of", "kill": "Requested force stop for",
 		"retry": "Requested preparation for", "retry-cancel": "Retried cancellation of",
 	}[a.Kind]
+	if a.Kind == "describe" && a.Description == "" {
+		verb = "Cleared description for"
+	}
 	r.heading(verb + " " + j.Spec.Name)
 	fields := [][2]string{{"ID", j.ID}, {"State", j.Status()}}
 	if a.Priority != nil {

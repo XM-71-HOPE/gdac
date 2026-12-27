@@ -403,7 +403,7 @@ func (d *dashboard) frame(width, height int) string {
 		lines = d.overview(width, height)
 	default:
 		lines = d.listRows(width, height)
-		if d.menu != nil {
+		if d.menu != nil && d.draft == nil {
 			d.overlayActions(lines, width)
 		}
 		if d.filters != nil {
@@ -518,7 +518,13 @@ func (d *dashboard) listRows(width, height int) []string {
 		line(teal, a)
 		line("", b)
 	}
-	line(amber, d.message(width))
+	message := d.message(width)
+	if j := d.view.Jobs[d.selected]; d.tab == jobsTab && j != nil && j.Spec.Description != "" &&
+		!d.details && d.draft == nil && strings.TrimSpace(message) == "" {
+		line(dim, "  "+cell("Notes", 10)+j.Spec.Description)
+	} else {
+		line(amber, message)
+	}
 	if d.prompt != "" {
 		indent, move := "  ", "←→ move  Ctrl+U clear"
 		if width < narrowWidth {

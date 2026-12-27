@@ -1,6 +1,7 @@
 package control
 
 import (
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -47,6 +48,77 @@ func TestNamesReceiptsAndDependencies(t *testing.T) {
 		t.Fatal(got, err)
 	}
 }
+
+func TestDescribeJob(t *testing.T) {
+	s, _ := Decode(nil)
+	v := spec()
+	v.Description = "initial notes"
+	submit := Action{Kind: "submit", RequestID: "submit", Spec: &v}
+	j, err := s.Apply(submit)
+	if err != nil || j.Spec.Description != v.Description {
+		t.Fatal("submit", j, err)
+	}
+	v.Description = "different notes"
+	if _, err := s.Apply(submit); err == nil {
+		t.Fatal("same submission ID accepted different notes")
+	}
+	if _, err := ResolveJob(s.Jobs, "initial notes"); err == nil {
+		t.Fatal("resolved description as a job reference")
+	}
+	f := Fleet{"n": fixture("n", j)}
+	before := s.Snapshot(f)
+	edit := Action{Kind: "describe", RequestID: "edit", Job: "@train", Description: "  训练\n\t$GDAC_JOB_ID  "}
+	if _, err := s.Apply(edit); err != nil {
+		t.Fatal(err)
+	}
+	s = reload(t, s)
+	j = s.Jobs[j.ID]
+	if j.Spec.Description != edit.Description || j.Spec.Commands != v.Commands || !reflect.DeepEqual(s.Snapshot(f), before) {
+		t.Fatalf("description lost or execution changed: %+v", j)
+	}
+	round(t, s, f)
+	start(t, s, j, &j.Latest().Main)
+	clear := Action{Kind: "describe", RequestID: "clear", Job: j.ID[:8]}
+	if _, err := s.Apply(clear); err != nil || j.Spec.Description != "" || j.Status() != "running" {
+		t.Fatal("clear on running job", j, err)
+	}
+	rev := j.Revision
+	if _, err := s.Apply(edit); err != nil || j.Spec.Description != "" || j.Revision != rev {
+		t.Fatal("replayed edit overwrote a newer change", j, err)
+	}
+	edit.Description = "changed"
+	if _, err := s.Apply(edit); err == nil {
+		t.Fatal("same edit ID accepted different notes")
+	}
+}
+
+func TestDescribeRejectsInvalidOrClosedEdits(t *testing.T) {
+	s, j := newState(t)
+	reject := func(a Action) {
+		t.Helper()
+		rev := j.Revision
+		if _, err := s.Apply(a); err == nil || j.Revision != rev || j.Spec.Description != "" {
+			t.Fatalf("accepted or partially applied %+v", a)
+		}
+		if _, ok := s.Requests[a.RequestID]; ok {
+			t.Fatal("persisted receipt for failed action")
+		}
+	}
+	edit := Action{Kind: "describe", RequestID: "edit", Job: j.ID, Description: "\x1b[2J"}
+	reject(edit)
+	edit.Description = "new"
+	reject(Action{Kind: "pause", RequestID: "pause", Job: j.ID, Description: "wrong action"})
+	reject(Action{Kind: "describe", RequestID: "mixed", Job: j.ID, Name: "wrong field"})
+	j.Spec.Commands.Finalize = "upload"
+	a := j.assign("n", nil)
+	start(t, s, j, &a.Main)
+	confirm(t, j, &a.Main, Exited, 0)
+	reject(edit)
+	start(t, s, j, a.Finalize)
+	confirm(t, j, a.Finalize, Exited, 0)
+	reject(edit)
+}
+
 func TestRefAmbiguity(t *testing.T) {
 	jobs := map[string]*Job{}
 	for _, end := range []string{"a", "b"} {

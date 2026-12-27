@@ -12,7 +12,7 @@ type helpTopic struct {
 
 const (
 	summaries     = "Use -s or --short for a compact list, --shortstat for just the totals."
-	submitOptions = "Options: --name NAME, --auto-transfer, --require JOB[:start|closed|success],\n--when JOB:running, --exclusive or --exclusive-node."
+	submitOptions = "Options: --name NAME, --description TEXT, --auto-transfer,\n--require JOB[:start|closed|success],\n--when JOB:running, --exclusive or --exclusive-node."
 	nodeDir       = "Use --dir NODE_DIR or GDAC_NODE_DIR to select a local node explicitly."
 )
 
@@ -31,7 +31,7 @@ var helpGroups = []struct {
 	{"Jobs and scheduling", []helpTopic{
 		{"tui [--overview]", "Open the dashboard", "Press : for commands. In Jobs, press f to filter, a for all jobs and / to search.\nUse --overview to start on the resource page."},
 		{"status [JOB | --short | --shortstat]", "Summarize the fleet and the last 24 hours", "Use --short for a compact overview or --shortstat for one line.\nUse gdac jobs and gdac nodes for lists. gdac status JOB is an alias for gdac job JOB."},
-		{"jobs [options]", "List open jobs or filter past results", summaries + "\nScope: --open (default), --closed or -a / --all.\nFilters: --node NODE, --state STATE, --since 24h (or 7d).\nStates: " + strings.Join(openStates, ", ") + ", " + strings.Join(closedStates, ", ") + ".\nA terminal state or --since selects closed jobs. --since uses closure time.\nUse --sort closed for recent results, or --all --sort closed to include open jobs.\nOrder: --sort priority|submitted|closed, --order asc|desc, -n COUNT.\nExample: gdac jobs --state failed --since 24h"},
+		{"jobs [options]", "List open jobs or filter past results", summaries + "\nScope: --open (default), --closed or -a / --all.\nFilters: --node NODE, --state STATE, --since 24h (or 7d).\nUse --search TEXT to match an ID, name or description, ignoring case.\nStates: " + strings.Join(openStates, ", ") + ", " + strings.Join(closedStates, ", ") + ".\nA terminal state or --since selects closed jobs. --since uses closure time.\nUse --sort closed for recent results, or --all --sort closed to include open jobs.\nOrder: --sort priority|submitted|closed, --order asc|desc, -n COUNT.\nExample: gdac jobs --state failed --since 24h"},
 		{"job JOB", "Inspect one job, including closed jobs", "Use the ID for a closed job."},
 		{"new [FILE | @TEMPLATE | --from JOB]", "Edit and preview a job before submitting", "Editor order: GDAC_EDITOR, VISUAL, EDITOR, vi"},
 		{"check FILE|@TEMPLATE [options]", "Check a job without submitting it", submitOptions},
@@ -46,6 +46,7 @@ var helpGroups = []struct {
 		{"template [list | ACTION]", "Create, edit, copy or remove a template", "gdac template new|edit|show|remove NAME\ngdac template copy SOURCE NAME\ngdac template save JOB NAME\nUse @NAME with new, check or submit."},
 	}},
 	{"Job control", []helpTopic{
+		{"describe JOB [TEXT]", "Edit an open job's description", "Omit TEXT to open the local editor, then review and save the description.\nUse an empty string to clear it. UTF-8 text may span lines (4096 bytes maximum).\nExample: gdac describe train \"Baseline, seed 17\""},
 		{"rename JOB NAME", "Rename an open job", "Job names should be unique among open jobs."},
 		{"priority JOB VALUE", "Change a job's priority", "VALUE is an integer, min or max. Higher values rank earlier."},
 		{"can-preempt JOB true|false", "Allow a job to interrupt lower-priority jobs", ""},

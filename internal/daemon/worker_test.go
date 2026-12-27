@@ -15,6 +15,7 @@ func TestWorkerViewRedaction(t *testing.T) {
 	m := scheduler.Node{ID: "rented", RAM: 16, GPUs: []domain.GPU{{UUID: "v", VRAM: 16}}}
 	f := control.Fleet{"rented": {Hardware: m, Session: "lease"}}
 	j := &control.Job{ID: "test"}
+	j.Spec.Description = "private-notes"
 	j.Spec.Commands = domain.Commands{Start: "private-script", Finalize: "private-finalize"}
 	j.Spec.Requires.RAM = 1
 	j.Spec.Requires.GPU.VRAM = 1
@@ -37,12 +38,15 @@ func TestWorkerViewRedaction(t *testing.T) {
 	j.Attempts = []*control.Attempt{a}
 	redacted()
 	a.Main.Phase = control.Granted
-	cmd := view().State.Jobs["test"].Spec.Commands
-	if cmd.Start != "private-script" || cmd.Finalize == "private-finalize" {
-		t.Fatal(cmd)
+	spec := view().State.Jobs["test"].Spec
+	if spec.Commands.Start != "private-script" || spec.Commands.Finalize == "private-finalize" || spec.Description != "" {
+		t.Fatal(spec)
 	}
 	a.Main.Phase = control.Running
 	redacted()
+	if j.Spec.Description != "private-notes" {
+		t.Fatal("worker redaction changed the original job")
+	}
 }
 
 func TestWorkerCannotGrantOrReleaseOtherJobs(t *testing.T) {

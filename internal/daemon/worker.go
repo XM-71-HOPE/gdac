@@ -236,6 +236,7 @@ func scopedView(st *control.State, v cluster.View, id string, f control.Fleet, p
 		copy := *j
 		copy.Rejected = nil
 		copy.Problem = ""
+		copy.Spec.Description = ""
 		copy.Spec.Require, copy.Spec.When = nil, nil
 		copy.Spec.Prefers = domain.Preference{}
 		if own && (!a.Released || j.Started && j.Result == "") {

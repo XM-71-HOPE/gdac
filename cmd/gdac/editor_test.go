@@ -142,6 +142,7 @@ func TestTemplateWriteBoundary(t *testing.T) {
 
 func TestReusedJobPreservesSpec(t *testing.T) {
 	spec, err := domain.ParseSpec([]byte(`name = "run"
+description = "模型 A 🧪\n# not a TOML comment\nseed = 17"
 priority = 1
 auto_transfer = true
 can_preempt = false

@@ -156,6 +156,16 @@ func (o commonOptions) remote(ctx context.Context, args []string, in io.Reader, 
 		return listTemplates(o.dir, o.json, out)
 	case "new", "template":
 		return o.author(ctx, args, in, out)
+	case "describe":
+		if len(args) == 2 {
+			return o.author(ctx, args, in, out)
+		}
+		if len(args) != 3 {
+			return errors.New("usage: gdac describe JOB [TEXT]")
+		}
+		if err := domain.ValidateDescription(args[2]); err != nil {
+			return err
+		}
 	}
 	switch args[0] {
 	case "status", "job", "jobs", "nodes":
@@ -256,15 +266,25 @@ func (o commonOptions) remote(ctx context.Context, args []string, in io.Reader, 
 		}
 		var file string
 		var opts domain.Spec
-		var name *string
+		var name, description *string
 		for i := 1; i < len(args); i++ {
-			switch args[i] {
-			case "--name":
-				if i+1 >= len(args) || name != nil {
-					return errors.New("expected one --name NAME")
+			option, value, inline := strings.Cut(args[i], "=")
+			if option == "--name" || option == "--description" {
+				target := &name
+				if option == "--description" {
+					target = &description
 				}
-				i++
-				name = &args[i]
+				if *target != nil || !inline && i+1 == len(args) {
+					return fmt.Errorf("expected one %s value", option)
+				}
+				if !inline {
+					i++
+					value = args[i]
+				}
+				*target = &value
+				continue
+			}
+			switch args[i] {
 			case "--exclusive":
 				opts.Requires.GPU.Exclusive = domain.ExclusiveGPU
 			case "--exclusive-node":
@@ -282,10 +302,6 @@ func (o commonOptions) remote(ctx context.Context, args []string, in io.Reader, 
 				}
 				i++
 			default:
-				if value, ok := strings.CutPrefix(args[i], "--name="); ok && name == nil {
-					name = &value
-					continue
-				}
 				if strings.HasPrefix(args[i], "-") || file != "" {
 					return fmt.Errorf("unexpected argument %q", args[i])
 				}
@@ -303,6 +319,12 @@ func (o commonOptions) remote(ctx context.Context, args []string, in io.Reader, 
 		if err != nil {
 			return err
 		}
+		if description != nil {
+			if err := domain.ValidateDescription(*description); err != nil {
+				return err
+			}
+			spec.Description = *description
+		}
 		if opts.Requires.GPU.Exclusive != "" {
 			spec.Requires.GPU.Exclusive = opts.Requires.GPU.Exclusive
 		}
@@ -317,6 +339,7 @@ func (o commonOptions) remote(ctx context.Context, args []string, in io.Reader, 
 			}
 			if v != nil && !o.json {
 				v.heading("Job check · " + spec.Name)
+				v.description(spec.Description)
 				if len(report) == 0 {
 					v.line(2, "", "No nodes reported.")
 				}
@@ -330,6 +353,8 @@ func (o commonOptions) remote(ctx context.Context, args []string, in io.Reader, 
 			}
 			return printJSON(out, report)
 		}
+	case "describe":
+		a.Job, a.Description = args[1], args[2]
 	case "rename":
 		if len(args) != 3 {
 			return errors.New("usage: gdac rename JOB NAME")
@@ -444,7 +469,7 @@ func (o commonOptions) inspect(ctx context.Context, args []string, out io.Writer
 		}
 		r.job(st, j)
 	case verb == "jobs":
-		ids := opts.job.ids(st, "", time.Now().UnixMilli())
+		ids := opts.job.ids(st, opts.search, time.Now().UnixMilli())
 		if o.json {
 			jobs := make([]jobRow, 0, len(ids))
 			for _, id := range ids {

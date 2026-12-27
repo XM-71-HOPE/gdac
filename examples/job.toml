@@ -1,4 +1,5 @@
 name = "smoke-test"
+description = "Check pause, resume and output collection on one GPU."
 priority = 2
 
 [requires]

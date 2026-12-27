@@ -97,6 +97,10 @@ func (s *detailSheet) job(j *control.Job) {
 	s.field("Intent", j.Intent)
 	s.field("Attempts", len(j.Attempts))
 	s.field("Reason", why)
+	if j.Spec.Description != "" {
+		s.section("Description")
+		s.wrap(j.Spec.Description)
+	}
 	s.section("Resources")
 	s.field("GPUs", cards)
 	s.field("VRAM / GPU", g.VRAM)

@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -11,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"gdac/internal/api"
 	"gdac/internal/cluster"
@@ -25,7 +27,18 @@ func respond(w http.ResponseWriter, v any) {
 	}
 }
 func readJSON(w http.ResponseWriter, r *http.Request, v any) bool {
-	d := json.NewDecoder(http.MaxBytesReader(w, r.Body, 256<<10))
+	// encoding/json replaces invalid bytes with U+FFFD. Reject them before
+	// decoding so different descriptions cannot collapse to the same receipt.
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 256<<10))
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return false
+	}
+	if !utf8.Valid(body) {
+		http.Error(w, "JSON request must be valid UTF-8", http.StatusBadRequest)
+		return false
+	}
+	d := json.NewDecoder(bytes.NewReader(body))
 	d.DisallowUnknownFields()
 	if err := d.Decode(v); err != nil {
 		http.Error(w, err.Error(), 400)

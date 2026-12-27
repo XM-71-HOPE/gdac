@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 
 	"gdac/internal/identity"
 	"github.com/pelletier/go-toml/v2"
@@ -47,6 +48,7 @@ type EnvironmentConfig struct {
 
 type Spec struct {
 	Name         string          `json:"name"`
+	Description  string          `json:"description,omitempty"`
 	Commands     Commands        `json:"commands"`
 	Requires     JobRequirements `json:"requires"`
 	Prefers      Preference      `json:"prefers,omitempty"`
@@ -63,6 +65,25 @@ func ParseSpec(data []byte) (Spec, error) { return ParseNamedSpec(data, nil) }
 
 func ValidJobName(name string) bool {
 	return name != "" && name == strings.TrimSpace(name) && !strings.Contains(name, ":") && !strings.HasPrefix(name, "@") && !strings.HasPrefix(name, "#") && strings.IndexFunc(name, unicode.IsControl) < 0
+}
+
+const MaxDescriptionBytes = 4096
+
+// ValidateDescription preserves free-form text while excluding terminal and
+// bidirectional controls that can change how adjacent fields are displayed.
+func ValidateDescription(text string) error {
+	if len(text) > MaxDescriptionBytes {
+		return fmt.Errorf("job description exceeds %d bytes", MaxDescriptionBytes)
+	}
+	if !utf8.ValidString(text) {
+		return errors.New("job description must be valid UTF-8")
+	}
+	for _, r := range text {
+		if r != '\n' && r != '\t' && (unicode.IsControl(r) || unicode.Is(unicode.Bidi_Control, r)) {
+			return errors.New("job description contains a control character other than a newline or tab")
+		}
+	}
+	return nil
 }
 
 func ParseNamedSpec(data []byte, name *string) (Spec, error) {
@@ -92,6 +113,9 @@ func ParseNamedSpec(data []byte, name *string) (Spec, error) {
 func (s Spec) Validate() error {
 	if !ValidJobName(s.Name) {
 		return errors.New("set a job name without colons, control characters, surrounding whitespace or a leading @ or #")
+	}
+	if err := ValidateDescription(s.Description); err != nil {
+		return err
 	}
 	if strings.TrimSpace(s.Commands.Start) == "" {
 		return errors.New("commands.start is required")

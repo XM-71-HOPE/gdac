@@ -66,7 +66,7 @@ func (d *dashboard) templateInput(k rune) {
 // Parse visible entries once per refresh. Opening a draft always rereads
 // the actual file so a stale summary cannot become a submission.
 type templateSummary struct {
-	job, count, vram, ram, priority, environment string
+	job, count, vram, ram, priority, environment, description string
 }
 
 func (d *dashboard) describeTemplate(name string) templateSummary {
@@ -115,12 +115,12 @@ func describeSpec(spec domain.Spec) templateSummary {
 	if env == "" {
 		env = "native"
 	}
-	return templateSummary{spec.Name, count, g.VRAM.String(), spec.Requires.RAM.String(), priority(spec.Priority), env}
+	return templateSummary{spec.Name, count, g.VRAM.String(), spec.Requires.RAM.String(), priority(spec.Priority), env, spec.Description}
 }
 
 func (d *dashboard) templateRow(name string, width int) string {
 	marker, style := "  ", columnHead
-	fields := templateSummary{"JOB NAME", "GPUs", "VRAM/GPU", "HOST RAM", "PRI", "ENVIRONMENT"}
+	fields := templateSummary{"JOB NAME", "GPUs", "VRAM/GPU", "HOST RAM", "PRI", "ENVIRONMENT", ""}
 	if name == "" {
 		name = "LOCAL TEMPLATES"
 	} else {
@@ -182,7 +182,11 @@ func (d *dashboard) templateRows(width, height int) []string {
 		}
 	}
 	add(edge, rule)
-	add(amber, "  "+d.notice)
+	if d.notice == "" && d.selected != "" {
+		add(dim, "  "+d.describeTemplate(d.selected).description)
+	} else {
+		add(amber, "  "+d.notice)
+	}
 	if width >= 60 {
 		add(dim, "  ↑↓ select  Tab view  r refresh  q quit"+d.commandKey(width, 40))
 		add("", "  Enter preview  n new  e edit  y copy  d remove")

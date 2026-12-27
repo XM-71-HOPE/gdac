@@ -105,6 +105,7 @@ os = "linux"
     templates.mkdir()
     (templates / "smoke.toml").write_text(
         """name = "terminal-smoke"
+description = "Verify venv output"
 environment = "envs/python@1.0.0"
 
 [requires]
@@ -239,6 +240,8 @@ start = "python -c 'import sys; assert sys.prefix != sys.base_prefix' && echo ve
         closed, = json.loads(cli("--json", "jobs", "--closed"))
         assert closed["id"] == job_id and closed["closed_at"] > 0
         assert closed["state"] == "succeeded" and closed["node"] == "local"
+        assert closed["spec"]["description"] == "Verify venv output"
+        assert "Verify venv output" in terminal_output("job", job_id)
         assert cli("jobs", "--closed", "-s").split() == [job_id[:8], "terminal-smoke", "succeeded", "local"]
         assert cli("jobs", "--state", "succeeded", "--since", "24h", "-n", "1", "--shortstat") == "1 job  1 succeeded\n"
         assert cli("--node", "local", "jobs", "--all", "--node", "other", "-s") == ""
@@ -257,12 +260,19 @@ start = "python -c 'import sys; assert sys.prefix != sys.base_prefix' && echo ve
         assert server.poll() is None
         # Leave this job queued by asking for more than the virtual GPU.
         (templates / "waiting.toml").write_text(
-            'name = "waiting"\n[requires]\nram = "1 GiB"\n[requires.gpu]\nvram = "32 GiB"\n'
+            'name = "waiting"\ndescription = "Template note"\n[requires]\nram = "1 GiB"\n[requires.gpu]\nvram = "32 GiB"\n'
             '[commands]\nstart = "exit 1"\n'
         )
-        cli("submit", "@waiting")
+        assert "Check override" in terminal_output("check", "@waiting", "--description=Check override")
+        cli("submit", "@waiting", "--description", "Run 17")
         waiting, = json.loads(cli("--json", "jobs", "--state", "queued"))
         assert waiting["spec"]["name"] == "waiting" and waiting["state"] == "queued" and "node" not in waiting
+        assert waiting["spec"]["description"] == "Run 17"
+        assert "Template note" in cli("template", "show", "waiting")
+        assert "Run 17" in cli("job", "waiting")
+        cli("describe", "waiting", "")
+        assert "description" not in json.loads(cli("--json", "job", "waiting"))["spec"]
+        cli("describe", "waiting", "First draft")
         # The command line must inherit an explicit --dir even if GDAC_HOME
         # points elsewhere. Confirm the change through a separate CLI client.
         with process([BIN / "gdac", "--dir", root / "client", "--node", "local", "tui"],
@@ -292,6 +302,11 @@ from pathlib import Path
 assert termios.tcgetattr(0)[3] & termios.ICANON
 path = Path(sys.argv[1])
 text = path.read_text()
+if path.name == 'description.txt':
+    assert text == 'First draft\\n'
+    assert input('Description input > ') == 'edit'
+    path.write_text('Second draft\\nseed 42 训练\\n')
+    raise SystemExit(0)
 assert '# GDAC job' in text
 mode = input('Editor input > ')
 if mode == 'invalid':
@@ -310,9 +325,25 @@ else:
     raise SystemExit(2)
 path.write_text(text)
 """)
+        # The previous dashboard can leave a final repaint in the shared PTY.
+        # Only send actions after seeing the new client's own selection.
+        while select.select([master], [], [], 0)[0]:
+            os.read(master, 8192)
         with process([BIN / "gdac", "tui"], stdin=slave, stdout=slave, stderr=slave,
                      env=dict(env, GDAC_EDITOR=f'python3 "{editor}"')) as dashboard:
-            expect(master, b"waiting")
+            expect(master, "› waiting".encode())
+            os.write(master, b"\r")
+            expect(master, b"Job actions")
+            os.write(master, b"d")
+            expect(master, b"Description input > ")
+            os.write(master, b"edit\r")
+            expect(master, b"s save")
+            assert json.loads(cli("--json", "job", "waiting"))["spec"]["description"] == "First draft"
+            os.write(master, b"s")
+            expect(master, b"Saved description")
+            assert json.loads(cli("--json", "job", "waiting"))["spec"]["description"] == "Second draft\nseed 42 训练"
+            assert "waiting" in cli("jobs", "--search", "SEED 42")
+            os.write(master, b"h")
             os.write(master, b"n")
             expect(master, b"Editor input > ")
             os.write(master, b"invalid\r")
@@ -368,9 +399,19 @@ path.write_text(text)
             os.write(master, b"s\r")
             assert author.wait(timeout=5) == 0
         assert json.loads(cli("--json", "status", "retry-cli"))["priority"] == 19
+        cli("describe", "retry-cli", "First draft")
+        with process([BIN / "gdac", "describe", "retry-cli"], stdin=slave, stdout=slave, stderr=slave,
+                     env=dict(env, GDAC_EDITOR=f'python3 "{editor}"')) as author:
+            expect(master, b"Description input > ")
+            os.write(master, b"edit\r")
+            expect(master, b"[s] Save")
+            assert json.loads(cli("--json", "job", "retry-cli"))["spec"]["description"] == "First draft"
+            os.write(master, b"s\r")
+            assert author.wait(timeout=5) == 0
+        assert json.loads(cli("--json", "job", "retry-cli"))["spec"]["description"] == "Second draft\nseed 42 训练"
         assert 'priority = 17' in cli("template", "show", "training")
         assert len(json.loads(cli("--json", "status"))["jobs"]) == 5
-        print("Passed PTY, editor handoff, template submission, dry run, private venv and output verification")
+        print("Passed PTY, editor handoff, job descriptions, template submission, dry run, private venv and output verification")
 
 
 if __name__ == "__main__":

@@ -40,6 +40,7 @@ gdac status                          # Connected nodes, ready capacity and job c
 gdac status --shortstat              # One line for a quick check
 gdac jobs                            # Open jobs, highest priority first
 gdac jobs --state failed --since 24h # Failures in a rolling 24-hour window
+gdac jobs -a --search "seed 17"      # Search IDs, names and descriptions
 gdac jobs --closed -n 20             # Last 20 closures
 gdac jobs -a -s                      # All jobs, one compact row each
 gdac job 8e66baf5                    # One job by ID prefix or open name
@@ -267,7 +268,7 @@ only this dashboard session. They never dismiss results for another user.
 | v | Toggle the detail summary and JSON. The JSON can include full commands and environment settings |
 | f | In Jobs, filter by scope, state, node or time and choose the sort order. Use ↑/↓ to move, ←/→ to change, e for a custom duration on Closed in, r to reset, Enter to apply or Esc to discard |
 | a | In Jobs, switch between open and all jobs. This clears state and time restrictions and keeps the node and text filters |
-| / | Edit the current job name or ID filter. Ctrl+U then Enter clears it |
+| / | Search job names, IDs and descriptions. Ctrl+U then Enter clears it |
 | n | In Jobs, open a new job in your editor. In Templates, create a named template |
 | s | In Jobs, submit a TOML path or @template. In a job preview, submit the displayed draft |
 | p / r | Pause or resume the selected job |
@@ -365,6 +366,11 @@ reorders. Use the arrow keys or j/k and press Enter to choose. Changing
 or **Preemptible** toggles that permission immediately. The first lets a
 job interrupt other jobs. The second lets it yield when both interrupt
 and resume commands are available.
+
+In **Job actions**, press `d` or choose **Description** to open the local
+editor. Review the text and press `s` to save, `e` to keep editing or Esc to
+discard. Open the details pane with `l` in Jobs to read the full description.
+See [job descriptions](#job-descriptions) for the CLI equivalents.
 
 The menu also supports pause, resume, rename, retrying rejected preparation
 and retrying a failed cancellation. Selecting an unavailable action explains
@@ -688,6 +694,50 @@ running job. The terminal displays it as an observation. Even a message
 of 100% does not close the job. Use `fetch` after closure and release.
 GDAC verifies the output tree before publishing it under a new local name.
 The parent directory must exist. Symlinks and special files are rejected.
+
+### Job descriptions
+
+Use the optional top-level `description` field to record the purpose of a
+run, the hypothesis under test or which checkpoint to compare. For example,
+the beginning of a job or template can look like this.
+
+```toml
+name = "cqa-seed17"
+description = """
+Compare the CQA baseline with GQA.
+Keep the token budget fixed, seed 17."""
+```
+
+```sh
+gdac check @train --description "Baseline, seed 17"
+gdac submit @train --name cqa --description "Baseline, seed 17"
+gdac job cqa
+gdac describe cqa "Baseline, seed 17, rerun after data fix"
+gdac describe cqa                   # Review a plain text edit in the local editor
+gdac jobs --all --search "seed 17"
+gdac describe cqa ""                # Clear the description
+```
+
+`--description` overrides the text for one check or submission. The source
+template stays unchanged. With no text argument, `gdac describe JOB` opens
+a private plain text copy. Save and exit the editor, then confirm with `s`.
+An empty edit previews a clear operation. The dashboard also accepts
+`:describe JOB`. A pending editor targets the original job ID even if the
+job is renamed. A new edit replaces the entire description. Concurrent edits
+are applied in server order.
+
+Descriptions accept at most 4096 UTF-8 bytes, including line breaks (LF)
+and tabs. They remain searchable after closure. Once finalization or failure
+handling begins, the description is read-only. Operators can see this text,
+so keep secrets out of it. GDAC omits it from worker assignments, scheduler
+snapshots and command environments. Empty descriptions are omitted from
+`spec.description` in JSON.
+
+Upgrade the trusted daemons before using descriptions. Older daemons reject
+requests that include the new field, and an older control writer may drop
+unknown fields when saving state. Existing jobs without a description still
+work. See the [terminal design guide](docs/design/TERMINAL.md) for the UI
+conventions.
 
 ## Failure handling
 

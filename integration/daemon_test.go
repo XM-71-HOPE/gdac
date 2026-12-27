@@ -203,20 +203,25 @@ finalize="echo done >outputs/final"
 		t.Fatal("check submitted a job")
 	}
 	submit := func() string {
-		return strings.Fields(r.cli("--request-id", "same", "submit", file, "--name", "周期"))[0]
+		return strings.Fields(r.cli("--request-id", "same", "submit", file, "--name", "周期", "--description", "Initial run"))[0]
 	}
 	id1 := submit()
 	if len(id1) != 32 || submit() != id1 {
 		t.Fatal("request not deduplicated")
 	}
-	r.wait("n0", func(s api.Status) bool {
+	running := r.wait("n0", func(s api.Status) bool {
 		return s.Jobs[id1].Status() == "running" && s.Fleet["n0"].Progress[id1+"-a1"] == "100%"
 	})
+	if running.Jobs[id1].Spec.Description != "Initial run" {
+		t.Fatal("submission lost the description")
+	}
+	const notes = "Baseline 周期\nseed = 17"
+	r.cli("describe", "周期", notes)
 	if live := r.cli("plan", "--live"); !strings.Contains(live, "Simulation only") {
 		t.Fatal(live)
 	}
 	snap := r.cli("snapshot")
-	if strings.Contains(snap, "commands") || strings.Contains(snap, "GDAC_PROGRESS") || !strings.Contains(snap, id1) {
+	if strings.Contains(snap, "commands") || strings.Contains(snap, "description") || strings.Contains(snap, "GDAC_PROGRESS") || !strings.Contains(snap, id1) {
 		t.Fatal("invalid snapshot", snap)
 	}
 	if plan := r.cli("plan", r.file("snap.json", snap)); !strings.Contains(plan, "Peak commitments") {
@@ -264,6 +269,15 @@ finalize="echo done >outputs/final"
 	restarted := r.wait("n0", func(s api.Status) bool { return s.Leader == "n0" && s.Fleet.Live("n0") })
 	if got := restarted.Jobs[id1]; got == nil || got.ClosedAt != j.ClosedAt {
 		t.Fatal("lost closure time after restart", got)
+	}
+	if got := restarted.Jobs[id1].Spec.Description; got != notes {
+		t.Fatalf("description changed across pause, resume, closure or restart: %q", got)
+	}
+	if got := r.cli("jobs", "--closed", "--search", "BASELINE", "-s"); !strings.Contains(got, id1[:8]) {
+		t.Fatal("description not searchable after restart", got)
+	}
+	if got := r.reject("describe", id1, "too late"); !strings.Contains(got, "already closed") {
+		t.Fatal(got)
 	}
 }
 

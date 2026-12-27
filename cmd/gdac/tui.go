@@ -120,7 +120,7 @@ func cell(text string, width int) string {
 
 func safeText(text string) string {
 	return strings.Map(func(r rune) rune {
-		if unicode.IsControl(r) {
+		if unicode.IsControl(r) || unicode.Is(unicode.Bidi_Control, r) {
 			return ' '
 		}
 		return r
@@ -632,8 +632,10 @@ func tui(c *api.Client, node, home string, out io.Writer, start dashboardTab) er
 					b.problem = msg.message
 				} else {
 					d.draft = nil
-					d.menu = nil
-					d.switchTab(jobsTab)
+					if b.descriptionID == "" {
+						d.menu = nil
+						d.switchTab(jobsTab)
+					}
 				}
 			}
 			noticeUntil = time.Now().Add(6 * time.Second)
@@ -663,6 +665,10 @@ func tui(c *api.Client, node, home string, out io.Writer, start dashboardTab) er
 					var j control.Job
 					if err := c.Call(ctx, node, "/v1/actions", a, &j); err != nil {
 						notifications <- notification{err.Error(), true}
+						return
+					}
+					if a.Kind == "describe" {
+						notifications <- notification{message: "Saved description for " + j.Spec.Name}
 						return
 					}
 					notifications <- notification{message: cell(a.Kind, 9) + "accepted   " + j.ID}

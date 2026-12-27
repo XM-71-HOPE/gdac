@@ -20,6 +20,7 @@ const (
 	cancelJob
 	forceStop
 	renameJob
+	editDescription
 	viewLogs
 	retryPrep
 	retryCancel
@@ -39,6 +40,7 @@ var jobOptions = [...]struct{ section, label, key, summary, detail string }{
 	cancelJob:       {"", "Cancel", "c", "Cancellation cannot be undone", "A canceled job cannot resume."},
 	forceStop:       {"", "Force stop", "", "GDAC skips the interrupt script", "Unsaved work may be lost."},
 	renameJob:       {"Management", "Rename", "", "The job ID stays the same", "Existing dependencies still refer to this job."},
+	editDescription: {"", "Description", "d", "Searchable notes for operators", "The local editor opens a plain text copy. Review the changes before saving."},
 	viewLogs:        {"", "View logs", "", "Command output by attempt", "Logs open on the latest attempt's main command."},
 	retryPrep:       {"", "Retry preparation", "", "Nodes can retry failed setup", "Nodes where setup failed become eligible again."},
 	retryCancel:     {"", "Retry cancel", "", "The interrupt script runs again", "Some files may have changed."},
@@ -215,7 +217,7 @@ func (d *dashboard) menuInput(k rune) *control.Action {
 		m.selected = actionKey(count - 1)
 	case '\r', '\n':
 		return d.chooseAction()
-	case '+', 'p', 'r', 'c':
+	case '+', 'p', 'r', 'c', 'd':
 		if d.tab != jobsTab {
 			return nil
 		}
@@ -245,6 +247,11 @@ func (d *dashboard) chooseAction() *control.Action {
 	}
 	a := &control.Action{Job: m.id, RequestID: config.ID()}
 	switch m.selected {
+	case editDescription:
+		if err := d.openEditor("describe", m.id); err != nil {
+			m.err = err.Error()
+		}
+		return nil
 	case runAgain, duplicateJob, saveJobTemplate:
 		data, err := jobTOML(j)
 		if err != nil {
@@ -465,7 +472,7 @@ func (d *dashboard) actionPanel(w, height int) []string {
 	}
 	verb := "choose"
 	switch m.selected {
-	case editPriority, renameJob:
+	case editPriority, renameJob, editDescription:
 		verb = "edit"
 	case editPreempt, editYield:
 		verb = "toggle"

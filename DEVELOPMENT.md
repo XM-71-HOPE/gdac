@@ -172,6 +172,7 @@ deterministic Go fixtures.
 | T61–64 | Two-node repair after local corruption, own-claim eligibility, private instance retention, strict queue RAM and reassignment after a known non-start. |
 | T65–68 | Actual daemon crash and reload, two-voter loss of quorum, direct executor tests for unused and delivered grants, and live protected cleanup. |
 | T69 | `TestClosedAtFinalizeT54T60` and `TestClosedAtCancelT03` advance a virtual clock across failure handling, release, reload and request replay. `TestLegacyClosedAtUnknown` verifies that an old result stays undated. `TestSubmitPauseResumeFinalize` reads `closed_at` through `/v1/status` before and after a real daemon restart on loopback with a virtual GPU. |
+| T70 | `TestDescribeJob` and `TestDescribeRejectsInvalidOrClosedEdits` check edits, clearing, replay and unchanged scheduler input. `TestWorkerViewRedaction` checks worker visibility. `TestSubmitPauseResumeFinalize` updates a running job, checks the snapshot, pauses, resumes, closes and restarts the daemon, then searches the preserved description and checks that further edits fail. |
 
 Additional regression tests cover self-displacing `when` conditions, a
 displacement earlier in the same scheduling round, status at 100% while a
@@ -179,6 +180,17 @@ job is still running, verified output retrieval and refusal to overwrite
 an existing destination.
 
 ## Additional end-to-end checks
+
+The [terminal design guide](docs/design/TERMINAL.md) records the interaction
+and reporting rules. Job description tests cover optional TOML, JSON and
+UTF-8 limits. The CLI and dashboard share text search, job identity and
+editor behavior. `TestDescriptionEditor`, `TestDescriptionDraftGuards` and
+`TestDescriptionViews` cover a reused name, invalid edits, preview, request
+retries, clearing and Unicode wrapping at 24–125 columns. The PTY test
+checks a template override, updates a queued job with both editors and
+verifies through a separate client that changes stay local until confirmed.
+These checks use synthetic records or isolated loopback daemons with virtual
+GPU budgets, without changing an existing installation.
 
 `TestHelpCoversDispatchedCommands` checks the help index against the
 command switches in `main.go` and `client.go`, then compares both help
