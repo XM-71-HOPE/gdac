@@ -1,9 +1,12 @@
 package daemon
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"net/http"
+	"os"
+	"path/filepath"
 	"time"
 
 	"gdac/internal/cluster"
@@ -11,15 +14,34 @@ import (
 	"gdac/internal/control"
 )
 
-// Only the operator can read the directory or stage a membership change.
+// A voter applies client requests against the current membership revision.
 // Joining clients get their own sealed record, never the ticket table.
 func (s *server) network(w http.ResponseWriter, r *http.Request) {
 	var admission config.Admission
+	var issue config.InviteRequest
+	var ticket config.Invitation
 	var claim config.Claim
 	var remove string
+	var change config.ChangeAccess
+	var recovery config.Recovery
 	switch r.URL.Path {
+	case "/v1/access":
+		if !readJSON(w, r, &change) {
+			return
+		}
+	case "/v1/recover":
+		if !readJSON(w, r, &recovery) {
+			return
+		}
 	case "/v1/invite":
-		if !readJSON(w, r, &admission) {
+		if !readJSON(w, r, &issue) {
+			return
+		}
+		if issue.Machine.Role == "" && !issue.Machine.EntryOnly {
+			issue.Machine.Role = cluster.Entry
+		}
+		if err := issue.Machine.ValidateJoin(); err != nil || issue.Machine.Kind().Votes() != issue.TrustVoter || issue.Lifetime < time.Second || issue.Lifetime > 24*time.Hour {
+			http.Error(w, "invalid invitation or missing explicit trust for voting member", 400)
 			return
 		}
 	case "/v1/join":
@@ -34,7 +56,7 @@ func (s *server) network(w http.ResponseWriter, r *http.Request) {
 	for {
 		st, v, err := s.state(r.Context())
 		if err != nil {
-			http.Error(w, err.Error(), 503)
+			readError(w, err)
 			return
 		}
 		n := &v.Network
@@ -47,7 +69,40 @@ func (s *server) network(w http.ResponseWriter, r *http.Request) {
 			respond(w, n.Nodes)
 			return
 		case "/v1/invite":
+			if ticket.ID == "" {
+				if _, exists := n.Nodes[issue.Machine.ID]; exists {
+					http.Error(w, "node ID already reserved", 409)
+					return
+				}
+				if err = issue.Machine.CheckEndpoints(n.Nodes); err != nil {
+					http.Error(w, err.Error(), 409)
+					return
+				}
+				// Only an active voter co-located with its own deployment
+				// authority can sign. Never accept a path or a sealed bundle
+				// chosen by the client, or send the signing keys to an Admin.
+				root := filepath.Dir(filepath.Dir(s.dir))
+				if filepath.Join(root, "nodes", s.cfg.ID) != s.dir {
+					http.Error(w, "signing authority unavailable", 503)
+					return
+				}
+				if !hasAuthority(root, s.dir) {
+					http.Error(w, "signing authority unavailable", 503)
+					return
+				}
+				seeds := config.Client{Default: s.cfg.ID, Endpoints: n.Gateways()}
+				ticket, admission, err = config.IssueInvitation(root, s.cfg.Token, issue.Machine, issue.Lifetime, seeds)
+				if err != nil {
+					http.Error(w, "could not issue invitation, check issuer archive and node ID", 409)
+					return
+				}
+				admission.Ticket.Issuer = caller(r.Context())
+			}
 			err = invite(n, admission)
+		case "/v1/access":
+			err = changeAccess(n, change)
+		case "/v1/recover":
+			err = recoverAccess(n, caller(r.Context()), recovery)
 		case "/v1/join":
 			var welcome *config.Welcome
 			welcome, err = redeem(n, claim, config.Fingerprint(r.TLS.PeerCertificates[0].Raw))
@@ -68,7 +123,11 @@ func (s *server) network(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		if err != nil {
-			http.Error(w, err.Error(), 503)
+			readError(w, err)
+			return
+		}
+		if r.URL.Path == "/v1/invite" {
+			respond(w, ticket)
 			return
 		}
 		if r.URL.Path == "/v1/join" {
@@ -134,7 +193,7 @@ func redeem(n *cluster.Network, c config.Claim, fingerprint string) (*config.Wel
 		endpoints := n.Gateways()
 		endpoints[c.ID] = p.API
 		welcome := &config.Welcome{Sealed: t.Sealed, Endpoints: endpoints}
-		if p.Kind() != cluster.Worker {
+		if p.Kind().Votes() {
 			welcome.Members = n.Voters()
 		}
 		return welcome, nil
@@ -175,6 +234,12 @@ func retire(st *control.State, n *cluster.Network, id string) error {
 			return errors.New("cleanup in progress")
 		}
 	}
+	if p.Phase == cluster.Active && p.Access == cluster.Admin {
+		if err := changeAccess(n, config.ChangeAccess{Node: id, Access: cluster.None}); err != nil {
+			return err
+		}
+	}
+	p.Access = cluster.None
 	delete(n.Tickets, id)
 	if p.Compute == nil || p.Phase == cluster.Invited {
 		p.Phase = cluster.Removed
@@ -183,4 +248,24 @@ func retire(st *control.State, n *cluster.Network, id string) error {
 	}
 	n.Nodes[id] = p
 	return nil
+}
+
+// A node directory copied under another deployment must never use that
+// deployment's signing authority, even if its path happens to match.
+func hasAuthority(root, dir string) bool {
+	for _, plane := range []string{"api", "control"} {
+		ca := filepath.Join(root, "offline", plane)
+		if _, err := os.Stat(filepath.Join(ca, "key.pem")); err != nil {
+			return false
+		}
+		local, err := os.ReadFile(filepath.Join(dir, plane, "ca.pem"))
+		if err != nil {
+			return false
+		}
+		issuer, err := os.ReadFile(filepath.Join(ca, "ca.pem"))
+		if err != nil || !bytes.Equal(local, issuer) {
+			return false
+		}
+	}
+	return true
 }

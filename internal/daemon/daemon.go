@@ -12,7 +12,6 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"slices"
 	"time"
 
 	"gdac/internal/api"
@@ -29,6 +28,7 @@ import (
 )
 
 type server struct {
+	entry      *api.Client
 	worker     *api.Client
 	pending    workerPoll
 	nextChange time.Time
@@ -58,6 +58,14 @@ func Serve(ctx context.Context, root string) error {
 	if err := local.Read(filepath.Join(dir, "config.json"), &cfg); err != nil {
 		return err
 	}
+	if cfg.Version != config.Version {
+		return errors.New("incompatible node credentials: re-enroll in a fresh network with device access control")
+	}
+	if !cfg.Kind().Votes() {
+		if _, err := os.Lstat(filepath.Join(dir, "control")); !os.IsNotExist(err) || cfg.Token != "" || cfg.Directory != nil || len(cfg.Members) > 0 {
+			return errors.New("refusing control credentials on a non-voting node")
+		}
+	}
 	lock, err := os.OpenFile(filepath.Join(dir, "daemon.lock"), os.O_CREATE|os.O_RDWR|unix.O_NOFOLLOW, 0600)
 	if err != nil {
 		return err
@@ -76,21 +84,20 @@ func Serve(ctx context.Context, root string) error {
 	if tlsConfig.Certificates[0].Leaf.Subject.CommonName != "node-"+cfg.ID {
 		return errors.New("node API identity mismatch")
 	}
-	if cfg.Kind() == cluster.Worker {
+	if !cfg.Kind().Votes() {
 		c, err := api.WorkerClient(dir, cfg)
 		if err != nil {
 			return err
 		}
 		s := newServer(dir, cfg, config.ID())
-		s.worker = c
-		return s.loop(ctx, tlsConfig)
-	}
-	seeds := filepath.Join(dir, "voters.json")
-	if cfg.Kind() == cluster.Entry {
-		var voters []cluster.Member
-		if err := local.Read(seeds, &voters); err == nil && len(voters) > 0 {
-			cfg.Members = voters
+		if cfg.Kind() == cluster.Entry {
+			s.entry = c
+		} else if cfg.Kind() == cluster.Worker {
+			s.worker = c
+		} else {
+			return errors.New("unknown node role")
 		}
+		return s.loop(ctx, tlsConfig)
 	}
 	db, err := cluster.Open(cfg.Cluster(dir))
 	if err != nil {
@@ -165,7 +172,11 @@ func (s *server) loop(ctx context.Context, cert *tls.Config) error {
 	if s.session != nil {
 		done = s.session.Done()
 	}
-	ticker := time.NewTicker(180 * time.Millisecond)
+	rate := 180 * time.Millisecond
+	if s.entry != nil {
+		rate = time.Second
+	}
+	ticker := time.NewTicker(rate)
 	defer ticker.Stop()
 	for {
 		select {
@@ -218,22 +229,15 @@ func fleet(v cluster.View, st *control.State) (control.Fleet, error) {
 func (s *server) tick(parent context.Context) error {
 	ctx, cancel := context.WithTimeout(parent, 4*time.Second)
 	defer cancel()
+	if s.entry != nil {
+		return s.entryTick(ctx)
+	}
 	if s.worker != nil {
 		return s.workerTick(parent, ctx)
 	}
 	v, err := s.db.Read(ctx)
 	if err != nil {
 		return err
-	}
-	if s.cfg.Kind() == cluster.Entry && v.Network.Changing() == "" {
-		voters := v.Network.Voters()
-		if len(voters) > 0 && !slices.Equal(voters, s.cfg.Members) {
-			s.db.Follow(v.Network)
-			if err := local.Write(filepath.Join(s.dir, "voters.json"), voters); err != nil {
-				return err
-			}
-			s.cfg.Members = voters
-		}
 	}
 	self := v.Network.Nodes[s.cfg.ID]
 	if self.Phase == cluster.Active && self.Kind() != s.cfg.Kind() {

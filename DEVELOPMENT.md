@@ -8,7 +8,7 @@ the release criteria. This page records what has actually been tested.
 | --- | --- |
 | Scheduling and resource graph | Weighted peak tested against all legal return orders on 254,253 small cases. Release preserves waits in T34 and T36. Offline planner and CLI tested on recovery, multidimensional commitments, priority and GPU matching (T18, T24, T29, T31–36, T38–49, T55–56, T63 scheduling cases). No runtime or cluster in these tests. |
 | Job lifecycle, dependencies and command grants | TOML spec validation, request deduplication, deterministic transitions and leader reconciliation tested with synthetic executor evidence. Includes T01, T03, T04, T15, T20–21, T50–54, T58, T60, T64, T66–67 paths. CLI integration covers check, deduplicated submit, pause, resume, finalize, logs and node recovery. |
-| Replicated state, authenticated node communication and failover | A three-member embedded etcd test with TLS and an entry-only client checks election, stale term and stale snapshot rejection, persistence of a simulated grant and minority loss of quorum. Separate three-daemon integration test T65 kills the leader, waits for takeover, lets a real shell exit and restarts the original daemon. One launch and authorized finalize verified on loopback with virtual GPU budgets. |
+| Replicated state, authenticated node communication and failover | A three-member embedded etcd test with TLS rejects non-voter connections and checks election, stale term and stale snapshot rejection, persistence of a simulated grant and minority loss of quorum. Separate three-daemon integration test T65 kills the leader, waits for takeover, lets a real shell exit and restarts the original daemon. One launch and authorized finalize verified on loopback with virtual GPU budgets. |
 | Execution and supervision | Real Bubblewrap commands, duplicate delivery, explicit termination, adopted descendants, read-only inputs and uv instance reuse across attempts passed on Linux. Docker adapter unverified against a live engine. |
 | Package transfer, cleanup and isolated environments | T07 staging, T22 and T30 automatic transfers, T61 repair and T68 retention checks tested. Two-daemon TLS transfer, job input read, deduplication and protected cleanup exercised with a small local package. |
 | Terminal client and operations guide | English CLI and TUI, interactive selection, submission and controls. A separate pseudo-terminal smoke test reached a live daemon, switched views and verified terminal restoration on exit. |
@@ -24,6 +24,29 @@ the outcome uncertain. Always reread and identify operations by ID.
 Use `go test -v ./internal/cluster` for the loopback cluster test. It creates
 temporary certificates and storage, with no permanent services or ports.
 `go test -short ./...` skips network integration tests.
+
+## Device access and trusted voting hosts
+
+T71–74 use real local daemons, mTLS, a temporary deployment and simulated
+GPU budgets. Run `go test ./integration -run 'TestDeviceAccess|TestWorkerReadAccess|TestRecoveryRotation|TestLiveEnrollment' -count=1`.
+Tests distinguish service credentials from client access, cover default
+Entry enrollment, denials via direct and relayed requests, live promotions
+and demotions, cancelled invitations, worker reads and concurrent redemption
+of a recovery code. A restart checks that the original Admin remains and
+only the replacement code is usable. The existing membership tests use
+explicit voting invitations and verify takeover independently of access.
+The full suite passed with `GDAC_RACE_DAEMONS=1 go test -race ./...`,
+including the CLI and daemon subprocesses. This run used loopback only.
+No physical GPU or production network was used for access tests.
+
+Credential format v2 requires a new network. There is no in-place migration
+of previously trusted entries. Direct control requests go to voters.
+A relay tunnels a second TLS connection to a voter chosen by the client.
+The CLI currently needs a reachable voter for initial relay discovery.
+Issuing invitations requires the network's signing authority on an active
+voting host.
+Recovery and access changes need a majority and no signing key.
+Revocation lists still require distribution and manual daemon restarts.
 
 ## Independent execution and voting roles
 
@@ -55,6 +78,9 @@ The test rejects a second claim and unsafe removal, checks that the original
 job ran once, stops the original voter and submits through a new endpoint.
 A new job reuses the closed name and binds a dependency to the old ID.
 The entry node leaves and the majority retires the offline member.
+The new Admin can change access while the issuer is unavailable. Moving
+only the signing archive to a remaining voter restores issuance and lets
+the holder revoke certificates issued before and after the move.
 `TestManualService` checks default path selection, duplicate starts and
 local shutdown and immediate restart. Both tests use temporary roots and
 loopback. A separate static-binary smoke run removed a live second voter,
@@ -66,9 +92,9 @@ The network directory and control record have separate revisions. Job writes
 compare both revisions. Retirement checks jobs and transfers against the same
 control revision. The membership worker checks the reserved peer URL in
 etcd to reconcile lost replies. New voters register after promotion.
-Workers skip the membership change.
-A bootstrap TLS identity can redeem only its own ticket. The operator
-encrypts each node's applicable leaf keys locally, stores ciphertext with the
+Workers and entries skip the voting membership change.
+A bootstrap TLS identity can redeem only its own ticket. The signing voter
+encrypts each device's service and client keys, stores ciphertext with the
 network and supplies the key in the private invitation. The first claimant
 persists a retry secret locally. Its digest protects redelivery until the
 daemon joins. Removal and certificate revocation remain separate operations.
@@ -118,7 +144,7 @@ commands on a virtual device and resumes the original training job.
 
 The API uses mutually authenticated HTTPS and JSON. Control-plane replication
 uses a separate certificate authority. Offline revocation lists are signed
-and distributed by the operator. Tests check accumulation of revoked serials
+and distributed by the signing host administrator. Tests check accumulation of revoked serials
 on both planes, certificate name binding, rejection of node credentials on
 operator routes and of unauthorized reads on the transfer route. The
 three-node T13 integration also stops the default endpoint and submits
@@ -162,7 +188,7 @@ deterministic Go fixtures.
 | T06–09 | Scheduler memory and deficit tests, lost-card isolation, staged transfer, dependency blocking and independent upload tests. Lost upload receipt is simulated. |
 | T10–13 | Embedded quorum loss, three-daemon leader crash with a surviving shell, CPU checkpoint boundaries, and authenticated peer rejection. The failed node restarts manually. |
 | T14–17 | Integration check leaves no submitted work. Control tests cover event timing and handoff reload. Runtime tests cover duplicate interrupt delivery. Embedded voters test the election fence. |
-| T18–21 | Exclusive and multi-card scheduling, two voters plus an entry, full handoff after snapshot reload and suspension. |
+| T18–21 | Exclusive and multi-card scheduling, two-voter quorum and separate entry departure, full handoff after snapshot reload and suspension. |
 | T22–24 | Automatic transfer trigger, continued borrowing, reservation and shortage fixtures. |
 | T25–30 | Restored FIFO, a 72-case priority and permission matrix, pause during handoff, independent shares and copy eligibility. |
 | T31–38 | Strict recovery and graph release, an interrupted multi-victim handoff with uncertain evidence after reload, and future RAM and exclusivity checks. |
@@ -173,6 +199,9 @@ deterministic Go fixtures.
 | T65–68 | Actual daemon crash and reload, two-voter loss of quorum, direct executor tests for unused and delivered grants, and live protected cleanup. |
 | T69 | `TestClosedAtFinalizeT54T60` and `TestClosedAtCancelT03` advance a virtual clock across failure handling, release, reload and request replay. `TestLegacyClosedAtUnknown` verifies that an old result stays undated. `TestSubmitPauseResumeFinalize` reads `closed_at` through `/v1/status` before and after a real daemon restart on loopback with a virtual GPU. |
 | T70 | `TestDescribeJob` and `TestDescribeRejectsInvalidOrClosedEdits` check edits, clearing, replay and unchanged scheduler input. `TestWorkerViewRedaction` checks worker visibility. `TestSubmitPauseResumeFinalize` updates a running job, checks the snapshot, pauses, resumes, closes and restarts the daemon, then searches the preserved description and checks that further edits fail. |
+| T71–72 | `TestRoleTopologyAndLegacyDefaults`, `TestDeviceAccessT71T72`, `TestViewerDashboardT72`, `TestWorkerReadAccessT72` and `TestTwoVotersT19T65` cover credential separation, role checks, direct and relayed denials and the membership revision fence. |
+| T73 | `TestRecoveryRotationT73` tests concurrent redemption, persistence, a second rotation and replay rejection. |
+| T74 | `TestLiveEnrollment` exercises a manual transfer of signing authority after a membership change. `TestRevocationListsT13` verifies service, client and voting certificate revocation. |
 
 Additional regression tests cover self-displacing `when` conditions, a
 displacement earlier in the same scheduling round, status at 100% while a
@@ -321,10 +350,10 @@ concurrent allocations, selecting a stable minimum set of 16 victims.
 
 ## Operating limits and engineering choices
 
-- Hosts run the same daemon. Trusted hosts replicate or query the membership directory. Entry
-  nodes and voters have privileged control access. Deploy only in one trusted
-  administrative domain. Workers can poll trusted gateways with their API
-  credentials and report evidence for local attempts. They require trusted
+- Only compute and voter hosts have privileged control access. Trust their
+  OS administrators with the network. The system does not tolerate Byzantine
+  voters. Entries relay end-to-end TLS to voters. Workers poll voting
+  gateways and report evidence for local attempts. They require trusted
   execution and truthful reports. The API accepts bounded requests (256 KiB).
   Direct worker storage administration is outside this interface.
   Network tests used loopback with simulated GPUs. Public WANs and rented

@@ -67,7 +67,7 @@ func TestQuorumAndRecoveryT10T16T65(t *testing.T) {
 		}
 		stores[i] = s
 	}
-	for i := range configs {
+	for i := range configs[:3] {
 		open(i)
 	}
 	read := func(i int) View {
@@ -84,9 +84,10 @@ func TestQuorumAndRecoveryT10T16T65(t *testing.T) {
 		}
 		return s
 	}
-	a, b, entry := register(0), register(1), register(3)
-	if _, err := entry.Campaign(ctx); !errors.Is(err, ErrNotLeader) {
-		t.Fatalf("entry campaigned: %v", err)
+	a, b := register(0), register(1)
+	if db, err := Open(configs[3]); err == nil {
+		db.Close()
+		t.Fatal("non-voter opened the control store")
 	}
 	if won, err := a.Campaign(ctx); err != nil || !won {
 		t.Fatalf("election: %v %v", won, err)
@@ -101,14 +102,14 @@ func TestQuorumAndRecoveryT10T16T65(t *testing.T) {
 	if err := a.Commit(ctx, v, []byte("stale")); !errors.Is(err, ErrConflict) {
 		t.Fatalf("stale node sample: %v", err)
 	}
-	if err := entry.RecordNodeEdit(ctx, v, []byte("stale settings"), "b"); !errors.Is(err, ErrConflict) {
+	if err := b.RecordNodeEdit(ctx, v, []byte("stale settings"), "b"); !errors.Is(err, ErrConflict) {
 		t.Fatalf("stale node edit: %v", err)
 	}
 	v = read(0)
 	if err := a.Commit(ctx, v, []byte("grant-1")); err != nil {
 		t.Fatal(err)
 	}
-	if err := entry.Record(ctx, v, []byte("stale")); !errors.Is(err, ErrConflict) {
+	if err := b.Record(ctx, v, []byte("stale")); !errors.Is(err, ErrConflict) {
 		t.Fatalf("stale write: %v", err)
 	}
 	old := read(0)
@@ -164,7 +165,7 @@ func TestQuorumAndRecoveryT10T16T65(t *testing.T) {
 	}
 }
 
-func TestEntryDepartureAndTwoVotersT19T65(t *testing.T) {
+func TestTwoVotersT19T65(t *testing.T) {
 	if testing.Short() {
 		t.Skip("requires loopback")
 	}
@@ -183,7 +184,6 @@ func TestEntryDepartureAndTwoVotersT19T65(t *testing.T) {
 	a := open(0)
 	defer a.Close()
 	b := open(1)
-	e := open(3)
 	session, err := a.Register(ctx, 3, []byte("compute"))
 	if err != nil {
 		t.Fatal(err)
@@ -191,20 +191,24 @@ func TestEntryDepartureAndTwoVotersT19T65(t *testing.T) {
 	if won, err := session.Campaign(ctx); err != nil || !won {
 		t.Fatal(won, err)
 	}
-	entry, err := e.Register(ctx, 3, []byte("entry"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := entry.Campaign(ctx); !errors.Is(err, ErrNotLeader) {
-		t.Fatal(err)
-	}
-	e.Close()
 	view, err := a.Read(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if err := session.Commit(ctx, view, []byte("both voters")); err != nil {
 		t.Fatal(err)
+	}
+	view, err = a.Read(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// An authorization checked against this view expires with its revision.
+	view.Network.Nodes = map[string]Participant{"a": {Phase: Active, Access: Viewer}}
+	if err := session.UpdateNetwork(ctx, view); err != nil {
+		t.Fatal(err)
+	}
+	if err := session.Record(ctx, view, []byte("stale grant")); !errors.Is(err, ErrConflict) {
+		t.Fatalf("write after access change: %v", err)
 	}
 	view, err = a.Read(ctx)
 	if err != nil {

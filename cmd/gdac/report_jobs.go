@@ -161,7 +161,7 @@ func (r *report) network(nodes map[string]cluster.Participant, mode reportMode) 
 		phases[n.Phase]++
 		item := row(id, string(n.Kind()), n.Phase)
 		if mode == fullReport {
-			item.cells = append(item.cells, n.API)
+			item.cells = append(item.cells, string(n.Access), n.API)
 		}
 		rows = append(rows, item)
 	}
@@ -178,7 +178,7 @@ func (r *report) network(nodes map[string]cluster.Participant, mode reportMode) 
 		return
 	}
 	r.heading("Network members")
-	r.table([]string{"Node", "Role", "State", "API endpoint"}, rows, true)
+	r.table([]string{"Node", "Role", "State", "Access", "API endpoint"}, rows, true)
 	r.hint(`use "gdac status" to see current resources and jobs`)
 }
 

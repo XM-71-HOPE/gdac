@@ -1,0 +1,181 @@
+package integration
+
+import (
+	"fmt"
+	"os"
+	"strings"
+	"testing"
+	"time"
+
+	"gdac/internal/api"
+	"gdac/internal/cluster"
+	"gdac/internal/config"
+	"gdac/internal/control"
+	"gdac/internal/local"
+)
+
+func TestDeviceAccessT71T72(t *testing.T) {
+	r := newRig(t, 1)
+	dir := r.dir + "/book"
+	ps := ports(t, 2)
+	invite := []string{"invite", "--id", "book", "--host", "127.0.0.1", "--port", fmt.Sprint(ps[0]), "--out", dir + ".invite"}
+	if msg := r.reject(append(invite, "--role", "compute")...); !strings.Contains(msg, "--trust-voter") {
+		t.Fatal(msg)
+	}
+	if _, err := os.Stat(dir + ".invite"); !os.IsNotExist(err) {
+		t.Fatal("created file without confirmation")
+	}
+	r.cli(invite...)
+	r.cli("join", "--dir", dir, dir+".invite")
+	var n config.Node
+	if err := local.Read(dir+"/nodes/book/config.json", &n); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(dir + "/nodes/book/control"); !os.IsNotExist(err) || n.Token != "" || n.Directory != nil || len(n.Members) != 0 || n.Kind() != cluster.Entry || len(n.Endpoints) != 1 || n.Endpoints["n0"] == "" {
+		t.Fatal("entry acquired control privileges")
+	}
+	r.startDir("book", dir+"/nodes/book")
+	r.wait("n0", func(s api.Status) bool {
+		return s.Fleet["book"].Session != "" && len(s.Gateways) == 1 && s.Leader == "n0"
+	})
+	c, err := api.Open(dir + "/client")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := t.Context()
+	denied := func(endpoint, path string, body any) {
+		t.Helper()
+		if err := c.Call(ctx, endpoint, path, body, new(any)); err == nil || !strings.Contains(err.Error(), "403") {
+			t.Fatalf("%s via %s: expected 403, got %v", path, endpoint, err)
+		}
+	}
+	denied("", "/v1/status", nil)
+	r.cli("access", "book", "viewer")
+	for _, via := range []string{"", "book"} {
+		var st api.Status
+		if err := c.Call(ctx, via, "/v1/status", nil, &st); err != nil || st.Leader != "n0" || st.Access != cluster.Viewer {
+			t.Fatalf("status via %s: %v", via, err)
+		}
+		denied(via, "/v1/actions", control.Action{Kind: "submit"})
+		denied(via, "/v1/access", config.ChangeAccess{Node: "book", Access: cluster.Admin})
+		denied(via, "/v1/remove", "n0")
+	}
+	denied("", "/v1/invite", config.InviteRequest{})
+	denied("", "/v1/storage", api.StorageAction{Kind: "gc", Apply: true})
+	denied("", "/v1/logs/test?offset=0", nil)
+	denied("", "/v1/outputs/test", nil)
+	if err := c.Call(ctx, "", "/v1/storage", api.StorageAction{Kind: "storage"}, new(control.Catalog)); err != nil {
+		t.Fatal(err)
+	}
+	agent, err := api.WorkerClient(dir+"/nodes/book", n)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{"/v1/worker/poll", "/v1/access", "/v1/actions"} {
+		if err = agent.Call(ctx, "", path, struct{}{}, new(any)); err == nil || !strings.Contains(err.Error(), "403") {
+			t.Fatalf("wrong credential at %s: %v", path, err)
+		}
+	}
+	r.cli("access", "book", "operator")
+	denied("", "/v1/access", config.ChangeAccess{Node: "book", Access: cluster.Admin})
+	denied("", "/v1/invite", config.InviteRequest{})
+	denied("", "/v1/remove", "n0")
+	r.reject("--dir", dir+"/client", "invite", "--id", "unapproved", "--host", "127.0.0.1", "--port", fmt.Sprint(ps[1]), "--out", r.dir+"/unapproved.invite")
+	if got := r.reject("transfer", "dataset@1.0.0", "--to", "book"); !strings.Contains(got, "entry nodes cannot receive") {
+		t.Fatal(got)
+	}
+	file := r.file("job.toml", "name='training'\n[requires]\nram='1GiB'\n[requires.gpu]\nvram='1GiB'\n[commands]\nstart='echo ok'\n")
+	id := strings.Fields(r.cli("--dir", dir+"/client", "--node", "book", "submit", file))[0]
+	r.wait("n0", func(st api.Status) bool { return st.Jobs[id] != nil && st.Jobs[id].Result == control.Succeeded })
+	r.cli("access", "book", "admin")
+	r.cli("--dir", dir+"/client", "invite", "--id", "pending", "--host", "127.0.0.1", "--port", fmt.Sprint(ps[1]), "--out", r.dir+"/pending.invite")
+	r.cli("access", "book", "viewer")
+	var viewer api.Status
+	if err := c.Call(ctx, "", "/v1/status", nil, &viewer); err != nil || viewer.Jobs[id] == nil || viewer.Jobs[id].Spec.Commands.Start != "[redacted]" {
+		t.Fatal("viewer received job command or lost visibility", err)
+	}
+	denied("", "/v1/actions", control.Action{Kind: "cancel", Job: id})
+	denied("", "/v1/access", config.ChangeAccess{Node: "book", Access: cluster.Admin})
+	r.reject("join", "--dir", r.dir+"/pending", r.dir+"/pending.invite")
+	r.cli("access", "book", "none")
+	denied("", "/v1/status", nil)
+	r.cli("remove", "book")
+	denied("", "/v1/recover", config.Recovery{})
+}
+
+func TestRecoveryRotationT73(t *testing.T) {
+	r := newRig(t, 1)
+	home := r.dir + "/deployment"
+	code, err := os.ReadFile(home + "/recovery.code")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ps := ports(t, 2)
+	for i, id := range []string{"one", "two"} {
+		r.enrollRole(id, "entry", ps[i])
+	}
+	type attempt struct {
+		id  string
+		err error
+	}
+	promoted := make(chan attempt, 2)
+	for _, id := range []string{"one", "two"} {
+		c, err := api.Open(r.dir + "/" + id + "/client")
+		if err != nil {
+			t.Fatal(err)
+		}
+		next, err := config.NewRecovery(r.dir + "/" + id + ".code")
+		if err != nil {
+			t.Fatal(err)
+		}
+		go func() {
+			req := config.Recovery{Code: strings.TrimSpace(string(code)), NextHash: config.Fingerprint([]byte(next))}
+			promoted <- attempt{id, c.Call(t.Context(), "", "/v1/recover", req, new(map[string]cluster.Participant))}
+		}()
+	}
+	a, b := <-promoted, <-promoted
+	if a.err != nil {
+		a, b = b, a
+	}
+	if a.err != nil || b.err == nil || !strings.Contains(b.err.Error(), "already used") {
+		t.Fatalf("expected one winner: %v, %v", a.err, b.err)
+	}
+	r.stop("n0")
+	r.start("n0")
+	r.wait("n0", func(s api.Status) bool { return s.Leader == "n0" })
+	if got := r.cli("--dir", r.dir+"/"+a.id+"/client", "network"); !strings.Contains(got, "n0  compute  active  admin") {
+		t.Fatal(got)
+	}
+	r.reject("--dir", r.dir+"/"+b.id+"/client", "network")
+	r.cli("--dir", r.dir+"/"+b.id+"/client", "recover", "--file", r.dir+"/"+a.id+".code", "--out", r.dir+"/replacement.code")
+	if fi, err := os.Stat(r.dir + "/replacement.code"); err != nil || fi.Mode().Perm() != 0600 {
+		t.Fatal("unsafe replacement code")
+	}
+	if got := r.cli("network"); strings.Count(got, "active  admin") != 3 {
+		t.Fatal(got)
+	}
+	r.cli("access", a.id, "none")
+	r.reject("--dir", r.dir+"/"+a.id+"/client", "recover", "--file", home+"/recovery.code", "--out", r.dir+"/unused.code")
+}
+
+func TestWorkerReadAccessT72(t *testing.T) {
+	r := newRig(t, 1)
+	ps := ports(t, 2)
+	r.enrollRole("rental", "worker", ps[0])
+	r.enrollRole("observer", "entry", ps[1])
+	r.wait("n0", func(s api.Status) bool { return s.Fleet.Live("rental") })
+	r.cli("access", "observer", "viewer")
+	c, err := api.Open(r.dir + "/observer/client")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{"/v1/logs/unknown?offset=0", "/v1/outputs/unknown"} {
+		if err = c.Call(t.Context(), "rental", path, nil, new(any)); err == nil || !strings.Contains(err.Error(), "403") {
+			t.Fatalf("worker did not enforce access: %v", err)
+		}
+	}
+	req := config.InviteRequest{Machine: config.Machine{ID: "other", Host: "127.0.0.1", Role: cluster.Compute, Port: 9870}, Lifetime: time.Hour}
+	if err = r.client.Call(t.Context(), "", "/v1/invite", req, new(config.Invitation)); err == nil || !strings.Contains(err.Error(), "400") {
+		t.Fatal("missing trust flag accepted", err)
+	}
+}

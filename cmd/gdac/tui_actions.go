@@ -3,6 +3,7 @@ package main
 import (
 	"strings"
 
+	"gdac/internal/cluster"
 	"gdac/internal/config"
 	"gdac/internal/control"
 	"gdac/internal/domain"
@@ -82,6 +83,9 @@ func (d *dashboard) openActions() {
 
 // These hints describe a snapshot. The server still validates every action.
 func (d *dashboard) disabled(j *control.Job, option actionKey) string {
+	if d.view.Access == cluster.Viewer {
+		return readOnlyNotice
+	}
 	if j == nil {
 		return "Job no longer available"
 	}

@@ -664,3 +664,21 @@ func TestGPUOrdinalsAndBackground(t *testing.T) {
 		t.Fatal("inspector did not start at zero")
 	}
 }
+
+func TestViewerDashboardT72(t *testing.T) {
+	d := dashboardFixture()
+	d.view.Access = cluster.Viewer
+	d.selected = "a"
+	for _, k := range "prc+s" {
+		if a, _ := d.input(k); a != nil || d.prompt != "" || d.notice != readOnlyNotice {
+			t.Fatalf("unexpected viewer shortcut %q: %v %s", k, a, d.prompt)
+		}
+	}
+	if d.disabled(d.view.Jobs["a"], viewLogs) != readOnlyNotice || d.nodeReadOnly("box") != readOnlyNotice {
+		t.Fatal("viewer offered restricted actions")
+	}
+	d.input('/')
+	if d.prompt != "Filter" {
+		t.Fatal("viewer lost local filtering")
+	}
+}

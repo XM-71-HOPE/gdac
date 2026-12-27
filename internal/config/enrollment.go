@@ -30,6 +30,12 @@ type Invitation struct {
 	Seeds   Client `json:"seeds"`
 	Key     []byte `json:"key"`
 }
+type InviteRequest struct {
+	Machine    Machine       `json:"machine"`
+	Lifetime   time.Duration `json:"lifetime"`
+	TrustVoter bool          `json:"trust_voter"`
+}
+
 type Admission struct {
 	Machine Machine            `json:"machine"`
 	Ticket  cluster.Enrollment `json:"ticket"`
@@ -44,9 +50,9 @@ type Welcome struct {
 	Endpoints map[string]string `json:"endpoints"`
 }
 type bundle struct {
-	Machine      Machine
-	Token        string
-	API, Control Leaf
+	Machine              Machine
+	Token                string
+	API, Control, Client Leaf
 }
 
 func Fingerprint(raw []byte) string {
@@ -54,14 +60,18 @@ func Fingerprint(raw []byte) string {
 	return hex.EncodeToString(hash[:])
 }
 func (m Machine) Participant() cluster.Participant {
-	p := cluster.Participant{Role: m.Kind(), API: "https://" + m.Address(0), Phase: cluster.Invited}
+	access := m.Access
+	if access == "" {
+		access = cluster.None
+	}
+	p := cluster.Participant{Access: access, Role: m.Kind(), API: "https://" + m.Address(0), Phase: cluster.Invited}
 	if m.Kind().Votes() {
 		p.Compute = &cluster.Member{ID: m.ID, Client: "https://" + m.Address(1), Peer: "https://" + m.Address(2)}
 	}
 	return p
 }
 func (m Machine) ValidateJoin() error {
-	if !identity.ValidName(m.ID) || len(m.ID) > 91 || net.ParseIP(m.Host) == nil || net.ParseIP(m.Host).IsUnspecified() || m.Port < 1 || m.Port > 65533 || len(m.LinkRoots) > 0 || !m.validRole() || !m.Kind().Executes() && m.Virtual || m.Hardware.Allocations != nil {
+	if (m.Access != "" && !m.Access.Valid()) || !identity.ValidName(m.ID) || len(m.ID) > 91 || net.ParseIP(m.Host) == nil || net.ParseIP(m.Host).IsUnspecified() || m.Port < 1 || m.Port > 65533 || len(m.LinkRoots) > 0 || !m.validRole() || !m.Kind().Executes() && m.Virtual || m.Hardware.Allocations != nil {
 		return errors.New("invalid new node ID, IP, role or port")
 	}
 	return nil
@@ -69,7 +79,7 @@ func (m Machine) ValidateJoin() error {
 
 func (n Node) Network() cluster.Network {
 	if n.Directory != nil {
-		return cluster.Network{Nodes: n.Directory}
+		return cluster.Network{Nodes: n.Directory, RecoveryHash: n.RecoveryHash}
 	}
 	d := cluster.Network{Nodes: map[string]cluster.Participant{}}
 	for id, endpoint := range n.Endpoints {
@@ -134,7 +144,7 @@ func (i Invitation) box() (cipher.AEAD, error) {
 
 // IssueInvitation signs locally. Store public certificates for future CRLs.
 // The staging directory is private and never distributed to a daemon.
-func IssueInvitation(root string, m Machine, ttl time.Duration, seeds Client) (Invitation, Admission, error) {
+func IssueInvitation(root, token string, m Machine, ttl time.Duration, seeds Client) (Invitation, Admission, error) {
 	var i Invitation
 	var a Admission
 	if err := m.ValidateJoin(); err != nil {
@@ -156,16 +166,8 @@ func IssueInvitation(root string, m Machine, ttl time.Duration, seeds Client) (I
 		return i, a, err
 	}
 	defer os.RemoveAll(stage)
-	var origin Client
-	if err = local.Read(filepath.Join(root, "client", "config.json"), &origin); err != nil {
-		return i, a, err
-	}
-	var node Node
-	if !identity.ValidName(origin.Default) {
-		return i, a, errors.New("invalid original node")
-	}
-	if err = local.Read(filepath.Join(root, "nodes", origin.Default, "config.json"), &node); err != nil {
-		return i, a, err
+	if token == "" {
+		return i, a, errors.New("missing issuer network token")
 	}
 	i = Invitation{ID: m.ID, Seeds: seeds, Key: make([]byte, 32), Expires: time.Now().Add(ttl).Unix()}
 	rand.Read(i.Key)
@@ -183,9 +185,13 @@ func IssueInvitation(root string, m Machine, ttl time.Duration, seeds Client) (I
 	if err != nil {
 		return i, a, err
 	}
-	if m.Kind() != cluster.Worker {
-		b.Token = node.Token
-		b.Control, err = issueLeaf(root, filepath.Join(stage, "control"), "control", m.ID, m.Host, 365*24*time.Hour, m.Kind().Votes())
+	b.Client, err = issueLeaf(root, stage+"/client", "api", "cli-"+m.ID, "", 365*24*time.Hour, false)
+	if err != nil {
+		return i, a, err
+	}
+	if m.Kind().Votes() {
+		b.Token = token
+		b.Control, err = issueLeaf(root, filepath.Join(stage, "control"), "control", m.ID, m.Host, 365*24*time.Hour, true)
 		if err != nil {
 			return i, a, err
 		}
@@ -199,27 +205,8 @@ func IssueInvitation(root string, m Machine, ttl time.Duration, seeds Client) (I
 		return i, a, err
 	}
 	a = Admission{Machine: m, Ticket: cluster.Enrollment{Fingerprint: Fingerprint(auth.Certificates[0].Leaf.Raw), Expires: i.Expires, Sealed: box.Seal(nil, nil, raw, []byte(m.ID))}}
-	// Never overwrite an existing node, even one in a pre-upgrade deployment.
-	archive := filepath.Join(root, "nodes", m.ID)
-	if err = os.Mkdir(archive, 0700); err != nil {
-		return i, a, fmt.Errorf("reserve node identity: %w", err)
-	}
-	if m.Kind() == cluster.Worker {
-		if err := recordWorkerRole(root, m.ID); err != nil {
-			return i, a, err
-		}
-	}
-	for plane, leaf := range map[string]Leaf{"api": b.API, "control": b.Control} {
-		if len(leaf.Cert) == 0 {
-			continue
-		}
-		dir := filepath.Join(archive, plane)
-		if err = os.Mkdir(dir, 0700); err != nil {
-			return i, a, err
-		}
-		if err = identity.WriteNew(identity.In(dir).Cert, leaf.Cert); err != nil {
-			return i, a, err
-		}
+	if err = archiveCertificates(root, stage, m); err != nil {
+		return i, a, err
 	}
 	return i, a, nil
 }
@@ -241,21 +228,24 @@ func (i Invitation) Materialize(root string, w Welcome) error {
 	if err = m.ValidateJoin(); err != nil || m.ID != i.ID || m.Participant().API != w.Endpoints[m.ID] {
 		return errors.New("enrollment identity mismatch")
 	}
-	node := Node{Machine: m, Token: b.Token, Members: w.Members, Existing: true, Endpoints: w.Endpoints}
+	node := Node{Version: Version, Machine: m, Token: b.Token, Members: w.Members, Existing: true, Endpoints: w.Endpoints}
 	dir := filepath.Join(root, "nodes", m.ID)
-	if m.Kind() == cluster.Worker {
+	node.Access = ""
+	if !m.Kind().Votes() {
 		delete(node.Endpoints, m.ID)
-		node.Members = nil
-		if len(node.Endpoints) == 0 || node.Token != "" || len(b.Control.Key) != 0 {
-			return errors.New("invalid worker credentials")
+		if len(node.Endpoints) == 0 || node.Token != "" || len(b.Control.Key) != 0 || len(w.Members) != 0 {
+			return errors.New("invalid non-voting credentials")
 		}
 	} else if err = node.Cluster(dir).Validate(); err != nil {
+		return err
+	}
+	if err = installClient(filepath.Join(root, "client"), b.Client, node.Endpoints, m.ID); err != nil {
 		return err
 	}
 	if err = b.API.Install(filepath.Join(dir, "api")); err != nil {
 		return err
 	}
-	if m.Kind() != cluster.Worker {
+	if m.Kind().Votes() {
 		if err = b.Control.Install(filepath.Join(dir, "control")); err != nil {
 			return err
 		}

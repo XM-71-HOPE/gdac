@@ -20,7 +20,7 @@ func TestRoleTopologyAndLegacyDefaults(t *testing.T) {
 		t.Fatal(err)
 	}
 	var c Client
-	if err := local.Read(root+"/client/config.json", &c); err != nil || c.Default == "rented" || len(c.Endpoints) != 3 || c.Endpoints["rented"] != "" {
+	if err := local.Read(root+"/client/config.json", &c); err != nil || c.Default == "rented" || len(c.Endpoints) != 2 || c.Endpoints["entry"] != "" || c.Endpoints["rented"] != "" {
 		t.Fatal(c, err)
 	}
 	for _, m := range nodes {
@@ -29,14 +29,14 @@ func TestRoleTopologyAndLegacyDefaults(t *testing.T) {
 		if err := local.Read(dir+"/config.json", &cfg); err != nil {
 			t.Fatal(err)
 		}
-		if m.Kind() == cluster.Worker {
+		if !m.Kind().Votes() {
 			if _, err := os.Stat(dir + "/control"); !os.IsNotExist(err) || cfg.Token != "" || len(cfg.Members) != 0 || cfg.Directory != nil {
-				t.Fatal("worker received voter credentials")
+				t.Fatal("non-voter received voter credentials")
 			}
 			continue
 		}
 		n := cfg.Network()
-		if len(n.Voters()) != 2 || len(n.Gateways()) != 3 || len(n.Endpoints()) != 4 {
+		if len(n.Voters()) != 2 || len(n.Gateways()) != 2 || len(n.Endpoints()) != 4 {
 			t.Fatal(n)
 		}
 		for _, role := range nodes {
@@ -55,7 +55,7 @@ func TestRoleTopologyAndLegacyDefaults(t *testing.T) {
 	if _, err := os.Stat(root + "/nodes/rented/control"); !os.IsNotExist(err) {
 		t.Fatal("control files distributed to worker")
 	}
-	if err := os.Rename(root+"/nodes/desk/control", root+"/lost"); err != nil {
+	if err := os.Rename(root+"/offline/issued/desk/control.pem", root+"/lost"); err != nil {
 		t.Fatal(err)
 	}
 	if err := RevokeNode(root, "desk"); err == nil {

@@ -25,13 +25,15 @@ import (
 )
 
 type Status struct {
-	Gateways  map[string]string       `json:"gateways,omitempty"`
-	Endpoints map[string]string       `json:"endpoints,omitempty"`
-	Leader    string                  `json:"leader"`
-	Term      int64                   `json:"term"`
-	Jobs      map[string]*control.Job `json:"jobs"`
-	Fleet     control.Fleet           `json:"fleet"`
-	Plan      scheduler.Plan          `json:"preview"`
+	Members   map[string]cluster.Participant `json:"members,omitempty"`
+	Access    cluster.Access                 `json:"access,omitempty"`
+	Gateways  map[string]string              `json:"gateways,omitempty"`
+	Endpoints map[string]string              `json:"endpoints,omitempty"`
+	Leader    string                         `json:"leader"`
+	Term      int64                          `json:"term"`
+	Jobs      map[string]*control.Job        `json:"jobs"`
+	Fleet     control.Fleet                  `json:"fleet"`
+	Plan      scheduler.Plan                 `json:"preview"`
 }
 
 type Log struct {
@@ -77,9 +79,6 @@ func (c *Client) remember(out any) {
 	switch v := out.(type) {
 	case *Status:
 		endpoints = v.Gateways
-		if endpoints == nil {
-			endpoints = v.Endpoints
-		}
 	case *map[string]cluster.Participant:
 		endpoints = cluster.Network{Nodes: *v}.Gateways()
 	}
@@ -94,7 +93,7 @@ func (c *Client) Call(ctx context.Context, node, path string, in, out any) error
 	if node != "" {
 		return c.call(ctx, node, path, in, out)
 	}
-	if strings.HasPrefix(path, "/v1/worker/") {
+	if strings.HasPrefix(path, "/v1/worker/") || strings.HasPrefix(path, "/v1/entry/") {
 		// A partitioned gateway can use the entire poll deadline. Remember
 		// the next endpoint so that it gets a turn even after a timeout.
 		ids := slices.Sorted(maps.Keys(c.endpoints()))
@@ -118,7 +117,7 @@ func (c *Client) Call(ctx context.Context, node, path string, in, out any) error
 	// the exact same request ID across attempts.
 	err := c.call(ctx, c.cfg.Default, path, in, out)
 	switch path {
-	case "/v1/snapshot", "/v1/status", "/v1/actions", "/v1/check", "/v1/network", "/v1/invite", "/v1/join", "/v1/remove":
+	case "/v1/snapshot", "/v1/status", "/v1/actions", "/v1/check", "/v1/network", "/v1/invite", "/v1/join", "/v1/remove", "/v1/access", "/v1/recover":
 	default:
 		return err
 	}
@@ -145,7 +144,10 @@ func (c *Client) call(ctx context.Context, node, path string, in, out any) error
 		}
 		if p := nodes[node]; p.Phase == cluster.Active {
 			if p.Kind() == cluster.Worker && !strings.HasPrefix(path, "/v1/logs/") && !strings.HasPrefix(path, "/v1/outputs/") {
-				return errors.New("use a trusted endpoint for cluster operations, not a worker")
+				return errors.New("worker does not provide a control endpoint")
+			}
+			if p.Kind() == cluster.Entry {
+				return c.relay(ctx, node, p.API, path, in, out)
 			}
 			addr = p.API
 		}
@@ -153,12 +155,19 @@ func (c *Client) call(ctx context.Context, node, path string, in, out any) error
 	if addr == "" {
 		return fmt.Errorf("%w: unknown endpoint %q", errUnavailable, node)
 	}
+	return c.request(ctx, node, addr, path, in, out, nil)
+}
+
+func (c *Client) request(ctx context.Context, node, addr, path string, in, out any, dial func(context.Context, string, string) (net.Conn, error)) error {
 	cfg, err := c.keys.TLS()
 	if err != nil {
 		return err
 	}
 	identity.RequirePeer(cfg, "node-"+node)
 	tr := &http.Transport{TLSClientConfig: cfg, DisableKeepAlives: true, DialContext: (&net.Dialer{Timeout: 2 * time.Second}).DialContext, TLSHandshakeTimeout: 3 * time.Second}
+	if dial != nil {
+		tr.DialContext = dial
+	}
 	h := http.Client{Transport: tr, Timeout: 15 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	if path == "/v1/storage" || strings.HasPrefix(path, "/v1/outputs/") {
 		h.Timeout = 24 * time.Hour
@@ -226,22 +235,24 @@ func WorkerClient(dir string, n config.Node) (*Client, error) {
 		endpoints = saved
 	}
 	if len(endpoints) == 0 {
-		return nil, errors.New("worker requires a trusted endpoint")
+		return nil, errors.New("non-voting node requires a trusted endpoint")
 	}
 	c.cfg = config.Client{Endpoints: endpoints, Default: slices.Sorted(maps.Keys(endpoints))[0]}
 	return c, nil
 }
+func (c *Client) Gateway(id string) string { return c.endpoints()[id] }
+
 func (c *Client) RememberGateways(endpoints map[string]string) {
 	c.remember(&Status{Gateways: endpoints})
 }
 
 func Leave(ctx context.Context, dir string, n config.Node) error {
-	if n.Kind() == cluster.Worker {
+	if !n.Kind().Votes() {
 		c, err := WorkerClient(dir, n)
 		if err != nil {
 			return err
 		}
-		return c.Call(ctx, "", "/v1/worker/leave", struct{}{}, new(bool))
+		return c.Call(ctx, "", "/v1/"+string(n.Kind())+"/leave", struct{}{}, new(bool))
 	}
 	c := &Client{cfg: config.Client{Default: n.ID, Endpoints: n.Endpoints}, keys: identity.In(dir + "/api")}
 	var result any

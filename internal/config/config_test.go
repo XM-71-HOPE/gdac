@@ -23,7 +23,7 @@ func TestRevocationListsT13(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	for _, plane := range []string{"api", "control"} {
+	for _, plane := range []string{"api", "control", "client"} {
 		for _, node := range nodes {
 			f := identity.In(root + "/nodes/c/" + plane)
 			cfg, err := f.TLS()
@@ -41,7 +41,14 @@ func TestRevocationListsT13(t *testing.T) {
 			}
 			roots := x509.NewCertPool()
 			roots.AppendCertsFromPEM(cert)
-			chains, err := leaf.Verify(x509.VerifyOptions{Roots: roots})
+			opts := x509.VerifyOptions{Roots: roots}
+			if plane == "client" {
+				if _, err := leaf.Verify(opts); err == nil {
+					t.Fatal("client can act as a server")
+				}
+				opts.KeyUsages = []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth}
+			}
+			chains, err := leaf.Verify(opts)
 			if err != nil {
 				t.Fatal(err)
 			}

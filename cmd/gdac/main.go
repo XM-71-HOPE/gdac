@@ -45,8 +45,11 @@ func (o commonOptions) run(ctx context.Context, args []string, in io.Reader, out
 	case "help", "--help", "-h":
 		return showHelp(out, args[1:])
 	case "revoke":
+		if len(args) == 2 {
+			args = []string{"revoke", "--dir", config.Root(), args[1]}
+		}
 		if len(args) != 4 || args[1] != "--dir" || args[2] == "" {
-			return errors.New("usage: gdac revoke --dir DEPLOYMENT_DIR NODE")
+			return errors.New("usage: gdac revoke [--dir DEPLOYMENT_DIR] NODE")
 		}
 		if err := config.RevokeNode(args[2], args[3]); err != nil {
 			return err
@@ -57,8 +60,6 @@ func (o commonOptions) run(ctx context.Context, args []string, in io.Reader, out
 		return service(args, out)
 	case "leave":
 		return leave(args[1:], out)
-	case "invite":
-		return invite(args[1:], out)
 	case "join":
 		return join(args[1:], out)
 	case "network":

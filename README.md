@@ -10,7 +10,7 @@ Start with [one virtual device](#run-a-private-development-node), the
 See [validation and limits](DEVELOPMENT.md), [design docs](docs/design/README.md) and
 [contributing](CONTRIBUTING.md).
 
-This first version targets a small fleet under one trusted operator.
+GDAC targets a small fleet with trusted voting hosts and mutually trusted job operators.
 Use disposable inputs for initial trials. Test the real checkpoint and
 resume commands for each workload before relying on automated preemption.
 
@@ -154,19 +154,21 @@ a forced stop. A suspended job may need to resume before cancellation.
 | Location | Default | Explicit selection |
 | --- | --- | --- |
 | Deployment root | `~/.gdac` | `GDAC_ROOT` or `gdac init --dir ROOT` |
-| Operator credentials and templates | `$GDAC_ROOT/client` | `GDAC_HOME` or `gdac --dir CLIENT_DIR status` |
+| Device client credentials and templates | `$GDAC_ROOT/client` | `GDAC_HOME` or `gdac --dir CLIENT_DIR status` |
 | Local node files | `$GDAC_ROOT/nodes/ID` for a single host | `GDAC_NODE_DIR` or `gdacd --dir NODE_DIR` |
 
 One-off flags do not update your shell. Use the same `GDAC_ROOT` in
-subsequent terminals. For older deployments and multi-node trees,
+subsequent terminals. For multi-node trees,
 select the directory explicitly with `gdac start --dir NODE_DIR` and
 `gdac stop --dir NODE_DIR`. Each node keeps its own packages in `packages/`
 and its environments, journals and job outputs under `work/`.
 
 The default loopback deployment uses ports 9870–9872. The new directory
 contains administrator credentials in `client/`, private node credentials
-under `nodes/` and signing keys under `offline/`. Keep these directories out
-of source control and job inputs. Anyone with the client key can run commands.
+under `nodes/` and signing keys under `offline/`. Store the initial
+`recovery.code` separately in a secure location. Exclude all these files
+from source control and job inputs. Protect the whole directory as an
+administrator secret. See [device access](#device-access-and-recovery).
 For physical NVIDIA GPUs, omit `--virtual` at initialization and check
 `nvidia-smi` on the host. The default physical node disallows sharing.
 To allow sharing, set `hardware.concurrent` to true in its configuration
@@ -193,7 +195,8 @@ gdac node local labels "training,local"
 
 For example, `gdac --node home node rental backfill on` changes the worker
 named `rental` through the trusted host `home`. The `voter` and `entry`
-roles can serve this request but have no compute settings of their own.
+roles have no compute settings. A voter can process this request and an
+entry can relay it to a voter.
 
 Each field override persists in replicated state across restarts. Fields
 without overrides keep their local configuration. Upgrade all daemons before
@@ -343,10 +346,10 @@ hidden. The dashboard displays up to 64 KiB per result. For longer logs,
 use **View logs** or the standalone CLI.
 
 Client commands inherit the dashboard's client directory and API endpoint.
-Local commands such as `start`, `stop` and `invite` use their usual local
+Commands such as `start`, `stop` and `revoke` use their usual local
 directories. Supply their own `--dir` when working with a different
 deployment. Commands that cancel jobs, stop services, retire nodes or
-apply cleanup require confirmation. Nested `tui` and `plan -` are unavailable
+apply cleanup require confirmation. Nested `tui`, `recover` and `plan -` are unavailable
 because the dashboard owns the terminal input.
 
 ### Action menus
@@ -429,15 +432,32 @@ highlights use a background color. Set `NO_COLOR=1` to disable colors.
 
 ## Deploy multiple nodes
 
-Choose a role when granting a node its identity. GPU capacity and voting
-membership are independent. Operator credentials remain separate.
+**Use a new deployment root for credential format v2.** Old deployments
+issued control credentials to entries and shared an operator identity.
+The daemon refuses legacy credentials. Updating the executable alone cannot
+withdraw previously distributed keys. Keep the old network isolated, drain
+its work using the old tools, preserve outputs, then initialize a new
+network and re-enroll devices. There is no automatic history migration.
 
-| `--role` | Runs jobs | Votes and can lead | Trusted control API | Typical host |
-| --- | --- | --- | --- | --- |
-| `compute` (default) | Yes | Yes | Yes | Always-on workstation |
-| `worker` | Yes | No | No | Intermittent rental |
-| `voter` | No | Yes | Yes | Always-on server without a GPU |
-| `entry` | No | No | Yes | Trusted API gateway |
+A device has a service role and an independent client access level. Only
+the two voting roles hold control-store credentials.
+
+| Role | Runs jobs | Votes and can lead | Typical host |
+| --- | --- | --- | --- |
+| `compute` (init default) | Yes | Yes | Trusted workstation |
+| `worker` | Yes | No | Rented GPU or a contributor's server |
+| `voter` | No | Yes | Trusted always-on server without a GPU |
+| `entry` (invite default) | No | No | Laptop or API relay |
+
+**Treat the administrators of every voting host as administrators of
+the entire network.** They control the replicated state and can bypass
+application-level access checks. GDAC tolerates crashes and partitions.
+It cannot protect the network from a malicious voting host. A stable
+machine with a GPU can still be a worker if you only trust it with its
+assigned work. A device administrator also controls its client key.
+For example, give a student's laptop `entry` and `viewer`. It can inspect
+jobs, but a modified client still cannot submit work. Granting that same
+laptop a voting role would put the whole network in its trust boundary.
 
 A majority requires `floor(voters / 2) + 1` votes. With a home `compute`
 and one rented `worker`, the home machine alone has 1/1 votes. A disconnected
@@ -447,13 +467,57 @@ commands, including completion hooks, need a majority. Adding a second voter
 requires 2/2 votes. Three voters tolerate losing one.
 
 Replace the example IPs with addresses on your private network. Keep clocks
-synchronized. Allow GDAC on TCP 9870 for operator access, worker polling and
-peer file transfers. Trusted hosts need access to voter client ports (9871).
-Voters also need mutual connectivity on 9872 for replication. Only deploy
-`compute`, `voter` and `entry` on machines trusted with all cluster state.
-Upgrade daemons and clients before using the new roles. Existing deployments
-retain their roles. To change a role, retire the old identity and enroll a
-new ID.
+synchronized. Allow TCP 9870 for client requests, relay connections,
+worker polling and file transfers among participating devices. Restrict
+control ports 9871 and 9872 to the voting hosts. To change the service role,
+retire the identity and enroll a new ID. To change client access, use
+`gdac access`.
+
+### Device access and recovery
+
+Each invitation installs both a node certificate and a separate device
+client certificate. The network checks the client's current access on each
+request. A machine can vote with `none` or administer the network as an
+`entry`. No extra client key transfer is required.
+
+| Access | Capabilities added |
+| --- | --- |
+| `none` (invite default) | No ordinary client requests. The daemon can still perform its service role. |
+| `viewer` | Inspect status, jobs, nodes, membership, plans and the package catalog. Use the TUI. |
+| `operator` | Run and control jobs, read logs and outputs, manage packages and edit compute settings. |
+| `admin` | Invite and remove devices and set access on any active device. |
+
+The first bootstrap voter starts as Admin. To give an enrolled device
+read-only access, then allow job management, run these commands as Admin.
+
+```sh
+gdac access book viewer
+gdac network
+gdac access book operator
+```
+
+Use `gdac access book none` to withdraw client access. The daemon keeps its
+role. A demoted or removed Admin's unclaimed invitations are cancelled.
+Other Admins have the same authority as the founder. All Operators must
+trust one another. A Viewer can see descriptions and scheduling metadata.
+The server redacts job scripts and link paths for Viewers. Keep secrets
+out of task metadata. A role change cannot recall data already received,
+stop an ongoing command or secure a compromised voting host.
+
+If all Admins are unavailable, run the following on a remaining active
+member with a valid device client key and access to a voting majority.
+
+```sh
+gdac recover --file /secure/current.code --out /secure/next.code
+```
+
+Omit `--file` to read the current code from standard input. Use a fresh
+output path. The CLI saves a new private code before sending the request.
+One transaction makes this device an Admin and replaces the old code's
+digest. Existing Admins keep their access. Keep both files if the response
+is lost. A successful rotation invalidates the old code even if an old
+file remains. Store the current code separately from device credentials.
+Recovery cannot replace a lost voting majority or a lost signing authority.
 
 ### Add a node to a running network
 
@@ -467,12 +531,25 @@ gdac start
 gdac invite --id rental --role worker --host 10.0.0.12 --out rental.invite
 ```
 
-`gdac network create` is an alias for `gdac init`. Issue invitations from
-the original deployment root with its operator credentials and signing keys.
-For a custom location, use `gdac invite --dir ROOT ...`. The issuing CLI
-needs access to a live majority. It signs locally. Keep the entire root
-private and send only the invitation file over a trusted channel. Whoever
-redeems the invitation first receives node access. Its default lifetime is
+`gdac network create` is an alias for `gdac init`. Any Admin can request
+an invitation. Use `gdac invite --dir ROOT ...` for a custom deployment
+root or `gdac --dir CLIENT_DIR invite ...` for a device client. Signing
+requires a live majority and a reachable voting host with the network's
+signing authority available. The API does not return the signing keys.
+With the issuer offline, a majority can still schedule work and change
+access. New invitations must wait for the issuer.
+
+```sh
+# A laptop for observation. Its default role is entry.
+gdac invite --id book --access viewer --host 10.0.0.13 --out book.invite
+# Only for a host trusted with the whole control plane.
+gdac invite --id nas --role voter --trust-voter --host 10.0.0.14 --out nas.invite
+```
+
+For `compute` and `voter`, confirm trust when prompted or pass
+`--trust-voter` explicitly. Keep the root private and send only the matching
+invitation file over a trusted channel. Whoever redeems it first receives
+the requested service role and client access. Its default lifetime is
 30 minutes. Set `--ttl 10m` to shorten it. The legacy `--entry-only` flag
 is equivalent to `--role entry`. Choose one spelling. Use `--virtual 16GiB`
 with `compute` or `worker` for a simulated GPU. To bootstrap a network on a
@@ -490,7 +567,7 @@ A plain `gdac init` creates a separate deployment. Join refuses to merge
 deployments or replace existing history. After an interrupted claim, retry
 with the same directory and invitation before expiry. Delete the private
 invitation after enrollment. The new host receives its own credentials.
-Run operator commands on the administrator host.
+Run the following on the administrator host or any device with Viewer access.
 
 ```sh
 gdac network
@@ -499,11 +576,11 @@ gdac status
 
 A `compute` or `voter` joins as a learner and votes after promotion.
 Finish one membership change before starting the next. The CLI remembers
-trusted control endpoints after `status` or `network`. Refresh each operator
+trusted control endpoints after `status` or `network`. Refresh each device
 client before retiring its only known endpoint.
 
-A `worker` receives a node API certificate only. It polls trusted endpoints
-for preparation requests, granted commands and authorized transfers. Use
+A `worker` polls trusted endpoints for preparation requests, granted
+commands and authorized transfers. Use
 `gdac transfer REF --to rental` on a trusted endpoint or submit with
 `--auto-transfer`. Operator logs and output downloads contact the worker
 directly. Cluster management and local storage commands such as `import`,
@@ -517,7 +594,7 @@ or lost disk cannot prove that a running job stopped.
 
 Before retiring a worker, finish its jobs and transfers, fetch any outputs
 and preserve needed packages. Use `gdac leave` on the running worker or
-`gdac remove rental` from the operator host. Keep a majority online until
+`gdac remove rental` from an Admin device. Keep a majority online until
 `gdac network` reports `removed`. Use `remove` to withdraw an unused
 invitation or an abandoned learner too. Retired node IDs stay reserved.
 Retirement leaves files on disk and does not revoke certificates.
@@ -538,9 +615,13 @@ For an offline bootstrap, create a new directory from a machine list.
 Save the list in `machines.json`, then run
 `gdac init --dir ./deployment --topology machines.json`. Distribute
 only the matching `nodes/ID` directory to each machine. Start
-`gdacd --dir /path/to/ID` on each machine. Keep `offline/` and its signing
-keys offline. Give the operator the `client/` directory. Use
-`gdac --dir /path/to/client status` to confirm all three nodes are visible.
+`gdacd --dir /path/to/ID` on each machine. Use each device's own
+`nodes/ID/client/` directory with `GDAC_HOME`. The root `client/` is a
+copy of the first voter's Admin identity. Other devices default to
+`none`, or set `"access":"viewer"` in the topology. Use
+`gdac --dir ./deployment/client status` on the initial Admin host.
+Protect the original tree and keep `offline/` detached when no invitations
+are needed. To sign invitations, use the layout described below.
 Set `"role":"worker"`, `"role":"voter"` or `"role":"entry"` per host as
 needed. A topology needs at least one voting member. Older lists with
 `"entry_only":true` still work. Later additions can use invitations.
@@ -550,10 +631,33 @@ connection failure. Job actions reuse their original request ID. Use
 `--node ID` to pin a specific endpoint. Package operations address a specific
 host and do not change destinations on error.
 
-To revoke a node, run `gdac revoke --dir ./deployment NODE` on the offline
-deployment. Distribute the updated `control/revoked.der` and
-`api/revoked.der` to the corresponding directories of remaining nodes,
-and `client/revoked.der` to clients. Workers only use `api/revoked.der`.
+### Signing authority and revocation
+
+The first deployment stores its signing keys, public certificate archive
+and revocation lists under `ROOT/offline/`. Keep a protected backup current
+after each change. An active voter running from `ROOT/nodes/ID` can sign
+invitations while that directory is available. The daemon checks both
+authority certificates against this network. Granting Admin access or
+running `gdac recover` never copies the signing keys.
+
+To move issuance, stop issuing invitations and changing revocation lists.
+Take the old issuer offline or detach its signing directory. Securely move
+the complete, current `offline/` directory to the root of **one** remaining
+trusted voter of the same network. Keep the keys private. Do not operate
+independent copies of the archive. Leave the old device's client keys,
+service credentials and database behind. This is a manual transfer. If the
+signing authority is permanently lost, ordinary scheduling and access
+changes can continue with a majority, but new certificates require a new
+network.
+
+Use `gdac remove NODE` for membership retirement. For certificate
+revocation, run `gdac revoke NODE` on the current signing host (or use
+`gdac revoke --dir ./deployment NODE`). This local operation requires
+custody of the authority keys. It revokes the device's service and client
+certificates, plus the control certificate for a voting member. Distribute
+`offline/control/revoked.der` to voters as `control/revoked.der`. Distribute
+`offline/api/revoked.der` to every remaining node as `api/revoked.der`
+and each device client as `revoked.der`.
 Restart the remaining daemons manually
 to close existing connections. Verify quorum before removing any voter.
 Revocation cannot recover data already copied or revoke a command grant

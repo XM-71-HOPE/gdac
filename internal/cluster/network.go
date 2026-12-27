@@ -47,7 +47,8 @@ func (p Participant) Kind() Role {
 }
 
 type Participant struct {
-	Role Role `json:"role,omitempty"`
+	Access Access `json:"access"`
+	Role   Role   `json:"role,omitempty"`
 	// Compute is the voting member descriptor. Keep the legacy wire name.
 	API     string  `json:"api"`
 	Compute *Member `json:"compute,omitempty"`
@@ -55,8 +56,9 @@ type Participant struct {
 }
 
 // Enrollment holds only sealed leaf credentials. The decryption key travels
-// separately, in a short-lived operator-provided invitation.
+// separately, in a short-lived private invitation.
 type Enrollment struct {
+	Issuer      string `json:"issuer,omitempty"`
 	Fingerprint string `json:"fingerprint"`
 	Expires     int64  `json:"expires"`
 	Sealed      []byte `json:"sealed"`
@@ -64,8 +66,9 @@ type Enrollment struct {
 }
 
 type Network struct {
-	Nodes   map[string]Participant `json:"nodes"`
-	Tickets map[string]Enrollment  `json:"tickets,omitempty"`
+	RecoveryHash string                 `json:"recovery_hash,omitempty"`
+	Nodes        map[string]Participant `json:"nodes"`
+	Tickets      map[string]Enrollment  `json:"tickets,omitempty"`
 }
 
 func (n Network) Endpoints() map[string]string {
@@ -78,11 +81,11 @@ func (n Network) Endpoints() map[string]string {
 	return result
 }
 
-// Gateways is the subset trusted to serve operator and worker requests.
+// Gateways is the subset trusted to authorize client and node requests.
 func (n Network) Gateways() map[string]string {
 	out := n.Endpoints()
 	for id := range out {
-		if n.Nodes[id].Kind() == Worker {
+		if !n.Nodes[id].Kind().Votes() {
 			delete(out, id)
 		}
 	}
@@ -227,20 +230,6 @@ func (s *Store) WaitForPromotion(ctx context.Context) error {
 				return nil
 			}
 		}
-	}
-}
-
-// Keep the entry-only process connected as the voter set evolves.
-func (s *Store) Follow(n Network) {
-	if s.server != nil {
-		return
-	}
-	var urls []string
-	for _, m := range n.Voters() {
-		urls = append(urls, m.Client)
-	}
-	if len(urls) > 0 && !slices.Equal(urls, s.kv.Endpoints()) {
-		s.kv.SetEndpoints(urls...)
 	}
 }
 

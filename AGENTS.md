@@ -44,10 +44,11 @@ Update the index when adding or moving a document.
 - Scheduling is deterministic and side-effect free. A plan cannot authorize
   execution. Count each allocation in full. Check new *indirect* waits too.
 - Only a majority of voting members (`compute` and `voter`) can approve new
-  commands. Workers have no control store credentials. A valid start grant
-  already received may be used once offline. Unknown execution retains its
-  reservation until reconciled. Never blindly replay a command on restart.
-  Users restart GDAC manually.
+  commands. Only trusted voters hold control store credentials. Entry and
+  worker hosts are outside that trust boundary. Authorize client requests on
+  voters. A valid start grant already received may be used once offline.
+  Unknown execution retains its reservation until reconciled. Never blindly
+  replay a command on restart. Users restart GDAC manually.
 - Keep job closure, resource release, and hook results separate. Dry runs
   cannot execute commands, copy packages, or reserve resources.
 - Treat paths, manifests, network inputs, and runtime metadata as untrusted.

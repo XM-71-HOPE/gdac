@@ -6,6 +6,7 @@ import (
 	"io"
 	"strings"
 
+	"gdac/internal/cluster"
 	"gdac/internal/config"
 	"gdac/internal/control"
 	"golang.org/x/term"
@@ -134,6 +135,10 @@ func (d *dashboard) draftInput(k rune) *control.Action {
 			return nil
 		}
 		b.top = 0
+		if d.view.Access == cluster.Viewer {
+			b.problem = readOnlyNotice
+			return nil
+		}
 		if d.busy || d.offline != "" {
 			b.problem = "Waiting for the dashboard to reconnect or finish a request"
 			return nil

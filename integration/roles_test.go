@@ -17,6 +17,9 @@ func (r *rig) enrollRole(id, role string, port int) string {
 	r.t.Helper()
 	dest := r.dir + "/" + id
 	args := []string{"invite", "--dir", r.dir + "/deployment", "--id", id, "--host", "127.0.0.1", "--port", fmt.Sprint(port), "--role", role, "--out", dest + ".invite"}
+	if role == "voter" || role == "compute" {
+		args = append(args, "--trust-voter")
+	}
 	if role == "worker" {
 		args = append(args, "--virtual", "16GiB")
 	}

@@ -96,7 +96,7 @@ func commandConfirmation(args []string) string {
 		if len(rest) == 3 && rest[1] == "remove" {
 			return "yes"
 		}
-	case "leave", "stop", "revoke":
+	case "leave", "stop", "revoke", "access", "invite":
 		return "yes"
 	case "gc", "prune":
 		if slices.Contains(rest, "--apply") {

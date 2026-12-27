@@ -39,8 +39,7 @@ var (
 	ErrNoSession = errors.New("node registration expired")
 )
 
-// All members are compute voters. Entry-only nodes connect as clients, never
-// join the Raft group, and cannot become scheduling leader.
+// Only compute and voter nodes are members of the control store.
 type Member struct {
 	ID     string `json:"id"`
 	Peer   string `json:"peer"`
@@ -74,10 +73,13 @@ func (c Config) Validate() error {
 			seen[s] = true
 		}
 	}
+	if !seen[c.ID] {
+		return errors.New("control store requires local voting membership")
+	}
 	return nil
 }
 
-// Open starts the local voter if applicable. It returns before the cluster
+// Open starts the local voter. It returns before the cluster
 // is ready so members can start in any order, including on one host.
 func Open(c Config) (*Store, error) {
 	if err := c.Validate(); err != nil {
@@ -91,50 +93,46 @@ func Open(c Config) (*Store, error) {
 		return nil, errors.New("control identity does not match node ID")
 	}
 	s := &Store{id: c.ID}
-	var initial, endpoints, voters []string
+	var initial, voters []string
 	var local Member
 	for _, m := range c.Members {
 		initial = append(initial, m.ID+"="+m.Peer)
-		endpoints = append(endpoints, m.Client)
 		voters = append(voters, m.ID)
 		if m.ID == c.ID {
 			local = m
 		}
 	}
-	if local.ID != "" {
-		cfg := embed.NewConfig()
-		cfg.Name, cfg.Dir = c.ID, c.Dir
-		cfg.InitialClusterToken = c.Token
-		if c.Existing {
-			cfg.ClusterState = embed.ClusterStateFlagExisting
-		}
-		cfg.InitialCluster = strings.Join(initial, ",")
-		peer, _ := url.Parse(local.Peer)
-		api, _ := url.Parse(local.Client)
-		cfg.ListenPeerUrls = []url.URL{*peer}
-		cfg.AdvertisePeerUrls = []url.URL{*peer}
-		cfg.ListenClientUrls = []url.URL{*api}
-		cfg.AdvertiseClientUrls = []url.URL{*api}
-		cfg.ClientTLSInfo = transport.TLSInfo{
-			CertFile: c.Control.Cert, KeyFile: c.Control.Key, TrustedCAFile: c.Control.CA,
-			ClientCertAuth: true, MinVersion: tls.VersionTLS13, CRLFile: c.Control.CRL,
-		}
-		cfg.PeerTLSInfo = cfg.ClientTLSInfo
-		cfg.PeerTLSInfo.AllowedCNs = append(voters, identity.ComputeCN)
-		cfg.EnableGRPCGateway = false
-		cfg.LogLevel = "error"
-		cfg.ZapLoggerBuilder = embed.NewZapLoggerBuilder(s.logger())
-		cfg.AutoCompactionMode = "periodic"
-		cfg.AutoCompactionRetention = "1h"
-		s.server, err = embed.StartEtcd(cfg)
-		if err != nil {
-			return nil, err
-		}
-		// A partitioned member must not treat its own stale cache as a
-		// majority. Its local etcd endpoint must complete each transaction.
-		endpoints = []string{local.Client}
+	cfg := embed.NewConfig()
+	cfg.Name, cfg.Dir = c.ID, c.Dir
+	cfg.InitialClusterToken = c.Token
+	if c.Existing {
+		cfg.ClusterState = embed.ClusterStateFlagExisting
 	}
-	s.kv, err = client.New(client.Config{Endpoints: endpoints, TLS: conf, DialTimeout: 3 * time.Second, Logger: zap.NewNop()})
+	cfg.InitialCluster = strings.Join(initial, ",")
+	peer, _ := url.Parse(local.Peer)
+	api, _ := url.Parse(local.Client)
+	cfg.ListenPeerUrls = []url.URL{*peer}
+	cfg.AdvertisePeerUrls = []url.URL{*peer}
+	cfg.ListenClientUrls = []url.URL{*api}
+	cfg.AdvertiseClientUrls = []url.URL{*api}
+	cfg.ClientTLSInfo = transport.TLSInfo{
+		CertFile: c.Control.Cert, KeyFile: c.Control.Key, TrustedCAFile: c.Control.CA,
+		ClientCertAuth: true, MinVersion: tls.VersionTLS13, CRLFile: c.Control.CRL,
+	}
+	cfg.PeerTLSInfo = cfg.ClientTLSInfo
+	cfg.PeerTLSInfo.AllowedCNs = append(voters, identity.ComputeCN)
+	cfg.EnableGRPCGateway = false
+	cfg.LogLevel = "error"
+	cfg.ZapLoggerBuilder = embed.NewZapLoggerBuilder(s.logger())
+	cfg.AutoCompactionMode = "periodic"
+	cfg.AutoCompactionRetention = "1h"
+	s.server, err = embed.StartEtcd(cfg)
+	if err != nil {
+		return nil, err
+	}
+	// A partitioned member must not treat its own stale cache as a
+	// majority. Its local etcd endpoint must complete each transaction.
+	s.kv, err = client.New(client.Config{Endpoints: []string{local.Client}, TLS: conf, DialTimeout: 3 * time.Second, Logger: zap.NewNop()})
 	if err != nil {
 		if s.server != nil {
 			s.server.Close()
@@ -332,12 +330,12 @@ func (s *Session) cas(ctx context.Context, v View, state []byte, conds []client.
 	return nil
 }
 
-// RecordWorker attaches a worker registration to its own short lease. An API
-// gateway can disappear without withdrawing the worker's session. The caller
+// RecordRemote attaches a non-voting registration to its own short lease. An API
+// gateway can disappear without withdrawing the remote session. The caller
 // validates the node certificate and session before applying any evidence.
-func (s *Session) RecordWorker(ctx context.Context, v View, id string, facts, state []byte) error {
+func (s *Session) RecordRemote(ctx context.Context, v View, id string, facts, state []byte) error {
 	p := v.Network.Nodes[id]
-	if p.Phase != Active || p.Kind() != Worker || v.Network.Nodes[s.store.id].Phase != Active {
+	if p.Phase != Active || (p.Kind() != Worker && p.Kind() != Entry) || v.Network.Nodes[s.store.id].Phase != Active {
 		return ErrRetired
 	}
 	kv := s.store.kv

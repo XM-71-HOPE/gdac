@@ -1,5 +1,5 @@
 // Package config bootstraps private, mutually authenticated clusters. Give
-// each host only its own directory. The CA keys belong offline.
+// each host only its own directory. Keep the authority private on the issuer.
 package config
 
 import (
@@ -36,6 +36,7 @@ func (m Machine) validRole() bool {
 }
 
 type Machine struct {
+	Access             cluster.Access `json:"access,omitempty"`
 	Role               cluster.Role   `json:"role,omitempty"`
 	ID                 string         `json:"id"`
 	Host               string         `json:"host"`
@@ -48,8 +49,10 @@ type Machine struct {
 }
 
 type Node struct {
-	Directory map[string]cluster.Participant `json:"directory,omitempty"`
-	Existing  bool                           `json:"existing,omitempty"`
+	Version      int                            `json:"version"`
+	RecoveryHash string                         `json:"recovery_hash,omitempty"`
+	Directory    map[string]cluster.Participant `json:"directory,omitempty"`
+	Existing     bool                           `json:"existing,omitempty"`
 	Machine
 	Token     string            `json:"token,omitempty"`
 	Members   []cluster.Member  `json:"voters,omitempty"`
@@ -79,7 +82,7 @@ func Bootstrap(dir string, nodes []Machine) error {
 	var voters []cluster.Member
 	used := map[string]bool{}
 	for _, m := range nodes {
-		if !m.validRole() {
+		if !m.validRole() || (m.Access != "" && !m.Access.Valid()) {
 			return fmt.Errorf("invalid node role on %q", m.ID)
 		}
 		if !identity.ValidName(m.ID) || len(m.ID) > 91 || directory.Nodes[m.ID].API != "" || net.ParseIP(m.Host) == nil || m.Port < 1 || m.Port > 65533 {
@@ -109,6 +112,9 @@ func Bootstrap(dir string, nodes []Machine) error {
 		p.Phase = cluster.Active
 		directory.Nodes[m.ID] = p
 		if m.Kind().Votes() {
+			if len(voters) == 0 && m.Access != "" && m.Access != cluster.Admin {
+				return errors.New("the first bootstrap voter must have admin access")
+			}
 			voters = append(voters, *p.Compute)
 		}
 	}
@@ -132,26 +138,25 @@ func Bootstrap(dir string, nodes []Machine) error {
 	if err := api.Save(filepath.Join(dir, "offline", "api")); err != nil {
 		return err
 	}
-	if _, err := api.Issue(filepath.Join(dir, "client"), "operator"); err != nil {
-		return err
-	}
+	primary := voters[0].ID
+	admin := directory.Nodes[primary]
+	admin.Access = cluster.Admin
+	directory.Nodes[primary] = admin
 	endpoints := directory.Gateways()
-	primary := nodes[0].ID
-	if endpoints[primary] == "" {
-		primary = voters[0].ID
-	}
-	if err := local.Write(filepath.Join(dir, "client", "config.json"), Client{primary, endpoints}); err != nil {
+	code, err := NewRecovery(filepath.Join(dir, "recovery.code"))
+	if err != nil {
 		return err
 	}
 	token := ID()
 	for _, m := range nodes {
 		root := filepath.Join(dir, "nodes", m.ID)
-		node := Node{Machine: m, Endpoints: endpoints}
-		if m.Kind() == cluster.Worker {
-			if err := recordWorkerRole(dir, m.ID); err != nil {
-				return err
-			}
-		} else {
+		node := Node{Version: Version, Machine: m, Endpoints: endpoints}
+		node.Access = "" // The live membership record owns all grants.
+		if err := issueClient(api, dir, root, m.ID, primary, endpoints); err != nil {
+			return err
+		}
+		if m.Kind().Votes() {
+			node.RecoveryHash = Fingerprint([]byte(code))
 			node.Directory = directory.Nodes
 			node.Token = token
 			node.Members = voters
@@ -160,6 +165,9 @@ func Bootstrap(dir string, nodes []Machine) error {
 			}
 		}
 		if _, err := api.Issue(filepath.Join(root, "api"), "node-"+m.ID, m.Host); err != nil {
+			return err
+		}
+		if err := archiveCertificates(dir, root, m); err != nil {
 			return err
 		}
 		if err := local.Write(filepath.Join(root, "config.json"), node); err != nil {
@@ -179,19 +187,44 @@ func (n Node) Cluster(dir string) cluster.Config {
 	return cluster.Config{Existing: n.Existing, ID: n.ID, Token: n.Token, Dir: filepath.Join(dir, "etcd"), Control: identity.In(filepath.Join(dir, "control")), Members: n.Members}
 }
 
-// Keep this marker in the issuer's offline archive. A missing control
-// certificate alone is not evidence that the node never received one.
-func recordWorkerRole(root, id string) error {
-	return local.Write(filepath.Join(root, "offline", id+".role"), cluster.Worker)
+// Keep every public leaf with the signing authority so it can move to
+// another voter without taking any device private keys or execution state.
+func archiveCertificates(root, source string, m Machine) error {
+	dir := filepath.Join(root, "offline", "issued")
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		return err
+	}
+	archive := filepath.Join(dir, m.ID)
+	if err := os.Mkdir(archive, 0700); err != nil {
+		return fmt.Errorf("reserve node identity: %w", err)
+	}
+	planes := []string{"api", "client"}
+	if m.Kind().Votes() {
+		planes = append(planes, "control")
+	}
+	for _, plane := range planes {
+		data, err := os.ReadFile(identity.In(filepath.Join(source, plane)).Cert)
+		if err != nil {
+			return err
+		}
+		if err = identity.WriteNew(filepath.Join(archive, plane+".pem"), data); err != nil {
+			return err
+		}
+	}
+	if err := local.Write(filepath.Join(archive, "role.json"), m.Kind()); err != nil {
+		return err
+	}
+	return local.SyncDir(dir)
 }
 
-// RevokeNode updates the offline deployment tree. It never changes the
-// voter denominator. Operators distribute the two signed lists to live hosts.
+// RevokeNode updates the portable authority and any co-located device
+// directories. Administrators distribute both lists to the other hosts.
 func RevokeNode(dir, id string) error {
 	if !identity.ValidName(id) {
 		return errors.New("invalid node ID")
 	}
-	lock, err := os.Open(filepath.Join(dir, "offline"))
+	authority := filepath.Join(dir, "offline")
+	lock, err := os.Open(authority)
 	if err != nil {
 		return err
 	}
@@ -199,50 +232,56 @@ func RevokeNode(dir, id string) error {
 	if err := unix.Flock(int(lock.Fd()), unix.LOCK_EX); err != nil {
 		return err
 	}
+	archive := filepath.Join(authority, "issued", id)
+	var role cluster.Role
+	if err := local.Read(filepath.Join(archive, "role.json"), &role); err != nil || role == "" || !(Machine{Role: role}).validRole() {
+		return errors.New("unknown node or incomplete issuer archive")
+	}
 	nodes, err := os.ReadDir(filepath.Join(dir, "nodes"))
-	if err != nil {
+	if err != nil && !os.IsNotExist(err) {
 		return err
 	}
-	known := make(map[string]cluster.Role)
-	for _, n := range nodes {
-		if !n.IsDir() {
-			continue
-		}
-		if !identity.ValidName(n.Name()) {
-			return errors.New("invalid deployment node")
-		}
-		var role cluster.Role
-		err := local.Read(filepath.Join(dir, "offline", n.Name()+".role"), &role)
-		if err != nil && !os.IsNotExist(err) {
-			return err
-		}
-		known[n.Name()] = role
-	}
-	if _, ok := known[id]; !ok {
-		return errors.New("unknown node")
-	}
 	for _, plane := range []string{"control", "api"} {
-		if plane == "control" && known[id] == cluster.Worker {
+		if plane == "control" && !role.Votes() {
 			continue
 		}
+		ca := identity.In(filepath.Join(authority, plane))
 		name := id
 		if plane == "api" {
 			name = "node-" + id
 		}
-		b, err := identity.Revoke(identity.In(filepath.Join(dir, "offline", plane)), identity.In(filepath.Join(dir, "nodes", id, plane)), name)
+		b, err := identity.Revoke(ca, identity.Files{Cert: filepath.Join(archive, plane+".pem")}, name)
 		if err != nil {
 			return err
 		}
-		for node := range known {
-			if plane == "control" && known[node] == cluster.Worker {
-				continue
-			}
-			if err := local.WriteBytes(identity.In(filepath.Join(dir, "nodes", node, plane)).CRL, b); err != nil {
+		if plane == "api" {
+			b, err = identity.Revoke(ca, identity.Files{Cert: filepath.Join(archive, "client.pem")}, "cli-"+id)
+			if err != nil {
 				return err
 			}
 		}
+		// Do not create credential directories on nodes without that plane.
+		paths := []string{}
 		if plane == "api" {
-			if err := local.WriteBytes(identity.In(filepath.Join(dir, "client")).CRL, b); err != nil {
+			paths = append(paths, filepath.Join(dir, "client"))
+		}
+		for _, n := range nodes {
+			if !n.IsDir() || !identity.ValidName(n.Name()) {
+				continue
+			}
+			root := filepath.Join(dir, "nodes", n.Name())
+			paths = append(paths, filepath.Join(root, plane))
+			if plane == "api" {
+				paths = append(paths, filepath.Join(root, "client"))
+			}
+		}
+		for _, path := range paths {
+			if _, err := os.Stat(path); os.IsNotExist(err) {
+				continue
+			} else if err != nil {
+				return err
+			}
+			if err := local.WriteBytes(identity.In(path).CRL, b); err != nil {
 				return err
 			}
 		}

@@ -53,18 +53,29 @@ func readJSON(w http.ResponseWriter, r *http.Request, v any) bool {
 
 func (s *server) routes() http.Handler {
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /v1/network", s.network)
-	mux.HandleFunc("POST /v1/invite", s.network)
-	mux.HandleFunc("POST /v1/remove", s.network)
-	mux.HandleFunc("GET /v1/status", s.status)
-	mux.HandleFunc("GET /v1/snapshot", s.status)
-	mux.HandleFunc("GET /v1/outputs/{id}", s.outputs)
-	mux.HandleFunc("POST /v1/storage", s.storageAction)
-	mux.HandleFunc("GET /v1/logs/{id}", s.logs)
-	mux.HandleFunc("POST /v1/actions", s.action)
-	mux.HandleFunc("POST /v1/check", s.action)
+	mux.HandleFunc("GET /v1/network", s.require(cluster.Viewer, s.network))
+	mux.HandleFunc("POST /v1/invite", s.require(cluster.Admin, s.network))
+	mux.HandleFunc("POST /v1/remove", s.require(cluster.Admin, s.network))
+	mux.HandleFunc("POST /v1/access", s.require(cluster.Admin, s.network))
+	mux.HandleFunc("POST /v1/recover", s.require(cluster.None, s.network))
+	mux.HandleFunc("GET /v1/status", s.require(cluster.Viewer, s.status))
+	mux.HandleFunc("GET /v1/snapshot", s.require(cluster.Viewer, s.status))
+	mux.HandleFunc("GET /v1/outputs/{id}", s.require(cluster.Operator, s.outputs))
+	mux.HandleFunc("POST /v1/storage", s.require(cluster.Viewer, s.storageAction))
+
+	mux.HandleFunc("GET /v1/logs/{id}", s.require(cluster.Operator, s.logs))
+	mux.HandleFunc("POST /v1/actions", s.require(cluster.Operator, s.action))
+	mux.HandleFunc("POST /v1/check", s.require(cluster.Viewer, s.action))
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.TLS != nil && len(r.TLS.VerifiedChains) > 0 && r.Method == "GET" && strings.HasPrefix(r.URL.Path, "/v1/peer/") {
+		if r.TLS == nil || len(r.TLS.VerifiedChains) == 0 || len(r.TLS.PeerCertificates) == 0 {
+			http.Error(w, "client certificate required", 403)
+			return
+		}
+		if s.cfg.Kind() == cluster.Entry {
+			s.relay(w, r)
+			return
+		}
+		if r.Method == "GET" && strings.HasPrefix(r.URL.Path, "/v1/peer/") {
 			s.peer(w, r)
 			return
 		}
@@ -73,27 +84,22 @@ func (s *server) routes() http.Handler {
 				http.Error(w, "worker does not serve the control API", 403)
 				return
 			}
-		} else if r.TLS != nil && len(r.TLS.VerifiedChains) > 0 && r.Method == "POST" && strings.HasPrefix(r.URL.Path, "/v1/worker/") {
+		} else if r.Method == "POST" && (strings.HasPrefix(r.URL.Path, "/v1/worker/") || strings.HasPrefix(r.URL.Path, "/v1/entry/")) {
 			ctx, cancel := context.WithTimeout(r.Context(), 8*time.Second)
 			defer cancel()
-			s.workerRequest(w, r.WithContext(ctx))
+			if strings.HasPrefix(r.URL.Path, "/v1/entry/") {
+				s.entryRequest(w, r.WithContext(ctx))
+			} else {
+				s.workerRequest(w, r.WithContext(ctx))
+			}
 			return
 		}
-		if r.TLS != nil && len(r.TLS.VerifiedChains) > 0 && r.Method == "POST" &&
+		if r.Method == "POST" &&
 			((r.URL.Path == "/v1/join" && strings.HasPrefix(r.TLS.PeerCertificates[0].Subject.CommonName, "join-")) ||
 				(r.URL.Path == "/v1/leave" && r.TLS.PeerCertificates[0].Subject.CommonName == "node-"+s.cfg.ID)) {
 			ctx, cancel := context.WithTimeout(r.Context(), 8*time.Second)
 			defer cancel()
 			s.network(w, r.WithContext(ctx))
-			return
-		}
-		if r.TLS == nil || len(r.TLS.VerifiedChains) == 0 || r.TLS.PeerCertificates[0].Subject.CommonName != "operator" {
-			peer := "unauthenticated"
-			if r.TLS != nil && len(r.TLS.VerifiedChains) > 0 {
-				peer = r.TLS.PeerCertificates[0].Subject.CommonName
-			}
-			log.Printf("denied %s %q for %q from %s", r.Method, r.URL.Path, peer, r.RemoteAddr)
-			http.Error(w, "operator identity required", 403)
 			return
 		}
 		timeout := 8 * time.Second
@@ -107,9 +113,9 @@ func (s *server) routes() http.Handler {
 }
 
 func (s *server) status(w http.ResponseWriter, r *http.Request) {
-	v, err := s.db.Read(r.Context())
+	v, err := s.read(r.Context())
 	if err != nil {
-		http.Error(w, err.Error(), 503)
+		readError(w, err)
 		return
 	}
 	st, err := control.Decode(v.State)
@@ -131,7 +137,19 @@ func (s *server) status(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), 500)
 		return
 	}
-	respond(w, api.Status{Gateways: v.Network.Gateways(), Endpoints: v.Network.Endpoints(), Leader: v.Leader, Term: v.Term, Jobs: st.Jobs, Fleet: f, Plan: p})
+	access := v.Network.Nodes[caller(r.Context())].Access
+	if access == cluster.Viewer {
+		// Keep hook presence for the inspector, never send shell text.
+		for _, j := range st.Jobs {
+			c := &j.Spec.Commands
+			for _, script := range []*string{&c.Start, &c.Interrupt, &c.Resume, &c.Finalize, &c.OnFailure} {
+				if *script != "" {
+					*script = "[redacted]"
+				}
+			}
+		}
+	}
+	respond(w, api.Status{Members: v.Network.Nodes, Access: access, Gateways: v.Network.Gateways(), Endpoints: v.Network.Endpoints(), Leader: v.Leader, Term: v.Term, Jobs: st.Jobs, Fleet: f, Plan: p})
 }
 
 func (s *server) action(w http.ResponseWriter, r *http.Request) {
@@ -144,9 +162,9 @@ func (s *server) action(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	for {
-		v, err := s.db.Read(r.Context())
+		v, err := s.read(r.Context())
 		if err != nil {
-			http.Error(w, err.Error(), 503)
+			readError(w, err)
 			return
 		}
 		st, err := control.Decode(v.State)
@@ -228,7 +246,7 @@ func (s *server) action(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		if err != nil {
-			http.Error(w, err.Error(), 503)
+			readError(w, err)
 			return
 		}
 		if a.Node != nil {

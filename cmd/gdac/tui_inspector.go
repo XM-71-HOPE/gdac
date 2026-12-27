@@ -183,6 +183,9 @@ func (s *detailSheet) node(id string) {
 	s.line(teal, id)
 	s.field("State", state)
 	s.field("Role", role)
+	if access := d.members[id].Access; access.Valid() {
+		s.field("Access", access)
+	}
 	s.field("Leader", yes(id == d.view.Leader))
 	s.field("Endpoint", d.view.Endpoints[id])
 	if !online {

@@ -52,6 +52,7 @@ func (s *server) workerRequest(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	var poll workerPoll
 	var invalid invalidReplica
+	var clientID string
 	switch r.URL.Path {
 	case "/v1/worker/poll":
 		if !readJSON(w, r, &poll) {
@@ -59,6 +60,10 @@ func (s *server) workerRequest(w http.ResponseWriter, r *http.Request) {
 		}
 	case "/v1/worker/invalid":
 		if !readJSON(w, r, &invalid) {
+			return
+		}
+	case "/v1/worker/authorize":
+		if !readJSON(w, r, &clientID) {
 			return
 		}
 	case "/v1/worker/view", "/v1/worker/leave":
@@ -83,6 +88,10 @@ func (s *server) workerRequest(w http.ResponseWriter, r *http.Request) {
 		}
 		if p.Phase != cluster.Active {
 			http.Error(w, "inactive worker", 403)
+			return
+		}
+		if r.URL.Path == "/v1/worker/authorize" {
+			respond(w, v.Network.Allows(clientID, cluster.Operator))
 			return
 		}
 		if r.URL.Path == "/v1/worker/leave" {
@@ -134,7 +143,7 @@ func (s *server) workerRequest(w http.ResponseWriter, r *http.Request) {
 					http.Error(w, e.Error(), 500)
 					return
 				}
-				err = s.session.RecordWorker(ctx, v, id, info, data)
+				err = s.session.RecordRemote(ctx, v, id, info, data)
 			}
 			if errors.Is(err, cluster.ErrConflict) {
 				continue

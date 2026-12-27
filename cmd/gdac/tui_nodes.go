@@ -3,6 +3,7 @@ package main
 import (
 	"strings"
 
+	"gdac/internal/cluster"
 	"gdac/internal/config"
 	"gdac/internal/control"
 )
@@ -22,6 +23,9 @@ var nodeOptions = [...]struct{ label, on, off, detail string }{
 }
 
 func (d *dashboard) nodeReadOnly(id string) string {
+	if d.view.Access == cluster.Viewer {
+		return readOnlyNotice
+	}
 	if d.offline != "" {
 		return "Disconnected"
 	}

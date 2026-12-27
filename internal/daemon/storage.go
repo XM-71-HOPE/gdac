@@ -32,7 +32,7 @@ func (s *server) state(ctx context.Context) (*control.State, cluster.View, error
 		}
 		return &reply.State, v, nil
 	}
-	v, err := s.db.Read(ctx)
+	v, err := s.read(ctx)
 	if err != nil {
 		return nil, v, err
 	}
@@ -123,6 +123,22 @@ func (s *server) storageAction(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ctx := r.Context()
+	if a.Kind != "storage" {
+		g, _ := ctx.Value(grantKey{}).(clientGrant)
+		g.level = cluster.Operator
+		ctx = context.WithValue(ctx, grantKey{}, g)
+		v, err := s.read(ctx)
+		if err != nil {
+			readError(w, err)
+			return
+		}
+		if a.Kind == "transfer" {
+			if target, ok := v.Network.Nodes[a.Target]; ok && target.Kind() == cluster.Entry {
+				http.Error(w, "entry nodes cannot receive packages", http.StatusConflict)
+				return
+			}
+		}
+	}
 	if a.Kind == "gc" {
 		rows, err := s.collect(ctx, a.Apply)
 		if err != nil {
@@ -200,7 +216,7 @@ func (s *server) storageAction(w http.ResponseWriter, r *http.Request) {
 			invalid = err.Error()
 		}
 	case "storage":
-		st, _, err := s.state(ctx)
+		st, view, err := s.state(ctx)
 		if err != nil {
 			http.Error(w, err.Error(), 503)
 			return
@@ -220,6 +236,14 @@ func (s *server) storageAction(w http.ResponseWriter, r *http.Request) {
 			for id, t := range st.Catalog.Transfers {
 				if a.Ref != "" && t.Ref != a.Ref || a.Target != "" && a.Target != t.Target && a.Target != t.Source || a.Auto && t.Job == "" {
 					delete(st.Catalog.Transfers, id)
+				}
+			}
+		}
+		if view.Network.Nodes[caller(ctx)].Access == cluster.Viewer {
+			for _, v := range st.Catalog.Versions {
+				for id, r := range v.Replicas {
+					r.Path = ""
+					v.Replicas[id] = r
 				}
 			}
 		}

@@ -46,7 +46,7 @@ start="for i in $(seq 1200); do test -f outputs/end && exit 0; sleep 0.05; done;
 		if k == 2 {
 			args = append(args, "--entry-only")
 		} else {
-			args = append(args, "--virtual", "16GiB")
+			args = append(args, "--role", "compute", "--trust-voter", "--virtual", "16GiB")
 		}
 		t.Log(r.cli(args...))
 		if k == 0 {
@@ -101,15 +101,39 @@ start="echo enrolled"
 		t.Fatal(got)
 	}
 	r.cli("leave", "--dir", r.dir+"/added2/nodes/added2")
-	r.cli("remove", "n0")
+	r.cli("access", "added0", "admin")
+	otherDir := r.dir + "/added0/client"
+	r.cli("--dir", otherDir, "remove", "n0")
+	var err error
+	r.client, err = api.Open(otherDir)
+	if err != nil {
+		t.Fatal(err)
+	}
 	deadline := time.Now().Add(15 * time.Second)
-	for !strings.Contains(r.cli("network"), "n0  compute  removed") {
+	for !strings.Contains(r.cli("--dir", otherDir, "network"), "n0  compute  removed") {
 		if time.Now().After(deadline) {
 			t.Fatal("member not removed")
 		}
 		time.Sleep(200 * time.Millisecond)
 	}
 	r.wait("added0", func(s api.Status) bool { return len(s.Fleet) == 2 })
+	// Authority custody is portable, independent of granting a client Admin.
+	// No private key from the original device follows the administrator.
+	replacement := r.dir + "/added0"
+	next := []string{"--dir", otherDir, "invite", "--id", "newbook", "--host", "127.0.0.1", "--port", fmt.Sprint(ports(t, 1)[0]), "--out", r.dir + "/newbook.invite", "--access", "viewer"}
+	if msg := r.reject(next...); !strings.Contains(msg, "signing authority unavailable") {
+		t.Fatal(msg)
+	}
+	if err := os.Rename(root+"/offline", replacement+"/offline"); err != nil {
+		t.Fatal(err)
+	}
+	r.cli(next...)
+	r.cli("join", "--dir", r.dir+"/newbook", r.dir+"/newbook.invite")
+	r.cli("--dir", r.dir+"/newbook/client", "status")
+	r.cli("revoke", "--dir", replacement, "n0")
+	r.cli("revoke", "--dir", replacement, "added2")
+	r.cli("revoke", "--dir", replacement, "newbook")
+	r.reject("--dir", r.dir+"/newbook/client", "--node", "added0", "status")
 }
 
 func TestManualService(t *testing.T) {

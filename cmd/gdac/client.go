@@ -79,14 +79,14 @@ func initialize(args []string, out io.Writer) error {
 	if v := terminalReport(out); v != nil {
 		v.heading("Initialized " + counted(len(nodes), "node"))
 		v.fields([2]string{"Nodes", filepath.Join(*root, "nodes")}, [2]string{"Client", filepath.Join(*root, "client")})
-		v.line(2, "33", "Keep "+filepath.Join(*root, "offline")+" private.")
+		v.line(2, "33", "Keep offline/ private. Store "+filepath.Join(*root, "recovery.code")+" separately.")
 		if len(nodes) == 1 {
 			v.startHint(filepath.Join(*root, "nodes", nodes[0].ID))
 		}
 		return nil
 	}
 	fmt.Fprintf(out, "Created %d node directories in %s/nodes. Keep %s/offline private.\n", len(nodes), *root, *root)
-	fmt.Fprintf(out, "Client directory: %s/client\n", *root)
+	fmt.Fprintf(out, "Client directory: %s/client\nStore %s/recovery.code separately.\n", *root, *root)
 	return nil
 }
 
@@ -126,6 +126,8 @@ func (o commonOptions) remote(ctx context.Context, args []string, in io.Reader, 
 	switch args[0] {
 	case "help":
 		return showHelp(out, args[1:])
+	case "invite":
+		return o.invite(ctx, args[1:], in, out)
 	case "plan":
 		return o.simulate(ctx, args[1:], in, out)
 	}
@@ -187,6 +189,21 @@ func (o commonOptions) remote(ctx context.Context, args []string, in io.Reader, 
 		return nodePolicy(ctx, c, o, args, out)
 	case "gc", "link", "import", "transfer", "verify", "unlink", "pin", "allow-auto", "storage", "prune":
 		return storage(ctx, c, o.node, args, out, o.json)
+	case "recover":
+		return recoverClient(ctx, c, o, args[1:], in, out)
+	case "access":
+		if len(args) != 3 || !cluster.Access(args[2]).Valid() {
+			return errors.New("usage: gdac access NODE none|viewer|operator|admin")
+		}
+		var nodes map[string]cluster.Participant
+		if err := c.Call(ctx, o.node, "/v1/access", config.ChangeAccess{Node: args[1], Access: cluster.Access(args[2])}, &nodes); err != nil {
+			return err
+		}
+		if o.json {
+			return printJSON(out, nodes[args[1]])
+		}
+		fmt.Fprintf(out, "%s  %s\n", args[1], nodes[args[1]].Access)
+		return nil
 	case "network", "remove":
 		var nodes map[string]cluster.Participant
 		if args[0] == "network" {
@@ -214,7 +231,7 @@ func (o commonOptions) remote(ctx context.Context, args []string, in io.Reader, 
 		for _, id := range slices.Sorted(maps.Keys(nodes)) {
 			p := nodes[id]
 			role := p.Kind()
-			fmt.Fprintf(out, "%s  %s  %s  %s\n", id, role, p.Phase, p.API)
+			fmt.Fprintf(out, "%s  %s  %s  %s  %s\n", id, role, p.Phase, p.Access, p.API)
 		}
 		return nil
 	case "snapshot":

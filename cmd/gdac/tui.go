@@ -202,6 +202,8 @@ func (d *dashboard) switchTab(tab dashboardTab) {
 	}
 }
 
+const readOnlyNotice = "Viewer access is read-only"
+
 func (d *dashboard) input(k rune) (*control.Action, bool) {
 	if k == 3 {
 		return nil, true
@@ -384,6 +386,10 @@ func (d *dashboard) input(k rune) (*control.Action, bool) {
 			d.setText(d.filter)
 			return nil, false
 		}
+		if d.view.Access == cluster.Viewer {
+			d.notice = readOnlyNotice
+			return nil, false
+		}
 		if k == 's' {
 			d.prompt = "Submit TOML or @template"
 			return nil, false
@@ -538,7 +544,9 @@ func tui(c *api.Client, node, home string, out io.Writer, start dashboardTab) er
 			defer stop()
 			u.err = c.Call(short, node, "/v1/status", nil, &u.st)
 			// Older daemons expose roles through the network directory only.
-			if u.err == nil && (!haveRoles || !maps.Equal(known, u.st.Endpoints)) {
+			if u.st.Members != nil {
+				u.members = u.st.Members
+			} else if u.err == nil && (!haveRoles || !maps.Equal(known, u.st.Endpoints)) {
 				var members map[string]cluster.Participant
 				if err := c.Call(short, node, "/v1/network", nil, &members); err == nil {
 					u.members = members
@@ -649,6 +657,12 @@ func tui(c *api.Client, node, home string, out io.Writer, start dashboardTab) er
 			}
 			if quit || !ok {
 				return nil
+			}
+			if a != nil && d.view.Access == cluster.Viewer {
+				// Access may have changed while a confirmation dialog was open.
+				d.notice = readOnlyNotice
+				noticeUntil = time.Now().Add(6 * time.Second)
+				a = nil
 			}
 			if a != nil {
 				d.busy = true

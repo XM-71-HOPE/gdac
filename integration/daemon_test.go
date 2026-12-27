@@ -464,6 +464,7 @@ func TestRevokedNodeAndClientFailoverT13(t *testing.T) {
 			t.Fatal(resp.Status)
 		}
 	}
+	r.cli("access", "n1", "operator")
 	r.stop("n0")
 	r.wait("", func(s api.Status) bool { return len(s.Fleet) == 2 && s.Leader != "" })
 	r.cli("revoke", "--dir", root, "n0")
@@ -472,11 +473,20 @@ func TestRevokedNodeAndClientFailoverT13(t *testing.T) {
 		resp.Body.Close()
 		t.Fatal("revoked client received an HTTP response")
 	}
-	// The default endpoint is down. The same receipt must survive failover.
+	// Both identities of n0 are revoked. Use n1's grant with n0 as its
+	// unreachable first choice to exercise failover without sharing keys.
+	survivor := root + "/nodes/n1/client"
+	if err := local.Write(survivor+"/config.json", options); err != nil {
+		t.Fatal(err)
+	}
+	r.client, err = api.Open(survivor)
+	if err != nil {
+		t.Fatal(err)
+	}
 	file := r.file("tiny.toml", "name='tiny'\n[requires]\nram='1GiB'\n[requires.gpu]\nvram='1GiB'\n[commands]\nstart='true'\n")
 	var id1 string
 	for range 2 {
-		id1 = strings.Fields(r.cli("--request-id", "survivor", "submit", file))[0]
+		id1 = strings.Fields(r.cli("--dir", survivor, "--request-id", "survivor", "submit", file))[0]
 	}
 	r.wait("", func(s api.Status) bool { return len(s.Jobs) == 1 && s.Jobs[id1].Result == control.Succeeded })
 }

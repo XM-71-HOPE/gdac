@@ -14,11 +14,11 @@ func TestSealedCredentialsAndRevocation(t *testing.T) {
 		t.Fatal(err)
 	}
 	m := Machine{ID: "b", Host: "127.0.0.1", Port: 9880}
-	i, a, err := IssueInvitation(root, m, time.Minute, Client{})
+	i, a, err := IssueInvitation(root, "test", m, time.Minute, Client{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := os.Stat(root + "/nodes/b/control/key.pem"); !os.IsNotExist(err) {
+	if _, err := os.Stat(root + "/offline/issued/b/key.pem"); !os.IsNotExist(err) {
 		t.Fatal("issuer retained a node key")
 	}
 	n := Node{Endpoints: map[string]string{"a": "https://127.0.0.1:9870", "b": "https://127.0.0.1:9880"}}
