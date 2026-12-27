@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 
 	"gdac/internal/cluster"
 	"gdac/internal/identity"
@@ -74,6 +75,13 @@ func (m Machine) Address(offset int) string {
 	return net.JoinHostPort(m.Host, strconv.Itoa(m.Port+offset))
 }
 
+func (m Machine) canonicalAddress(offset int) string {
+	if ip := net.ParseIP(m.Host); ip != nil {
+		m.Host = ip.String()
+	}
+	return strings.ToLower(m.Address(offset))
+}
+
 func Bootstrap(dir string, nodes []Machine) error {
 	if len(nodes) == 0 {
 		return errors.New("no nodes specified")
@@ -85,8 +93,8 @@ func Bootstrap(dir string, nodes []Machine) error {
 		if !m.validRole() || (m.Access != "" && !m.Access.Valid()) {
 			return fmt.Errorf("invalid node role on %q", m.ID)
 		}
-		if !identity.ValidName(m.ID) || len(m.ID) > 91 || directory.Nodes[m.ID].API != "" || net.ParseIP(m.Host) == nil || m.Port < 1 || m.Port > 65533 {
-			return fmt.Errorf("invalid node ID, IP address or base port: %q", m.ID)
+		if !identity.ValidName(m.ID) || len(m.ID) > 91 || directory.Nodes[m.ID].API != "" || !cluster.ValidHost(m.Host) || m.Port < 1 || m.Port > 65533 {
+			return fmt.Errorf("invalid node ID, host or base port: %q", m.ID)
 		}
 		if m.Virtual && (m.Hardware.RAM <= 0 || len(m.Hardware.GPUs) == 0 || !m.Kind().Executes()) {
 			return fmt.Errorf("invalid virtual hardware on %s", m.ID)
@@ -102,7 +110,7 @@ func Bootstrap(dir string, nodes []Machine) error {
 			return errors.New("hardware cannot contain job allocations")
 		}
 		for off := range 3 {
-			addr := m.Address(off)
+			addr := m.canonicalAddress(off)
 			if used[addr] {
 				return fmt.Errorf("overlapping endpoints at %s", addr)
 			}
@@ -205,11 +213,16 @@ func archiveCertificates(root, source string, m Machine, receipt []byte) error {
 		planes = append(planes, "control")
 	}
 	for _, plane := range planes {
-		data, err := os.ReadFile(identity.In(filepath.Join(source, plane)).Cert)
+		src, dst := identity.In(filepath.Join(source, plane)).Cert, filepath.Join(archive, plane+".pem")
+		if m.Host == "" && plane != "client" {
+			src += ".pub"
+			dst += ".pub"
+		}
+		data, err := os.ReadFile(src)
 		if err != nil {
 			return err
 		}
-		if err = identity.WriteNew(filepath.Join(archive, plane+".pem"), data); err != nil {
+		if err = identity.WriteNew(dst, data); err != nil {
 			return err
 		}
 	}

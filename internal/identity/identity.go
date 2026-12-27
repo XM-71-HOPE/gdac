@@ -17,6 +17,8 @@ import (
 	"path/filepath"
 	"regexp"
 	"time"
+
+	"gdac/internal/local"
 )
 
 var validName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,95}$`)
@@ -150,9 +152,20 @@ func (a *Authority) IssueFor(dir, name string, lifetime time.Duration, voter boo
 	if err != nil {
 		return files, err
 	}
-	t, err := template(name, lifetime)
+	der, err := a.signLeaf(pub, name, lifetime, voter, hosts...)
 	if err != nil {
 		return files, err
+	}
+	if err := save(dir, files, a.cert.Raw, der, key); err != nil {
+		return files, err
+	}
+	return files, a.initialList(files)
+}
+
+func (a *Authority) signLeaf(pub ed25519.PublicKey, name string, lifetime time.Duration, voter bool, hosts ...string) ([]byte, error) {
+	t, err := template(name, lifetime)
+	if err != nil {
+		return nil, err
 	}
 	if voter {
 		t.Subject.CommonName = ComputeCN
@@ -169,14 +182,45 @@ func (a *Authority) IssueFor(dir, name string, lifetime time.Duration, voter boo
 			t.DNSNames = append(t.DNSNames, host)
 		}
 	}
-	der, err := x509.CreateCertificate(rand.Reader, t, a.cert, pub, a.key)
+	return x509.CreateCertificate(rand.Reader, t, a.cert, pub, a.key)
+}
+
+// PrepareEndpoint creates only the key pair. Keep the private half inside
+// the sealed invitation response and archive only the public half.
+func (a *Authority) PrepareEndpoint(dir string) (Files, error) {
+	f := In(dir)
+	pub, key, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
-		return files, err
+		return f, err
 	}
-	if err := save(dir, files, a.cert.Raw, der, key); err != nil {
-		return files, err
+	if err := save(dir, f, a.cert.Raw, nil, key); err != nil {
+		return f, err
 	}
-	return files, a.initialList(files)
+	return f, WriteNew(f.Cert+".pub", pub)
+}
+
+// BindEndpoint signs the archived public key only after a majority has
+// bound the Host. Reuse a previously archived leaf on a lost response.
+func (a *Authority) BindEndpoint(path, name, host string, voter bool) ([]byte, error) {
+	pub, err := os.ReadFile(path + ".pub")
+	if err != nil || len(pub) != ed25519.PublicKeySize || !ValidName(name) || host == "" {
+		return nil, errors.New("missing or invalid pending endpoint")
+	}
+	if _, err := os.Stat(path); err == nil {
+		leaf, err := certificate(path)
+		if err != nil || !ControlMatches(leaf, name) || leaf.CheckSignatureFrom(a.cert) != nil || leaf.VerifyHostname(host) != nil || !ed25519.PublicKey(pub).Equal(leaf.PublicKey) {
+			return nil, errors.New("existing endpoint certificate mismatch")
+		}
+		return block("CERTIFICATE", leaf.Raw), nil
+	} else if !os.IsNotExist(err) {
+		return nil, err
+	}
+	der, err := a.signLeaf(pub, name, 365*24*time.Hour, voter, host)
+	if err != nil {
+		return nil, err
+	}
+	data := block("CERTIFICATE", der)
+	return data, local.WriteBytes(path, data)
 }
 
 // TLS returns a mutually authenticated config. The caller must additionally

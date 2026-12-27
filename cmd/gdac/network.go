@@ -48,7 +48,7 @@ func (opts *inviteOptions) parse(args []string, out io.Writer) error {
 	f.StringVar(&opts.root, "dir", "", "deployment root containing client credentials")
 	m := &opts.Machine
 	f.StringVar(&m.ID, "id", "", "new node ID")
-	f.StringVar(&m.Host, "host", "", "new node IP address")
+	f.StringVar(&m.Host, "host", "", "legacy: preassign the joining node host")
 	f.IntVar(&m.Port, "port", 9870, "first of three ports")
 	role := f.String("role", "", "node role: entry (default), worker, voter or compute")
 	access := f.String("access", "none", "client access: none, viewer, operator or admin")
@@ -56,12 +56,12 @@ func (opts *inviteOptions) parse(args []string, out io.Writer) error {
 	f.BoolVar(&m.EntryOnly, "entry-only", false, "non-voting API node")
 	f.DurationVar(&opts.Lifetime, "ttl", 30*time.Minute, "time to redeem")
 	virtual := f.String("virtual", "", "simulated GPU capacity")
-	f.StringVar(&opts.dest, "out", "", "new private invitation file")
+	f.StringVar(&opts.dest, "out", "", "new private invitation file (default NODE.invite)")
 	if err := f.Parse(args); err != nil {
 		return err
 	}
-	if opts.dest == "" || f.NArg() != 0 {
-		return errors.New("usage: gdac invite [--dir ROOT] --id NODE --host IP [--role ROLE] --out NEW_FILE")
+	if f.NArg() != 0 {
+		return errors.New("usage: gdac invite [--dir ROOT] --id NODE [--role ROLE] [--out NEW_FILE]")
 	}
 	if m.EntryOnly && *role != "" {
 		return errors.New("choose either --role or --entry-only")
@@ -80,7 +80,10 @@ func (opts *inviteOptions) parse(args []string, out io.Writer) error {
 	if err := virtualGPU(m, *virtual); err != nil {
 		return err
 	}
-	if err := m.ValidateJoin(); err != nil {
+	if opts.dest == "" {
+		opts.dest = m.ID + ".invite"
+	}
+	if err := m.ValidateInvitation(); err != nil {
 		return err
 	}
 	if opts.Lifetime < time.Second || opts.Lifetime > 24*time.Hour {
@@ -133,32 +136,55 @@ func (o commonOptions) invite(ctx context.Context, args []string, in io.Reader, 
 	return nil
 }
 
-func initJoin(dir string) error {
+func initJoin(dir, host string) error {
 	if err := os.Mkdir(dir, 0700); err != nil {
 		return err
 	}
-	return local.Write(filepath.Join(dir, "join.json"), config.Claim{Proof: config.ID()})
+	return local.Write(filepath.Join(dir, "join.json"), config.Claim{Proof: config.ID(), Host: host})
 }
 
 func join(args []string, out io.Writer) error {
 	f := flag.NewFlagSet("join", flag.ContinueOnError)
 	f.SetOutput(out)
 	root := f.String("dir", config.Root(), "new or join-ready local root")
+	host := f.String("my-host", "", "hostname or IP address other nodes use to reach this node")
+	hint := f.String("try-connect", "", "try this host before the addresses in the invitation")
 	if err := f.Parse(args); err != nil {
 		return err
 	}
-	if f.NArg() != 1 || *root == "" {
-		return errors.New("usage: gdac join [--dir ROOT] INVITATION")
+	const usage = "usage: gdac join [--dir ROOT] INVITATION [--my-host HOST] [--try-connect HOST]"
+	if f.NArg() == 0 {
+		return errors.New(usage)
+	}
+	// Allow flags on either side of the invitation file.
+	file := f.Arg(0)
+	if err := f.Parse(f.Args()[1:]); err != nil {
+		return err
+	}
+	if f.NArg() != 0 || *root == "" {
+		return errors.New(usage)
+	}
+	if *hint != "" && !cluster.ValidHost(*hint) {
+		return errors.New("expected a hostname or IP address for --try-connect")
+	}
+	if *host != "" && !cluster.ValidHost(*host) {
+		return errors.New("expected a hostname or IP address for --my-host")
 	}
 	var i config.Invitation
-	if err := local.Read(f.Arg(0), &i); err != nil {
+	if err := local.Read(file, &i); err != nil {
 		return err
 	}
 	if !identity.ValidName(i.ID) || len(i.Key) != 32 || i.Expires <= time.Now().Unix() || i.Seeds.Endpoints[i.Seeds.Default] == "" {
 		return errors.New("invalid or expired invitation")
 	}
+	if !i.NeedsHost && *host != "" {
+		return errors.New("host already specified in invitation, omit --my-host")
+	}
 	if _, err := os.Stat(*root); os.IsNotExist(err) {
-		if err := initJoin(*root); err != nil {
+		if i.NeedsHost && *host == "" {
+			return errors.New("this invitation requires --my-host HOST")
+		}
+		if err := initJoin(*root, *host); err != nil {
 			return err
 		}
 	}
@@ -175,9 +201,25 @@ func join(args []string, out io.Writer) error {
 	if _, err := os.Lstat(filepath.Join(*root, "local.json")); !os.IsNotExist(err) || local.Read(path, &claim) != nil || claim.ID != "" && claim.ID != i.ID || len(claim.Proof) != 32 {
 		return errors.New("refusing to replace an existing deployment, use a new --dir")
 	}
-	claim.ID = i.ID
-	if err := local.Write(path, claim); err != nil {
-		return err
+	// A conflict or connection failure may precede the first successful
+	// claim. Let the voter decide whether the host has already been bound.
+	// Do not replace a saved host until a new one is accepted.
+	savedHost := claim.Host
+	if *host != "" {
+		claim.Host = *host
+	}
+	if i.NeedsHost && !cluster.ValidHost(claim.Host) {
+		return errors.New("this invitation requires --my-host HOST")
+	}
+	if !i.NeedsHost && claim.Host != "" {
+		return errors.New("host already specified in invitation, omit --my-host")
+	}
+	if claim.ID == "" {
+		claim.ID = i.ID
+		if err := local.Write(path, claim); err != nil {
+			return err
+		}
+		savedHost = claim.Host
 	}
 	stage, err := os.MkdirTemp(*root, ".join-*")
 	if err != nil {
@@ -198,11 +240,17 @@ func join(args []string, out io.Writer) error {
 	defer cancel()
 	for {
 		var w config.Welcome
-		if err = c.Call(ctx, "", "/v1/join", claim, &w); err != nil {
+		if err = c.Join(ctx, *hint, claim, &w); err != nil {
 			return fmt.Errorf("join failed, retry with the same local directory: %w", err)
 		}
+		if savedHost != claim.Host {
+			if err = local.Write(path, claim); err != nil {
+				return err
+			}
+			savedHost = claim.Host
+		}
 		if len(w.Sealed) > 0 {
-			if err = i.Materialize(*root, w); err != nil {
+			if err = i.InstallClaim(*root, w, claim.Host); err != nil {
 				return err
 			}
 			if v := terminalReport(out); v != nil {

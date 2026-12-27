@@ -159,7 +159,13 @@ func Serve(ctx context.Context, root string) error {
 }
 
 func (s *server) loop(ctx context.Context, cert *tls.Config) error {
-	listener, err := net.Listen("tcp", s.cfg.Address(0))
+	binding := s.cfg.Machine
+	ip, err := cluster.ListenIP(binding.Host)
+	if err != nil {
+		return err
+	}
+	binding.Host = ip
+	listener, err := net.Listen("tcp", binding.Address(0))
 	if err != nil {
 		return err
 	}

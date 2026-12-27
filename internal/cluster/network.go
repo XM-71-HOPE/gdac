@@ -58,11 +58,19 @@ type Participant struct {
 // Enrollment holds only sealed leaf credentials. The decryption key travels
 // separately, in a short-lived private invitation.
 type Enrollment struct {
-	Issuer      string `json:"issuer,omitempty"`
-	Fingerprint string `json:"fingerprint"`
-	Expires     int64  `json:"expires"`
-	Sealed      []byte `json:"sealed"`
-	Claim       string `json:"claim,omitempty"`
+	// Port is set only for invitations whose Host is bound at redemption.
+	Port          int           `json:"port,omitempty"`
+	EndpointCerts EndpointCerts `json:"endpoint_certs,omitzero"`
+	Issuer        string        `json:"issuer,omitempty"`
+	Fingerprint   string        `json:"fingerprint"`
+	Expires       int64         `json:"expires"`
+	Sealed        []byte        `json:"sealed"`
+	Claim         string        `json:"claim,omitempty"`
+}
+
+type EndpointCerts struct {
+	API     []byte `json:"api,omitempty"`
+	Control []byte `json:"control,omitempty"`
 }
 
 type Network struct {

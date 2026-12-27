@@ -67,7 +67,7 @@ func (c Config) Validate() error {
 		seen[m.ID] = true
 		for _, s := range []string{m.Peer, m.Client} {
 			u, err := url.Parse(s)
-			if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.Port() == "" || u.User != nil || u.Path != "" || u.RawQuery != "" || u.Fragment != "" || seen[s] {
+			if err != nil || u.Scheme != "https" || !ValidHost(u.Hostname()) || u.Port() == "" || u.User != nil || u.Path != "" || u.RawQuery != "" || u.Fragment != "" || seen[s] {
 				return fmt.Errorf("invalid or duplicate HTTPS endpoint for %s", m.ID)
 			}
 			seen[s] = true
@@ -111,9 +111,16 @@ func Open(c Config) (*Store, error) {
 	cfg.InitialCluster = strings.Join(initial, ",")
 	peer, _ := url.Parse(local.Peer)
 	api, _ := url.Parse(local.Client)
-	cfg.ListenPeerUrls = []url.URL{*peer}
+	ip, err := ListenIP(peer.Hostname())
+	if err != nil {
+		return nil, err
+	}
+	if peer.Hostname() != api.Hostname() {
+		return nil, errors.New("local control addresses must use the same host")
+	}
+	cfg.ListenPeerUrls = []url.URL{listenURL(*peer, ip)}
 	cfg.AdvertisePeerUrls = []url.URL{*peer}
-	cfg.ListenClientUrls = []url.URL{*api}
+	cfg.ListenClientUrls = []url.URL{listenURL(*api, ip)}
 	cfg.AdvertiseClientUrls = []url.URL{*api}
 	cfg.ClientTLSInfo = transport.TLSInfo{
 		CertFile: c.Control.Cert, KeyFile: c.Control.Key, TrustedCAFile: c.Control.CA,

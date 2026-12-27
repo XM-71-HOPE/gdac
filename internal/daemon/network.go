@@ -40,7 +40,7 @@ func (s *server) network(w http.ResponseWriter, r *http.Request) {
 		if issue.Machine.Role == "" && !issue.Machine.EntryOnly {
 			issue.Machine.Role = cluster.Entry
 		}
-		if err := issue.Machine.ValidateJoin(); err != nil || issue.Machine.Kind().Votes() != issue.TrustVoter || issue.Lifetime < time.Second || issue.Lifetime > 24*time.Hour || len(issue.RetryKey) != 0 && len(issue.RetryKey) != 32 {
+		if err := issue.Machine.ValidateInvitation(); err != nil || issue.Machine.Kind().Votes() != issue.TrustVoter || issue.Lifetime < time.Second || issue.Lifetime > 24*time.Hour || len(issue.RetryKey) != 0 && len(issue.RetryKey) != 32 {
 			http.Error(w, "invalid invitation or missing explicit trust for voting member", 400)
 			return
 		}
@@ -85,12 +85,8 @@ func (s *server) network(w http.ResponseWriter, r *http.Request) {
 				// Only an active voter co-located with its own deployment
 				// authority can sign. Never accept a path or a sealed bundle
 				// chosen by the client, or send the signing keys to an Admin.
-				root := filepath.Dir(filepath.Dir(s.dir))
-				if filepath.Join(root, "nodes", s.cfg.ID) != s.dir {
-					http.Error(w, "signing authority unavailable", 503)
-					return
-				}
-				if !hasAuthority(root, s.dir) {
+				root := s.signingRoot()
+				if root == "" {
 					http.Error(w, "signing authority unavailable", 503)
 					return
 				}
@@ -108,7 +104,11 @@ func (s *server) network(w http.ResponseWriter, r *http.Request) {
 			err = recoverAccess(n, caller(r.Context()), recovery)
 		case "/v1/join":
 			var welcome *config.Welcome
-			welcome, err = redeem(n, claim, config.Fingerprint(r.TLS.PeerCertificates[0].Raw))
+			welcome, err = redeem(n, claim, config.Fingerprint(r.TLS.PeerCertificates[0].Raw), s.signingRoot)
+			if errors.Is(err, errNoIssuer) {
+				http.Error(w, err.Error(), http.StatusServiceUnavailable)
+				return
+			}
 			if welcome != nil {
 				respond(w, welcome)
 				return
@@ -144,8 +144,11 @@ func (s *server) network(w http.ResponseWriter, r *http.Request) {
 
 func invite(n *cluster.Network, a config.Admission) error {
 	m, t := a.Machine, a.Ticket
-	if err := m.ValidateJoin(); err != nil {
+	if err := m.ValidateInvitation(); err != nil {
 		return err
+	}
+	if (m.Host == "" && t.Port != m.Port) || (m.Host != "" && t.Port != 0) {
+		return errors.New("invalid invitation port binding")
 	}
 	if len(t.Fingerprint) != 64 || len(t.Sealed) == 0 || t.Claim != "" || t.Expires <= time.Now().Unix() {
 		return errors.New("invalid or expired invitation")
@@ -167,7 +170,17 @@ func invite(n *cluster.Network, a config.Admission) error {
 	return nil
 }
 
-func redeem(n *cluster.Network, c config.Claim, fingerprint string) (*config.Welcome, error) {
+var errNoIssuer = errors.New("signing authority unavailable, restore the issuing voter and retry")
+
+func (s *server) signingRoot() string {
+	root := filepath.Dir(filepath.Dir(s.dir))
+	if filepath.Join(root, "nodes", s.cfg.ID) != s.dir || !hasAuthority(root, s.dir) {
+		return ""
+	}
+	return root
+}
+
+func redeem(n *cluster.Network, c config.Claim, fingerprint string, signer func() string) (*config.Welcome, error) {
 	t, ok := n.Tickets[c.ID]
 	if !ok || len(c.Proof) != 32 || t.Expires <= time.Now().Unix() || t.Fingerprint != fingerprint {
 		return nil, errors.New("invalid, expired or consumed invitation")
@@ -177,10 +190,45 @@ func redeem(n *cluster.Network, c config.Claim, fingerprint string) (*config.Wel
 	if t.Claim != "" && t.Claim != proof {
 		return nil, errors.New("invitation already claimed by another installation")
 	}
+	// Legacy invitations already pin their endpoint. A fresh invitation
+	// accepts only the Host. Role, access and port come from the ticket.
+	m := config.Machine{ID: c.ID, Host: c.Host, Role: p.Kind(), Access: p.Access, Port: t.Port}
+	if t.Port != 0 {
+		if err := m.ValidateJoin(); err != nil {
+			return nil, err
+		}
+		if t.Claim != "" && p.API != m.Participant().API {
+			return nil, errors.New("cannot change a claimed host")
+		}
+	} else if c.Host != "" {
+		return nil, errors.New("this invitation already specifies the node host")
+	}
 	switch p.Phase {
 	case cluster.Invited:
 		if id := n.Changing(); id != "" {
 			return nil, fmt.Errorf("membership change in progress for %s", id)
+		}
+		if t.Port != 0 {
+			if t.Claim == "" {
+				if err := m.CheckEndpoints(n.Nodes); err != nil {
+					return nil, err
+				}
+				// Reserve Host and proof together before issuing any SAN.
+				// This node still has no API or voting privileges.
+				t.Claim = proof
+				n.Tickets[c.ID] = t
+				n.Nodes[c.ID] = m.Participant()
+				return nil, nil
+			}
+			root := signer()
+			if root == "" {
+				return nil, errNoIssuer
+			}
+			certs, err := config.BindEndpoints(root, m)
+			if err != nil {
+				return nil, errors.New("cannot sign node endpoints, check the issuing archive")
+			}
+			t.EndpointCerts = certs
 		}
 		t.Claim = proof
 		n.Tickets[c.ID] = t
@@ -195,7 +243,7 @@ func redeem(n *cluster.Network, c config.Claim, fingerprint string) (*config.Wel
 	case cluster.Learner, cluster.Active:
 		endpoints := n.Gateways()
 		endpoints[c.ID] = p.API
-		welcome := &config.Welcome{Sealed: t.Sealed, Endpoints: endpoints}
+		welcome := &config.Welcome{Sealed: t.Sealed, Endpoints: endpoints, EndpointCerts: t.EndpointCerts}
 		if p.Kind().Votes() {
 			welcome.Members = n.Voters()
 		}

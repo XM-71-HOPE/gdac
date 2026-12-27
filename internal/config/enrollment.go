@@ -10,8 +10,10 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"net/url"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"gdac/internal/cluster"
@@ -24,11 +26,12 @@ import (
 // key out of replicated state and the encrypted node keys out of the invite.
 type Leaf struct{ CA, Cert, Key, CRL []byte }
 type Invitation struct {
-	ID      string `json:"id"`
-	Expires int64  `json:"expires"`
-	Auth    Leaf   `json:"auth"`
-	Seeds   Client `json:"seeds"`
-	Key     []byte `json:"key"`
+	NeedsHost bool   `json:"needs_host,omitempty"`
+	ID        string `json:"id"`
+	Expires   int64  `json:"expires"`
+	Auth      Leaf   `json:"auth"`
+	Seeds     Client `json:"seeds"`
+	Key       []byte `json:"key"`
 }
 type InviteRequest struct {
 	Machine    Machine       `json:"machine"`
@@ -42,13 +45,15 @@ type Admission struct {
 	Ticket  cluster.Enrollment `json:"ticket"`
 }
 type Claim struct {
+	Host  string `json:"host,omitempty"`
 	ID    string `json:"id"`
 	Proof string `json:"proof"`
 }
 type Welcome struct {
-	Sealed    []byte            `json:"sealed"`
-	Members   []cluster.Member  `json:"members"`
-	Endpoints map[string]string `json:"endpoints"`
+	EndpointCerts cluster.EndpointCerts `json:"endpoint_certs,omitzero"`
+	Sealed        []byte                `json:"sealed"`
+	Members       []cluster.Member      `json:"members"`
+	Endpoints     map[string]string     `json:"endpoints"`
 }
 type bundle struct {
 	Machine              Machine
@@ -65,15 +70,26 @@ func (m Machine) Participant() cluster.Participant {
 	if access == "" {
 		access = cluster.None
 	}
-	p := cluster.Participant{Access: access, Role: m.Kind(), API: "https://" + m.Address(0), Phase: cluster.Invited}
+	p := cluster.Participant{Access: access, Role: m.Kind(), Phase: cluster.Invited}
+	if m.Host == "" {
+		return p
+	}
+	p.API = "https://" + m.Address(0)
 	if m.Kind().Votes() {
 		p.Compute = &cluster.Member{ID: m.ID, Client: "https://" + m.Address(1), Peer: "https://" + m.Address(2)}
 	}
 	return p
 }
 func (m Machine) ValidateJoin() error {
-	if (m.Access != "" && !m.Access.Valid()) || !identity.ValidName(m.ID) || len(m.ID) > 91 || net.ParseIP(m.Host) == nil || net.ParseIP(m.Host).IsUnspecified() || m.Port < 1 || m.Port > 65533 || len(m.LinkRoots) > 0 || !m.validRole() || !m.Kind().Executes() && m.Virtual || m.Hardware.Allocations != nil {
-		return errors.New("invalid new node ID, IP, role or port")
+	if m.Host == "" {
+		return errors.New("missing --my-host for joining node")
+	}
+	return m.ValidateInvitation()
+}
+
+func (m Machine) ValidateInvitation() error {
+	if (m.Access != "" && !m.Access.Valid()) || !identity.ValidName(m.ID) || len(m.ID) > 91 || m.Host != "" && !cluster.ValidHost(m.Host) || m.Port < 1 || m.Port > 65533 || len(m.LinkRoots) > 0 || !m.validRole() || !m.Kind().Executes() && m.Virtual || m.Hardware.Allocations != nil {
+		return errors.New("invalid new node ID, host, role or port")
 	}
 	return nil
 }
@@ -155,7 +171,7 @@ func IssueInvitation(root, token, issuer string, req InviteRequest, seeds Client
 	m, ttl := req.Machine, req.Lifetime
 	var i Invitation
 	var a Admission
-	if err := m.ValidateJoin(); err != nil {
+	if err := m.ValidateInvitation(); err != nil {
 		return i, a, err
 	}
 	if ttl < time.Second || ttl > 24*time.Hour {
@@ -209,7 +225,7 @@ func IssueInvitation(root, token, issuer string, req InviteRequest, seeds Client
 	if token == "" {
 		return i, a, errors.New("missing issuer network token")
 	}
-	i = Invitation{ID: m.ID, Seeds: seeds, Key: make([]byte, 32), Expires: time.Now().Add(ttl).Unix()}
+	i = Invitation{NeedsHost: m.Host == "", ID: m.ID, Seeds: seeds, Key: make([]byte, 32), Expires: time.Now().Add(ttl).Unix()}
 	rand.Read(i.Key)
 	inviteDir := filepath.Join(stage, "invite")
 	i.Auth, err = issueLeaf(root, inviteDir, "api", "join-"+ID(), "", ttl, false)
@@ -221,7 +237,7 @@ func IssueInvitation(root, token, issuer string, req InviteRequest, seeds Client
 		return i, a, err
 	}
 	b := bundle{Machine: m}
-	b.API, err = issueLeaf(root, filepath.Join(stage, "api"), "api", "node-"+m.ID, m.Host, 365*24*time.Hour, false)
+	b.API, err = endpointLeaf(root, stage, "api", m)
 	if err != nil {
 		return i, a, err
 	}
@@ -231,7 +247,7 @@ func IssueInvitation(root, token, issuer string, req InviteRequest, seeds Client
 	}
 	if m.Kind().Votes() {
 		b.Token = token
-		b.Control, err = issueLeaf(root, filepath.Join(stage, "control"), "control", m.ID, m.Host, 365*24*time.Hour, true)
+		b.Control, err = endpointLeaf(root, stage, "control", m)
 		if err != nil {
 			return i, a, err
 		}
@@ -245,6 +261,9 @@ func IssueInvitation(root, token, issuer string, req InviteRequest, seeds Client
 		return i, a, err
 	}
 	a = Admission{Machine: m, Ticket: cluster.Enrollment{Issuer: issuer, Fingerprint: Fingerprint(auth.Certificates[0].Leaf.Raw), Expires: i.Expires, Sealed: seal.Seal(nil, nil, raw, []byte(m.ID))}}
+	if i.NeedsHost {
+		a.Ticket.Port = m.Port
+	}
 	var receipt []byte
 	if box != nil {
 		payload, err := json.Marshal(invitationReceipt{i, a.Ticket})
@@ -260,6 +279,10 @@ func IssueInvitation(root, token, issuer string, req InviteRequest, seeds Client
 }
 
 func (i Invitation) Materialize(root string, w Welcome) error {
+	return i.InstallClaim(root, w, "")
+}
+
+func (i Invitation) InstallClaim(root string, w Welcome, host string) error {
 	box, err := invitationBox(i.Key)
 	if err != nil {
 		return err
@@ -273,6 +296,25 @@ func (i Invitation) Materialize(root string, w Welcome) error {
 		return err
 	}
 	m := b.Machine
+	if m.Host == "" {
+		if !i.NeedsHost || !cluster.ValidHost(host) {
+			return errors.New("missing or invalid claimed host")
+		}
+		m.Host = host
+		b.API.Cert, b.Control.Cert = w.EndpointCerts.API, w.EndpointCerts.Control
+		if err := b.API.verifyEndpoint("node-"+m.ID, host); err != nil {
+			return err
+		}
+		if m.Kind().Votes() {
+			if err := b.Control.verifyEndpoint(m.ID, host); err != nil {
+				return err
+			}
+		} else if len(b.Control.Cert) != 0 {
+			return errors.New("unexpected control certificate")
+		}
+	} else if i.NeedsHost || host != "" && host != m.Host {
+		return errors.New("host conflicts with invitation")
+	}
 	if err = m.ValidateJoin(); err != nil || m.ID != i.ID || m.Participant().API != w.Endpoints[m.ID] {
 		return errors.New("enrollment identity mismatch")
 	}
@@ -305,14 +347,30 @@ func (i Invitation) Materialize(root string, w Welcome) error {
 }
 
 func (m Machine) CheckEndpoints(nodes map[string]cluster.Participant) error {
+	if m.Host == "" {
+		return nil
+	}
 	for _, p := range nodes {
-		if p.Phase == cluster.Removed {
+		if p.Phase == cluster.Removed || p.API == "" {
 			continue
 		}
-		for off := range 3 {
-			url := "https://" + m.Address(off)
-			if url == p.API || p.Compute != nil && (url == p.Compute.Client || url == p.Compute.Peer) {
-				return fmt.Errorf("endpoint already reserved: %s", url)
+		addresses := []string{p.API}
+		if p.Compute != nil {
+			addresses = append(addresses, p.Compute.Client, p.Compute.Peer)
+		}
+		for _, address := range addresses {
+			u, err := url.Parse(address)
+			if err != nil {
+				return err
+			}
+			host := strings.ToLower(u.Hostname())
+			if ip := net.ParseIP(host); ip != nil {
+				host = ip.String()
+			}
+			for off := range 3 {
+				if m.canonicalAddress(off) == net.JoinHostPort(host, u.Port()) {
+					return fmt.Errorf("endpoint already reserved: %s", address)
+				}
 			}
 		}
 	}

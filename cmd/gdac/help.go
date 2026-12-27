@@ -23,7 +23,7 @@ var helpGroups = []struct {
 	topics []helpTopic
 }{
 	{"Local setup", []helpTopic{
-		{"init [--dir ROOT] [--id NODE] [--host IP] [--port PORT]", "Create a private network", "Use --role compute (default) or voter. Use --virtual 16GiB for a simulated GPU,\n--topology FILE for multiple nodes, or --join to prepare for enrollment only."},
+		{"init [--dir ROOT] [--id NODE] [--my-host HOST] [--port PORT]", "Create a private network", "Choose a reachable hostname or IP with --my-host for a network (default 127.0.0.1).\nUse --role compute (default) or voter. Use --virtual 16GiB for a simulated GPU,\n--topology FILE for multiple nodes, or --join to prepare for enrollment only."},
 		{"start [--dir NODE_DIR]", "Start the local gdacd in the background", nodeDir + "\nThe log is written to daemon.log in that directory.\nFor foreground use, run gdacd --dir NODE_DIR."},
 		{"stop [--dir NODE_DIR]", "Stop the local gdacd without cancelling jobs", nodeDir},
 		{"help [COMMAND]", "Show all commands or help for one command", "Examples: gdac help start, gdac status --help"},
@@ -64,8 +64,8 @@ var helpGroups = []struct {
 		{"node NODE [SETTING VALUE]", "Inspect a node or edit its compute settings", "Settings: sharing on|off, backfill on|off, auto-transfer on|off, labels LIST.\nUse a comma-separated list, or an empty string to clear the labels."},
 		{"access NODE LEVEL", "Set a device's client access (Admin only)", "Levels: none, viewer, operator, admin. This does not change voting rights."},
 		{"recover --out NEW_FILE [--file CODE_FILE]", "Use a recovery code to become an Admin", "Run outside the TUI without --node. Read the current code from a private file or stdin. Save the replacement before submitting. Never pass a code on the command line."},
-		{"invite [--dir ROOT] --id NODE --host IP --out FILE [options]", "Create a private invitation (Admin only)", "Needs an online signing voter. Use the joining node's IP. Options: --port PORT, --ttl 30m, --virtual 16GiB,\n--role entry (default), worker, voter or compute. --entry-only selects entry.\n--access none (default), viewer, operator or admin.\nConfirm trusted voters interactively or with --trust-voter.\nFor compute and voter invitations, the TUI requires --trust-voter and a separate trust confirmation.\nIf delivery fails, retry with the same client and options before expiry.\nUse a new output path if necessary."},
-		{"join [--dir ROOT] INVITATION", "Join a network using an invitation file", "Run gdac start after enrollment."},
+		{"invite [--dir ROOT] --id NODE [--out FILE] [options]", "Create a private invitation (Admin only)", "Defaults to NODE.invite. The joining device supplies its host at redemption.\nKeep the signing voter available until redemption. Options: --port PORT, --ttl 30m, --virtual 16GiB,\n--role entry (default), worker, voter or compute. --entry-only selects entry.\n--access none (default), viewer, operator or admin.\nConfirm trusted voters interactively or with --trust-voter.\nFor compute and voter invitations, the TUI requires --trust-voter and a separate trust confirmation.\nIf delivery fails, retry with the same client and options before expiry.\nUse a new output path if necessary."},
+		{"join [--dir ROOT] INVITATION [--my-host HOST] [--try-connect HOST]", "Join a network using an invitation file", "Set --my-host to a reachable hostname or IP unless already configured.\n--try-connect tries that host first, keeping the invited voter identities and ports.\nRun gdac start after enrollment."},
 		{"leave [--dir NODE_DIR]", "Retire the local node", nodeDir},
 		{"remove NODE", "Retire a member without deleting its files (Admin only)", ""},
 		{"revoke [--dir DEPLOYMENT_DIR] NODE", "Update offline certificate revocation lists", "Run outside the TUI on the signing host. The default root is GDAC_ROOT.\nDistribute revoked.der to nodes and clients, then restart daemons.\nVoter membership is unchanged."},

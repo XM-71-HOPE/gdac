@@ -29,7 +29,8 @@ func initialize(args []string, out io.Writer) error {
 	f.SetOutput(out)
 	role := f.String("role", "", "initial voting node: compute (default) or voter")
 	id := f.String("id", "local", "initial node ID")
-	host := f.String("host", "127.0.0.1", "initial node IP address")
+	host := f.String("my-host", "", "hostname or IP address other nodes use to reach this node")
+	legacy := f.String("host", "", "legacy alias for --my-host")
 	pending := f.Bool("join", false, "initialize for enrollment only")
 	root := f.String("dir", config.Root(), "new deployment directory")
 	topology := f.String("topology", "", "path to a JSON machine list")
@@ -38,14 +39,23 @@ func initialize(args []string, out io.Writer) error {
 	if err := f.Parse(args); err != nil {
 		return err
 	}
-	if *root == "" || f.NArg() != 0 || *topology != "" && (*virtual != "" || *role != "") {
-		return errors.New("usage: gdac init [--dir NEW_DIR] [--role compute|voter] [--virtual 16GiB | --topology FILE | --join]")
+	if *legacy != "" {
+		if *host != "" {
+			return errors.New("choose either --my-host or --host")
+		}
+		*host = *legacy
+	}
+	if *host != "" && !cluster.ValidHost(*host) {
+		return errors.New("expected a hostname or IP address for --my-host")
+	}
+	if *root == "" || f.NArg() != 0 || *topology != "" && (*virtual != "" || *role != "" || *host != "") {
+		return errors.New("usage: gdac init [--dir NEW_DIR] [--my-host HOST] [--role compute|voter] [--virtual 16GiB | --topology FILE | --join]")
 	}
 	if *pending {
-		if *role != "" || *topology != "" || *virtual != "" || *id != "local" || *host != "127.0.0.1" || *port != 9870 {
+		if *role != "" || *topology != "" || *virtual != "" || *id != "local" || *port != 9870 {
 			return errors.New("node settings come from the invitation")
 		}
-		if err := initJoin(*root); err != nil {
+		if err := initJoin(*root, *host); err != nil {
 			return err
 		}
 		fmt.Fprintln(out, "Ready for gdac join in", *root)
@@ -53,6 +63,9 @@ func initialize(args []string, out io.Writer) error {
 	}
 	if *role != "" && !cluster.Role(*role).Votes() {
 		return errors.New("initial node role must be compute or voter")
+	}
+	if *host == "" {
+		*host = "127.0.0.1"
 	}
 	nodes := []config.Machine{{Role: cluster.Role(*role), ID: *id, Host: *host, Port: *port}}
 	if err := virtualGPU(&nodes[0], *virtual); err != nil {

@@ -528,15 +528,27 @@ Recovery cannot replace a lost voting majority or a lost signing authority.
 
 ### Add a node to a running network
 
-For a new network, choose an IP that the other nodes can reach from the
-start. The default `127.0.0.1` supports local tests on separate ports.
-On the first host, use a fresh root and run the following.
+Choose a reachable hostname or IP for each device. GDAC relies on the
+system resolver and your network routes. It does not scan, broadcast,
+provide DNS or traverse NAT. All participating machines need routes to
+the services they use, including direct package transfers. Use a stable
+hostname when DHCP can change an address. Supply a bare host without a
+scheme, brackets, port or path. Set the base port separately with `--port`.
+
+For a single machine, `gdac init` defaults to `127.0.0.1`. For multiple
+hosts, set `--my-host` when creating the network. Replace the example
+names with names resolvable from your machines. On the first host, use
+a fresh root and run the following.
 
 ```sh
-gdac init --id home --host 10.0.0.11
+gdac init --id home --my-host home.lab.example
 gdac start
-gdac invite --id rental --role worker --host 10.0.0.12 --out rental.invite
+gdac invite --id rental --role worker
 ```
+
+This creates a private `rental.invite` file in the current directory.
+Choose another new file with `--out FILE`. The Admin chooses the ID, role,
+access, port and lifetime. The joining device supplies its own address.
 
 `gdac network create` is an alias for `gdac init`. Any Admin can request
 an invitation. Use `gdac invite --dir ROOT ...` for a custom deployment
@@ -544,13 +556,15 @@ root or `gdac --dir CLIENT_DIR invite ...` for a device client. Signing
 requires a live majority and a reachable voting host with the network's
 signing authority available. The API does not return the signing keys.
 With the issuer offline, a majority can still schedule work and change
-access. New invitations must wait for the issuer.
+access. Keep the signing voter reachable through redemption. It signs the endpoint
+certificates after the majority records the joining device's host.
+If the signer is temporarily unavailable, restore it and retry before expiry.
 
 ```sh
 # A laptop for observation. Its default role is entry.
-gdac invite --id book --access viewer --host 10.0.0.13 --out book.invite
+gdac invite --id book --access viewer --out book.invite
 # Only for a host trusted with the whole control plane.
-gdac invite --id nas --role voter --trust-voter --host 10.0.0.14 --out nas.invite
+gdac invite --id nas --role voter --trust-voter --out nas.invite
 ```
 
 For `compute` and `voter`, confirm trust when prompted or pass
@@ -581,12 +595,14 @@ Older v2 signers may reject the retry field.
 On the worker, with a fresh root, run the following.
 
 ```sh
-gdac join rental.invite
+gdac join rental.invite --my-host rental.lab.example
 gdac start
 ```
 
-You can run `gdac init --join` first to create a join-ready directory.
-A plain `gdac init` creates a separate deployment. Join refuses to merge
+Use `gdac init --join --my-host rental.lab.example` to preconfigure an
+empty root instead. In that case, `gdac join rental.invite` suffices.
+The first accepted claim fixes the host. Retries reuse the saved proof
+and host. A plain `gdac init` creates a separate deployment. Join refuses to merge
 deployments or replace existing history. After an interrupted claim, retry
 with the same directory and invitation before expiry. Delete the private
 invitation after enrollment. The new host receives its own credentials.
@@ -596,6 +612,34 @@ Run the following on the administrator host or any device with Viewer access.
 gdac network
 gdac status
 ```
+
+**If the initial addresses are unreachable**, use an alternate route to
+a voting host already named in the invitation. For example, on the joining
+device, try the following instead of the first join command.
+
+```sh
+gdac join rental.invite --my-host rental.lab.example --try-connect 10.0.0.11
+```
+
+This tries the supplied host first using the invitation's ports, original
+TLS names and voter IDs. When unavailable it tries the recorded addresses.
+An explicit denial stops the request. The hint is temporary. Normal service
+still requires the published addresses to work.
+
+GDAC keeps hostnames in membership and certificates. At startup, the local
+host must resolve to an address the machine can bind. The daemon listens on
+one resolved address. After its local IP changes, fix name resolution and
+restart that daemon manually. Other devices resolve the name on new
+connections. Voting peers also check the connection source against the
+peer certificate. If a majority cannot reconnect, restore reachability of
+the original names or IPs. Do not initialize a replacement network over
+existing state. Changing the registered host itself is not supported yet.
+
+Upgrade all voting daemons before issuing hostless invitations and use
+an updated CLI for redemption. Existing v2 directories and pre-addressed
+invitations still work. The legacy `init --host` alias and `invite --host`
+option remain available. With a pre-addressed invitation omit `--my-host`
+at join time.
 
 A `compute` or `voter` joins as a learner and votes after promotion.
 Finish one membership change before starting the next. The CLI remembers
@@ -652,7 +696,7 @@ copy of the first voter's Admin identity. Other devices default to
 `none`, or set `"access":"viewer"` in the topology. Use
 `gdac --dir ./deployment/client status` on the initial Admin host.
 Protect the original tree and keep `offline/` detached when no invitations
-are needed. To sign invitations, use the layout described below.
+need issuing or redeeming. To sign invitations, use the layout described below.
 Set `"role":"worker"`, `"role":"voter"` or `"role":"entry"` per host as
 needed. A topology needs at least one voting member. Older lists with
 `"entry_only":true` still work. Later additions can use invitations.

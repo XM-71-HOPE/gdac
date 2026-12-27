@@ -25,6 +25,31 @@ Use `go test -v ./internal/cluster` for the loopback cluster test. It creates
 temporary certificates and storage, with no permanent services or ports.
 `go test -short ./...` skips network integration tests.
 
+## Hostnames and enrollment
+
+Run `go test ./integration -run 'TestHostnameEnrollmentT76|TestVoterIPChangeT77' -count=1`.
+Both scenarios passed on Linux with temporary roots, loopback addresses
+and real CLI, daemon and embedded etcd processes.
+
+- T76 starts a simulated compute node, enrolls an Entry and two more
+  voters with `--my-host localhost`, then restarts all four. It verifies
+  the original name in the endpoint certificates and membership, the
+  default invitation filename, a failed hint followed by fallback, relay
+  access, revocation and a corrected Worker address after a collision.
+  Focused tests in `./internal/api` and `./internal/daemon` check that
+  an alternate dial target preserves TLS checks, a denial ends the
+  attempt and interrupted signing reuses the archived certificate.
+- T77 starts three voting-only daemons. Bubblewrap gives the test binaries
+  a private hosts file. After shutdown all three names move from
+  `127.0.0.2–4` to `127.0.0.12–14`. The test checks the new API listeners,
+  quorum and an access change committed before shutdown. Both versions
+  include the loopback source address for etcd peer certificate checks.
+  No host DNS files were edited.
+
+These tests simulate renumbering across a manual restart. Live DHCP,
+public networks, multi-interface routing and automatic listener rebinding
+were not tested. The current daemon binds one resolved IP at startup.
+
 ## Device access and trusted voting hosts
 
 T71–75 use real local daemons, mTLS, a temporary deployment and simulated
@@ -46,8 +71,8 @@ A reachable voter is needed for initial relay discovery. Later CLI processes
 can use the active Entry addresses saved in the client directory with
 `--node`. T72 simulates an unreachable direct voter by changing only the
 test client's dial port. The real voter and the relay stay online.
-Issuing invitations requires the network's signing authority on an active
-voting host.
+Issuing invitations and completing claims without a preassigned host
+require the network's signing authority on an active voting host.
 Recovery and access changes need a majority and no signing key.
 Revocation lists still require distribution and manual daemon restarts.
 
