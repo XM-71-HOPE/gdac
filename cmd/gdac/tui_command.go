@@ -211,8 +211,6 @@ func (d *dashboard) commandInput(k rune) {
 			}
 			if err == nil && len(rest) > 0 {
 				if err := standaloneOnly(rest); err != nil {
-					// Drop even malformed recovery arguments before history,
-					// result headers, or the editable previous command see them.
 					*b = commandBar{index: len(d.historyLines), hint: err.Error()}
 					return
 				}

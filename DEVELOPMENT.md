@@ -202,7 +202,7 @@ deterministic Go fixtures.
 | T65–68 | Actual daemon crash and reload, two-voter loss of quorum, direct executor tests for unused and delivered grants, and live protected cleanup. |
 | T69 | `TestClosedAtFinalizeT54T60` and `TestClosedAtCancelT03` advance a virtual clock across failure handling, release, reload and request replay. `TestLegacyClosedAtUnknown` verifies that an old result stays undated. `TestSubmitPauseResumeFinalize` reads `closed_at` through `/v1/status` before and after a real daemon restart on loopback with a virtual GPU. |
 | T70 | `TestDescribeJob` and `TestDescribeRejectsInvalidOrClosedEdits` check edits, clearing, replay and unchanged scheduler input. `TestWorkerViewRedaction` checks worker visibility. `TestSubmitPauseResumeFinalize` updates a running job, checks the snapshot, pauses, resumes, closes and restarts the daemon, then searches the preserved description and checks that further edits fail. |
-| T71–72 | `TestRoleTopologyAndLegacyDefaults`, `TestDeviceAccessT71T72`, `TestViewerDashboardT72`, `TestWorkerReadAccessT72` and `TestTwoVotersT19T65` cover credential separation, role checks, direct and relayed denials and the membership revision fence. `TestAccessChangedInDashboardT72` distinguishes a disconnect from explicit denial. `TestStandaloneCommandsStayOutOfDashboard` and `TestVoterInvitationConfirmation` cover history and voting trust prompts. |
+| T71–72 | `TestRoleTopologyAndLegacyDefaults`, `TestDeviceAccessT71T72`, `TestViewerDashboardT72`, `TestWorkerReadAccessT72` and `TestTwoVotersT19T65` cover credential separation, role checks, direct and relayed denials and the membership revision fence. `TestAccessChangedInDashboardT72` distinguishes a disconnect from explicit denial. `TestDashboardCommandHistory`, `TestRevocationStaysOutOfDashboard` and `TestVoterInvitationConfirmation` cover command recall, revocation and voting trust prompts. |
 | T73 | `TestRecoveryRotationT73` tests concurrent redemption, persistence, a second rotation and replay rejection. |
 | T74 | `TestLiveEnrollment` exercises a manual transfer of signing authority after a membership change. `TestRevocationListsT13` verifies service, client and voting certificate revocation. |
 | T75 | `TestInvitationDeliveryT75` checks output preflight, the state after a lost reply, recovery across a signer restart, and rejection after redemption and removal. `TestInvitationReceiptBinding` verifies administrator, key and lifetime checks on both sides of registration. `TestPendingInvitationFileT75` checks exclusive retry access and rejects hard links and symlinks. |
@@ -261,8 +261,9 @@ job submission and output retrieval. It starts a second client directly in
 Overview and checks the 38×32 → 96×24 → 38×32 resize sequence and terminal
 restoration. This uses a PTY, without a physical phone or GPU.
 
-An enrolled second client checks the recovery command history guard with
-a placeholder and the voting invitation warning before cancelling the prompt.
+An enrolled second client verifies that the dashboard rejects `recover`
+but lets the user recall the command with Up. The test uses a placeholder
+and also checks the voting invitation warning before cancelling the prompt.
 The test opens a priority prompt as Operator, downgrades that device to
 Viewer before confirmation, withdraws access, then restores Operator. It
 checks the denial banner, the return of controls in the same TUI session

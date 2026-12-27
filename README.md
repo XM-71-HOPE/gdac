@@ -352,9 +352,10 @@ Supply their own `--dir` when working with a different deployment. Commands
 that cancel jobs, stop services, retire nodes or apply cleanup require
 confirmation. Nested `tui` and `plan -` are unavailable.
 
-Run `gdac recover` and `gdac revoke` in a separate shell. The dashboard
-rejects both commands before saving command history. Help stays available.
-Never paste a recovery code into the command bar. Revocation uses the
+Run `gdac recover` and `gdac revoke` in a separate shell. Help stays
+available in the dashboard. The command bar keeps up to 50 entries in
+memory for this session, including failed commands such as `:recover`.
+Use a private file or stdin for the recovery code. Revocation uses the
 signing host's local deployment root, which may belong to a different
 network from the dashboard.
 

@@ -33,15 +33,9 @@ func run(args []string, in io.Reader, out io.Writer) error {
 }
 
 // The dashboard can be connected to a different network than GDAC_ROOT.
-// Keep signing-host operations and recovery input outside its command bar.
+// Keep signing-host operations outside its command bar.
 func standaloneOnly(args []string) error {
-	if len(args) == 0 || len(args) == 2 && helpFlag(args[1]) {
-		return nil
-	}
-	switch args[0] {
-	case "recover":
-		return errors.New("use gdac recover outside the TUI, with a private file or stdin")
-	case "revoke":
+	if len(args) > 0 && args[0] == "revoke" && !(len(args) == 2 && helpFlag(args[1])) {
 		return errors.New("use gdac revoke --dir ROOT NODE on the signing host outside the TUI")
 	}
 	return nil

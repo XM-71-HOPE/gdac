@@ -153,13 +153,28 @@ func TestCommandOverlay(t *testing.T) {
 	}
 }
 
-func TestStandaloneCommandsStayOutOfDashboard(t *testing.T) {
+func TestDashboardCommandHistory(t *testing.T) {
+	for _, input := range []string{"recover PLACEHOLDER", "gdac --json recover --file PLACEHOLDER", "unknown-command"} {
+		d := dashboardFixture()
+		typeKeys(&d, ":"+input+"\r")
+		if !d.command.running || !slices.Equal(d.historyLines, []string{input}) {
+			t.Fatal("command did not follow normal history rules", input)
+		}
+		d.openCommand()
+		d.input(keyUp)
+		if string(d.command.text) != input {
+			t.Fatal("failed to recall", input)
+		}
+	}
 	d := dashboardFixture()
-	typeKeys(&d, ":--unknown recover PLACEHOLDER\r")
+	typeKeys(&d, ":--unknown status\r")
 	if d.command.running || len(d.historyLines) > 0 {
 		t.Fatal("invalid global flags bypassed history checks")
 	}
-	for _, input := range []string{"recover PLACEHOLDER", "gdac --json recover --file PLACEHOLDER", "--dir other revoke box", "revoke --dir other box", "revoke box"} {
+}
+
+func TestRevocationStaysOutOfDashboard(t *testing.T) {
+	for _, input := range []string{"--dir other revoke box", "revoke --dir other box", "revoke box"} {
 		d := dashboardFixture()
 		d.historyLines = []string{"status"}
 		typeKeys(&d, ":"+input+"\r")

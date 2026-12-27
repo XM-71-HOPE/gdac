@@ -423,10 +423,11 @@ path.write_text(text)
                      stdin=slave, stdout=slave, stderr=slave, env=env) as dashboard:
             expect(master, b"Scheduler  local")
             os.write(master, b":recover PLACEHOLDER\r")
-            expect(master, b"outside the TUI")
-            # With empty history, Up should recall nothing. Help must
-            # therefore run as a new command, without the rejected text.
-            os.write(master, b"\x1b[Ahelp recover\r")
+            expect(master, b"usage: gdac recover")
+            # Rejected commands are still available in this session.
+            os.write(master, b":\x1b[A")
+            expect(master, ":recover PLACEHOLDER▏".encode())
+            os.write(master, b"\x15help recover\r")
             expect(master, b"Never pass a code")
             os.write(master, b":invite --id lab --role voter --host 127.0.0.1 --out x\r")
             expect(master, b"--trust-voter required")
