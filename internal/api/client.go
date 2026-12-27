@@ -45,6 +45,8 @@ type Client struct {
 	nextGateway atomic.Uint64
 	cache       string
 	known       atomic.Pointer[map[string]string]
+	relayCache  string
+	relays      atomic.Pointer[map[string]string]
 	cfg         config.Client
 	keys        identity.Files
 }
@@ -62,6 +64,11 @@ func Open(dir string) (*Client, error) {
 	if err := local.Read(c.cache, &cached); err == nil && len(cached) > 0 {
 		c.known.Store(&cached)
 	}
+	c.relayCache = dir + "/relays.json"
+	var relays map[string]string
+	if local.Read(c.relayCache, &relays) == nil {
+		c.relays.Store(&relays)
+	}
 	return c, nil
 }
 
@@ -76,16 +83,33 @@ func (c *Client) endpoints() map[string]string {
 // client trust root and the exact requested node identity.
 func (c *Client) remember(out any) {
 	var endpoints map[string]string
+	var members map[string]cluster.Participant
 	switch v := out.(type) {
 	case *Status:
 		endpoints = v.Gateways
+		members = v.Members
 	case *map[string]cluster.Participant:
 		endpoints = cluster.Network{Nodes: *v}.Gateways()
+		members = *v
 	}
 	if len(endpoints) > 0 && !maps.Equal(endpoints, c.endpoints()) {
 		copy := maps.Clone(endpoints)
 		c.known.Store(&copy)
 		_ = local.Write(c.cache, copy)
+	}
+	// Entries are only transport hints for explicit --node requests. Never
+	// mix them into the voter set used for failover or the inner TLS peer.
+	if members != nil && c.relayCache != "" {
+		entries := make(map[string]string)
+		for id, p := range members {
+			if p.Phase == cluster.Active && p.Kind() == cluster.Entry {
+				entries[id] = p.API
+			}
+		}
+		if old := c.relays.Load(); old == nil || !maps.Equal(*old, entries) {
+			c.relays.Store(&entries)
+			_ = local.Write(c.relayCache, entries)
+		}
 	}
 }
 
@@ -134,10 +158,14 @@ func (c *Client) Call(ctx context.Context, node, path string, in, out any) error
 }
 
 var errUnavailable = errors.New("endpoint unavailable")
+var ErrForbidden = errors.New("403 Forbidden")
 
 func (c *Client) call(ctx context.Context, node, path string, in, out any) error {
 	addr := c.endpoints()[node]
 	if addr == "" && node != "" && node != c.cfg.Default {
+		if cached := c.relays.Load(); cached != nil && (*cached)[node] != "" {
+			return c.relay(ctx, node, (*cached)[node], path, in, out)
+		}
 		var nodes map[string]cluster.Participant
 		if err := c.Call(ctx, "", "/v1/network", nil, &nodes); err != nil {
 			return err
@@ -199,6 +227,9 @@ func (c *Client) request(ctx context.Context, node, addr, path string, in, out a
 		b, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
 		if resp.StatusCode == 503 {
 			return fmt.Errorf("%w: %s", errUnavailable, bytes.TrimSpace(b))
+		}
+		if resp.StatusCode == http.StatusForbidden {
+			return fmt.Errorf("%w: %s", ErrForbidden, bytes.TrimSpace(b))
 		}
 		return fmt.Errorf("%s: %s", resp.Status, bytes.TrimSpace(b))
 	}

@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"gdac/internal/cluster"
 	"gdac/internal/domain"
 	"github.com/rivo/uniseg"
 )
@@ -329,8 +330,12 @@ func (d *dashboard) heading(width, index, total int) []string {
 		}
 		status := " Leader  " + d.view.Leader
 		style := dim
-		if d.offline != "" {
+		if d.offline == accessDenied {
+			style, status = coral, " "+accessDenied
+		} else if d.offline != "" {
 			style, status = coral, " Disconnected · "+d.offline
+		} else if d.view.Access == cluster.Viewer {
+			status = " Viewer · Leader " + d.view.Leader
 		}
 		tabs += strings.Repeat(" ", spaces)
 		return []string{tabs, d.paint(style, cell(status, width))}
@@ -364,18 +369,26 @@ func (d *dashboard) heading(width, index, total int) []string {
 	}
 	info := "  Scheduler  " + cell(leader, min(24, width-34)) + "  Term " + cell(fmt.Sprint(d.view.Term), 7)
 	if width >= 64 {
-		info += "  Refresh 1s"
+		if d.view.Access == cluster.Viewer {
+			info += "  Viewer"
+		} else {
+			info += "  Refresh 1s"
+		}
 	} else {
 		info += "  1s"
 	}
 	style := dim
-	if d.offline != "" {
+	if d.offline == accessDenied {
+		style, info = coral, "  Access denied · ask an Admin for Viewer access"
+	} else if d.offline != "" {
 		style, info = coral, "  Disconnected · last snapshot    "+d.offline
 	}
 	if d.tab == overviewTab && width >= 93 {
 		size := min(49, width-slots)
 		status := "Scheduler  " + cell(leader, size-30) + "  Term " + cell(fmt.Sprint(d.view.Term), 7) + "   1s"
-		if d.offline != "" {
+		if d.offline == accessDenied {
+			status = accessDenied
+		} else if d.offline != "" {
 			status = "Disconnected · last snapshot"
 		}
 		return []string{header + strings.Repeat(" ", width-slots-size) + d.paint(style, cell(status, size))}
@@ -492,10 +505,14 @@ func (d *dashboard) listRows(width, height int) []string {
 				row = d.listRow(ids[i+d.top], left, width)
 			case i == 0:
 				empty := "  No jobs yet. Press n to create one."
-				if d.tab == nodesTab {
+				if d.view.Access == cluster.None {
+					empty = "  Access denied"
+				} else if d.tab == nodesTab {
 					empty = "  No nodes available."
 				} else if d.filter != "" || d.query != (jobQuery{}) {
 					empty = "  No match. f filters  / search"
+				} else if d.view.Access == cluster.Viewer && len(d.view.Jobs) == 0 {
+					empty = "  No jobs yet."
 				} else if len(d.view.Jobs) != 0 {
 					empty = "  No open jobs. a all"
 				}
@@ -560,8 +577,18 @@ func (d *dashboard) listRows(width, height int) []string {
 	if width < narrowWidth {
 		line(dim, " jk move l info  q quit"+d.commandKey(width, 23))
 		switch {
+		case d.view.Access == cluster.None:
+			line(amber, " "+accessDenied)
 		case d.details:
-			line("", " Enter actions  h back")
+			if d.view.Access == cluster.Viewer {
+				line("", " J/K scroll  h back")
+			} else {
+				line("", " Enter actions  h back")
+			}
+		case d.view.Access == cluster.Viewer && d.tab == jobsTab:
+			line("", " f filter / find "+switchScope)
+		case d.view.Access == cluster.Viewer:
+			line("", " Enter settings 1 jobs")
 		case d.tab == nodesTab:
 			line("", " Enter actions  1 jobs")
 		default:
@@ -584,16 +611,22 @@ func (d *dashboard) listRows(width, height int) []string {
 	}
 	line(dim, help+d.commandKey(width, uniseg.StringWidth(help)))
 	switch {
+	case d.view.Access == cluster.None:
+		line(amber, "  "+accessDenied)
 	case d.details:
 		mode := "v JSON"
 		if d.raw {
 			mode = "v summary"
 		}
 		controls := "  J/K scroll  PgUp/Dn page  " + cell(mode, 11) + "h close"
-		if width >= 62 {
+		if width >= 62 && d.view.Access != cluster.Viewer {
 			controls += "  Enter actions"
 		}
 		line("", controls)
+	case d.view.Access == cluster.Viewer && d.tab == jobsTab:
+		line("", "  Read-only  f filters  "+cell(switchScope, 8)+"/ search")
+	case d.view.Access == cluster.Viewer:
+		line("", "  Read-only  Enter settings  l details")
 	case d.tab == nodesTab:
 		line("", "  Enter actions  l or → inspect node")
 	default:

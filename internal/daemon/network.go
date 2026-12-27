@@ -40,7 +40,7 @@ func (s *server) network(w http.ResponseWriter, r *http.Request) {
 		if issue.Machine.Role == "" && !issue.Machine.EntryOnly {
 			issue.Machine.Role = cluster.Entry
 		}
-		if err := issue.Machine.ValidateJoin(); err != nil || issue.Machine.Kind().Votes() != issue.TrustVoter || issue.Lifetime < time.Second || issue.Lifetime > 24*time.Hour {
+		if err := issue.Machine.ValidateJoin(); err != nil || issue.Machine.Kind().Votes() != issue.TrustVoter || issue.Lifetime < time.Second || issue.Lifetime > 24*time.Hour || len(issue.RetryKey) != 0 && len(issue.RetryKey) != 32 {
 			http.Error(w, "invalid invitation or missing explicit trust for voting member", 400)
 			return
 		}
@@ -70,11 +70,15 @@ func (s *server) network(w http.ResponseWriter, r *http.Request) {
 			return
 		case "/v1/invite":
 			if ticket.ID == "" {
-				if _, exists := n.Nodes[issue.Machine.ID]; exists {
-					http.Error(w, "node ID already reserved", 409)
-					return
-				}
-				if err = issue.Machine.CheckEndpoints(n.Nodes); err != nil {
+				id, issuer := issue.Machine.ID, caller(r.Context())
+				p, exists := n.Nodes[id]
+				if exists {
+					t := n.Tickets[id]
+					if p.Phase != cluster.Invited || t.Issuer != issuer || t.Claim != "" || t.Expires <= time.Now().Unix() || len(issue.RetryKey) == 0 {
+						http.Error(w, "node ID already reserved", 409)
+						return
+					}
+				} else if err = issue.Machine.CheckEndpoints(n.Nodes); err != nil {
 					http.Error(w, err.Error(), 409)
 					return
 				}
@@ -91,12 +95,11 @@ func (s *server) network(w http.ResponseWriter, r *http.Request) {
 					return
 				}
 				seeds := config.Client{Default: s.cfg.ID, Endpoints: n.Gateways()}
-				ticket, admission, err = config.IssueInvitation(root, s.cfg.Token, issue.Machine, issue.Lifetime, seeds)
+				ticket, admission, err = config.IssueInvitation(root, s.cfg.Token, issuer, issue, seeds, exists)
 				if err != nil {
-					http.Error(w, "could not issue invitation, check issuer archive and node ID", 409)
+					http.Error(w, "could not issue invitation, check node ID, original options and issuer archive", 409)
 					return
 				}
-				admission.Ticket.Issuer = caller(r.Context())
 			}
 			err = invite(n, admission)
 		case "/v1/access":

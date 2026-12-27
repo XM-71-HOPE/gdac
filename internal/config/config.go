@@ -167,7 +167,7 @@ func Bootstrap(dir string, nodes []Machine) error {
 		if _, err := api.Issue(filepath.Join(root, "api"), "node-"+m.ID, m.Host); err != nil {
 			return err
 		}
-		if err := archiveCertificates(dir, root, m); err != nil {
+		if err := archiveCertificates(dir, root, m, nil); err != nil {
 			return err
 		}
 		if err := local.Write(filepath.Join(root, "config.json"), node); err != nil {
@@ -189,15 +189,17 @@ func (n Node) Cluster(dir string) cluster.Config {
 
 // Keep every public leaf with the signing authority so it can move to
 // another voter without taking any device private keys or execution state.
-func archiveCertificates(root, source string, m Machine) error {
+func archiveCertificates(root, source string, m Machine, receipt []byte) error {
 	dir := filepath.Join(root, "offline", "issued")
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		return err
 	}
-	archive := filepath.Join(dir, m.ID)
-	if err := os.Mkdir(archive, 0700); err != nil {
-		return fmt.Errorf("reserve node identity: %w", err)
+	// A crash while saving individual leaves must not reserve a partial ID.
+	archive, err := os.MkdirTemp(dir, ".issuing-")
+	if err != nil {
+		return err
 	}
+	defer os.RemoveAll(archive)
 	planes := []string{"api", "client"}
 	if m.Kind().Votes() {
 		planes = append(planes, "control")
@@ -213,6 +215,17 @@ func archiveCertificates(root, source string, m Machine) error {
 	}
 	if err := local.Write(filepath.Join(archive, "role.json"), m.Kind()); err != nil {
 		return err
+	}
+	if len(receipt) != 0 {
+		if err := identity.WriteNew(filepath.Join(archive, "receipt"), receipt); err != nil {
+			return err
+		}
+	}
+	if err := local.SyncDir(archive); err != nil {
+		return err
+	}
+	if err := unix.Renameat2(unix.AT_FDCWD, archive, unix.AT_FDCWD, filepath.Join(dir, m.ID), unix.RENAME_NOREPLACE); err != nil {
+		return fmt.Errorf("reserve node identity: %w", err)
 	}
 	return local.SyncDir(dir)
 }

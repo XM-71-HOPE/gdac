@@ -123,6 +123,11 @@ func (o commonOptions) remote(ctx context.Context, args []string, in io.Reader, 
 	if len(args) == 2 && helpFlag(args[1]) {
 		return showHelp(out, args[:1])
 	}
+	if o.fromTUI {
+		if err := standaloneOnly(args); err != nil {
+			return err
+		}
+	}
 	switch args[0] {
 	case "help":
 		return showHelp(out, args[1:])
@@ -503,7 +508,11 @@ func (o commonOptions) inspect(ctx context.Context, args []string, out io.Writer
 	case verb == "status" && o.json:
 		return printJSON(out, st)
 	default:
-		if err = c.Call(ctx, o.node, "/v1/network", nil, &d.members); err != nil {
+		d.members = st.Members
+		if d.members == nil {
+			err = c.Call(ctx, o.node, "/v1/network", nil, &d.members)
+		}
+		if err != nil {
 			return err
 		}
 		switch verb {

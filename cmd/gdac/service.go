@@ -46,6 +46,9 @@ func service(args []string, out io.Writer) error {
 	if err := local.Read(filepath.Join(*dir, "config.json"), &n); err != nil {
 		return err
 	}
+	if n.Version != config.Version {
+		return errors.New("incompatible node credentials: keep the old network isolated, drain it with the old tools, then re-enroll in a fresh network")
+	}
 	if pid, err := local.DaemonPID(*dir); err != nil {
 		return err
 	} else if pid != 0 {
@@ -92,7 +95,7 @@ func service(args []string, out io.Writer) error {
 				if v := terminalReport(out); v != nil {
 					v.heading(fmt.Sprintf("Started gdacd (PID %d)", owner))
 					v.line(2, "", "Log  "+path)
-					v.hint(`use "gdac network" on an operator host to check membership`)
+					v.hint(`use "gdac network" with Viewer access or higher to check membership`)
 					return nil
 				}
 				fmt.Fprintf(out, "Started gdacd (PID %d). Log: %s\n", owner, clean(path))

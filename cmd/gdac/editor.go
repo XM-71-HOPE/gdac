@@ -15,6 +15,7 @@ import (
 	"strings"
 
 	"gdac/internal/api"
+	"gdac/internal/cluster"
 	"gdac/internal/control"
 	"gdac/internal/domain"
 	"gdac/internal/packages"
@@ -205,6 +206,15 @@ func editorCommand(args []string) bool {
 
 type jobLookup func(string) (*control.Job, error)
 
+// Read-only status responses contain display placeholders for commands.
+// Do not turn them into runnable scripts, even in a local template.
+func editableJob(st api.Status, ref string) (*control.Job, error) {
+	if st.Access == cluster.Viewer || st.Access == cluster.None {
+		return nil, errors.New("operator access required to edit or copy a job")
+	}
+	return control.ResolveJob(st.Jobs, ref)
+}
+
 func draftSource(home, source string) ([]byte, error) {
 	if strings.HasPrefix(source, "@") {
 		return jobFile(home, source)
@@ -292,7 +302,7 @@ func (o commonOptions) author(ctx context.Context, args []string, in io.Reader, 
 		if err := c.Call(ctx, o.node, "/v1/status", nil, &st); err != nil {
 			return nil, err
 		}
-		return control.ResolveJob(st.Jobs, ref)
+		return editableJob(st, ref)
 	}
 	if !editorCommand(args) {
 		return templateCommand(o.dir, args, o.json, out, lookup)

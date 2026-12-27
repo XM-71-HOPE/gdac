@@ -152,3 +152,77 @@ func TestCommandOverlay(t *testing.T) {
 		}
 	}
 }
+
+func TestStandaloneCommandsStayOutOfDashboard(t *testing.T) {
+	d := dashboardFixture()
+	typeKeys(&d, ":--unknown recover PLACEHOLDER\r")
+	if d.command.running || len(d.historyLines) > 0 {
+		t.Fatal("invalid global flags bypassed history checks")
+	}
+	for _, input := range []string{"recover PLACEHOLDER", "gdac --json recover --file PLACEHOLDER", "--dir other revoke box", "revoke --dir other box", "revoke box"} {
+		d := dashboardFixture()
+		d.historyLines = []string{"status"}
+		typeKeys(&d, ":"+input+"\r")
+		b := d.command
+		if b.running || b.pending != nil || b.confirm != "" || len(b.text) != 0 || !strings.Contains(b.hint, "outside the TUI") || len(d.historyLines) != 1 {
+			t.Fatalf("unexpected result for %q: %+v", input, b)
+		}
+		d.input(keyUp)
+		if string(b.text) != "status" {
+			t.Fatal("saved a standalone command")
+		}
+		args, err := commandArgs(input)
+		if err != nil {
+			t.Fatal(err)
+		}
+		res := dashboardCommand(context.Background(), t.TempDir(), "", args, 80)
+		if !res.failed || !strings.Contains(res.output, "outside the TUI") {
+			t.Fatal(res)
+		}
+	}
+	for _, line := range []string{"recover --help", "--dir other revoke -h", "help recover"} {
+		d := dashboardFixture()
+		typeKeys(&d, ":"+line+"\r")
+		if !d.command.running || d.command.confirm != "" {
+			t.Fatal(line)
+		}
+	}
+}
+
+func TestVoterInvitationConfirmation(t *testing.T) {
+	longID := strings.Repeat("a", 90) + "b"
+	d := dashboardFixture()
+	typeKeys(&d, ":invite --id "+longID+" --host 127.0.0.1 --role voter --trust-voter --out x\r")
+	rows := checkedRows(t, &d, 24, 12)
+	if !strings.Contains(strings.ReplaceAll(strings.Join(rows, ""), " ", ""), longID) {
+		t.Fatal("clipped voter ID", rows)
+	}
+	for _, role := range []string{"compute", "voter"} {
+		line := ":--node desk invite --id box --host 127.0.0.1 --out test.invite --role=" + role
+		d := dashboardFixture()
+		typeKeys(&d, line+"\r")
+		if d.command.running || d.command.confirm != "" || !strings.Contains(d.command.hint, "--trust-voter") {
+			t.Fatal(d.command)
+		}
+		typeKeys(&d, " --trust-voter\r")
+		if d.command.confirm != "trust" || d.command.running {
+			t.Fatal(d.command)
+		}
+		for _, w := range []int{24, 38, 90} {
+			screen := strings.Join(checkedRows(t, &d, w, 16), "\n")
+			for _, text := range []string{"Full network control", "Voter: box", "Type trust"} {
+				if !strings.Contains(screen, text) {
+					t.Fatal(screen)
+				}
+			}
+		}
+		typeKeys(&d, "yes\r")
+		if d.command.running {
+			t.Fatal("accepted generic confirmation")
+		}
+		typeKeys(&d, "trust\r")
+		if !d.command.running || !slices.Contains(d.command.pending, "--trust-voter") {
+			t.Fatal(d.command)
+		}
+	}
+}

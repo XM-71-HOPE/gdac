@@ -411,7 +411,45 @@ path.write_text(text)
         assert json.loads(cli("--json", "job", "retry-cli"))["spec"]["description"] == "Second draft\nseed 42 训练"
         assert 'priority = 17' in cli("template", "show", "training")
         assert len(json.loads(cli("--json", "status"))["jobs"]) == 5
-        print("Passed PTY, editor handoff, job descriptions, template submission, dry run, private venv and output verification")
+        # A second device keeps the same open dashboard as its access changes.
+        invite = work / "observer.invite"
+        cli("invite", "--id", "observer", "--host", "127.0.0.1", "--port",
+            str(free_ports()), "--access", "operator", "--out", invite)
+        cli("join", "--dir", work / "observer", invite)
+        fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 24, 120, 0, 0))
+        while select.select([master], [], [], 0)[0]:
+            os.read(master, 8192)
+        with process([BIN / "gdac", "--dir", work / "observer/client", "tui"],
+                     stdin=slave, stdout=slave, stderr=slave, env=env) as dashboard:
+            expect(master, b"Scheduler  local")
+            os.write(master, b":recover PLACEHOLDER\r")
+            expect(master, b"outside the TUI")
+            # With empty history, Up should recall nothing. Help must
+            # therefore run as a new command, without the rejected text.
+            os.write(master, b"\x1b[Ahelp recover\r")
+            expect(master, b"Never pass a code")
+            os.write(master, b":invite --id lab --role voter --host 127.0.0.1 --out x\r")
+            expect(master, b"--trust-voter required")
+            os.write(master, b" --trust-voter\r")
+            expect(master, b"Full network control")
+            os.write(master, b"\x1b")
+            expect(master, b"+ priority")
+            initial = json.loads(cli("--json", "job", "waiting"))["priority"]
+            os.write(master, b"+123")
+            expect(master, b"Enter save")
+            cli("access", "observer", "viewer")
+            expect(master, b"Viewer")
+            os.write(master, b"\r")
+            expect(master, b"Viewer access is read-only")
+            cli("access", "observer", "none")
+            expect(master, b"Access denied")
+            cli("access", "observer", "operator")
+            expect(master, b"+ priority")
+            assert json.loads(cli("--json", "job", "waiting"))["priority"] == initial
+            os.write(master, b"q")
+            assert dashboard.wait(timeout=5) == 0
+            assert termios.tcgetattr(slave) == before
+        print("Passed PTY, editor handoff, job descriptions, templates, dry run, private venv, outputs and live access changes")
 
 
 if __name__ == "__main__":

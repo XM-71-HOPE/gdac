@@ -27,8 +27,8 @@ temporary certificates and storage, with no permanent services or ports.
 
 ## Device access and trusted voting hosts
 
-T71–74 use real local daemons, mTLS, a temporary deployment and simulated
-GPU budgets. Run `go test ./integration -run 'TestDeviceAccess|TestWorkerReadAccess|TestRecoveryRotation|TestLiveEnrollment' -count=1`.
+T71–75 use real local daemons, mTLS, a temporary deployment and simulated
+GPU budgets. Run `go test ./integration -run 'TestDeviceAccess|TestWorkerReadAccess|TestRecoveryRotation|TestLiveEnrollment|TestInvitationDelivery' -count=1`.
 Tests distinguish service credentials from client access, cover default
 Entry enrollment, denials via direct and relayed requests, live promotions
 and demotions, cancelled invitations, worker reads and concurrent redemption
@@ -42,7 +42,10 @@ No physical GPU or production network was used for access tests.
 Credential format v2 requires a new network. There is no in-place migration
 of previously trusted entries. Direct control requests go to voters.
 A relay tunnels a second TLS connection to a voter chosen by the client.
-The CLI currently needs a reachable voter for initial relay discovery.
+A reachable voter is needed for initial relay discovery. Later CLI processes
+can use the active Entry addresses saved in the client directory with
+`--node`. T72 simulates an unreachable direct voter by changing only the
+test client's dial port. The real voter and the relay stay online.
 Issuing invitations requires the network's signing authority on an active
 voting host.
 Recovery and access changes need a majority and no signing key.
@@ -199,9 +202,10 @@ deterministic Go fixtures.
 | T65–68 | Actual daemon crash and reload, two-voter loss of quorum, direct executor tests for unused and delivered grants, and live protected cleanup. |
 | T69 | `TestClosedAtFinalizeT54T60` and `TestClosedAtCancelT03` advance a virtual clock across failure handling, release, reload and request replay. `TestLegacyClosedAtUnknown` verifies that an old result stays undated. `TestSubmitPauseResumeFinalize` reads `closed_at` through `/v1/status` before and after a real daemon restart on loopback with a virtual GPU. |
 | T70 | `TestDescribeJob` and `TestDescribeRejectsInvalidOrClosedEdits` check edits, clearing, replay and unchanged scheduler input. `TestWorkerViewRedaction` checks worker visibility. `TestSubmitPauseResumeFinalize` updates a running job, checks the snapshot, pauses, resumes, closes and restarts the daemon, then searches the preserved description and checks that further edits fail. |
-| T71–72 | `TestRoleTopologyAndLegacyDefaults`, `TestDeviceAccessT71T72`, `TestViewerDashboardT72`, `TestWorkerReadAccessT72` and `TestTwoVotersT19T65` cover credential separation, role checks, direct and relayed denials and the membership revision fence. |
+| T71–72 | `TestRoleTopologyAndLegacyDefaults`, `TestDeviceAccessT71T72`, `TestViewerDashboardT72`, `TestWorkerReadAccessT72` and `TestTwoVotersT19T65` cover credential separation, role checks, direct and relayed denials and the membership revision fence. `TestAccessChangedInDashboardT72` distinguishes a disconnect from explicit denial. `TestStandaloneCommandsStayOutOfDashboard` and `TestVoterInvitationConfirmation` cover history and voting trust prompts. |
 | T73 | `TestRecoveryRotationT73` tests concurrent redemption, persistence, a second rotation and replay rejection. |
 | T74 | `TestLiveEnrollment` exercises a manual transfer of signing authority after a membership change. `TestRevocationListsT13` verifies service, client and voting certificate revocation. |
+| T75 | `TestInvitationDeliveryT75` checks output preflight, the state after a lost reply, recovery across a signer restart, and rejection after redemption and removal. `TestInvitationReceiptBinding` verifies administrator, key and lifetime checks on both sides of registration. `TestPendingInvitationFileT75` checks exclusive retry access and rejects hard links and symlinks. |
 
 Additional regression tests cover self-displacing `when` conditions, a
 displacement earlier in the same scheduling round, status at 100% while a
@@ -256,6 +260,13 @@ the template creates no instance. It exercises both inspectors, JSON views,
 job submission and output retrieval. It starts a second client directly in
 Overview and checks the 38×32 → 96×24 → 38×32 resize sequence and terminal
 restoration. This uses a PTY, without a physical phone or GPU.
+
+An enrolled second client checks the recovery command history guard with
+a placeholder and the voting invitation warning before cancelling the prompt.
+The test opens a priority prompt as Operator, downgrades that device to
+Viewer before confirmation, withdraws access, then restores Operator. It
+checks the denial banner, the return of controls in the same TUI session
+and the unchanged job priority.
 
 The PTY test reads output through Job actions on a closed job. A second
 job exceeds the simulated GPU budget and stays queued. The test edits its

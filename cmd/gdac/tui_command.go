@@ -96,7 +96,7 @@ func commandConfirmation(args []string) string {
 		if len(rest) == 3 && rest[1] == "remove" {
 			return "yes"
 		}
-	case "leave", "stop", "revoke", "access", "invite":
+	case "leave", "stop", "access", "invite":
 		return "yes"
 	case "gc", "prune":
 		if slices.Contains(rest, "--apply") {
@@ -155,6 +155,7 @@ type commandBar struct {
 	draft           string
 	hint            string
 	confirm         string
+	voter           string
 	answer          lineEditor
 	pending         []string
 	running, hidden bool
@@ -200,6 +201,37 @@ func (d *dashboard) commandInput(k rune) {
 			return
 		}
 		if b.confirm == "" {
+			var opts commonOptions
+			rest, err := opts.parseFlags(args, io.Discard)
+			if err != nil && !errors.Is(err, flag.ErrHelp) {
+				// An invalid global flag can hide the command from the
+				// checks below. Leave it editable without recording it.
+				b.hint = err.Error()
+				return
+			}
+			if err == nil && len(rest) > 0 {
+				if err := standaloneOnly(rest); err != nil {
+					// Drop even malformed recovery arguments before history,
+					// result headers, or the editable previous command see them.
+					*b = commandBar{index: len(d.historyLines), hint: err.Error()}
+					return
+				}
+				if rest[0] == "invite" && !(len(rest) == 2 && helpFlag(rest[1])) {
+					var invite inviteOptions
+					if err := invite.parse(rest[1:], io.Discard); err != nil {
+						b.hint = err.Error()
+						return
+					}
+					if invite.Machine.Kind().Votes() {
+						if !invite.TrustVoter {
+							b.hint = "--trust-voter required for full network control"
+							return
+						}
+						b.voter, b.confirm, b.hint = invite.Machine.ID, "trust", ""
+						return
+					}
+				}
+			}
 			b.confirm = commandConfirmation(args)
 			if b.confirm != "" {
 				return
@@ -216,7 +248,7 @@ func (d *dashboard) commandInput(k rune) {
 			}
 		}
 		b.index = len(d.historyLines)
-		b.confirm, b.hint, b.answer = "", "", lineEditor{}
+		b.confirm, b.hint, b.voter, b.answer = "", "", "", lineEditor{}
 		if editorCommand(args) && !(len(args) == 2 && helpFlag(args[1])) {
 			if err := d.openEditor(args...); err != nil {
 				b.hint = err.Error()
@@ -300,6 +332,15 @@ func (d *dashboard) drawCommand(lines []string, width int) {
 	case b.hint != "":
 		hint, style = " "+b.hint, amber
 	case b.confirm != "":
+		if b.voter != "" {
+			// Even on a phone, two long IDs with the same prefix must
+			// be distinguishable before granting voting rights.
+			target := commandRows(" Voter: "+b.voter, width)
+			lines[row-len(target)] = d.paint(amber, cell(" Full network control", width))
+			for i, part := range target {
+				lines[row-len(target)+1+i] = d.paint(bright, part)
+			}
+		}
 		prompt := " Type " + b.confirm + " > "
 		lines[row+1] = d.paint(amber, prompt+b.answer.visible(width-len(prompt)))
 		return

@@ -1,8 +1,10 @@
 package integration
 
 import (
+	"crypto/rand"
 	"fmt"
 	"os"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -60,6 +62,38 @@ func TestDeviceAccessT71T72(t *testing.T) {
 		denied(via, "/v1/access", config.ChangeAccess{Node: "book", Access: cluster.Admin})
 		denied(via, "/v1/remove", "n0")
 	}
+	// A new CLI process should reach the entry even after direct voter
+	// connectivity is lost. Only the test client's dial port is changed.
+	// The relay still connects to the real voter and validates its identity.
+	unreachable := func() {
+		if err := local.Write(dir+"/client/endpoints.json", map[string]string{"n0": "https://127.0.0.1:0"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	view := []string{"--dir", dir + "/client", "--node", "book"}
+	unreachable()
+	if msg := r.reject(append(view, "node", "n0", "sharing", "off")...); !strings.Contains(msg, "403") {
+		t.Fatal("lost voting-side access check", msg)
+	}
+	unreachable()
+	if msg := r.cli(append(view, "node", "book")...); !strings.Contains(msg, "Access") || !strings.Contains(msg, "viewer") {
+		t.Fatal(msg)
+	}
+	unreachable()
+	if msg := r.cli("--json", "--dir", dir+"/client", "--node", "book", "node", "book"); !strings.Contains(msg, `"access": "viewer"`) {
+		t.Fatal(msg)
+	}
+	unreachable()
+	if msg := r.cli(append(view, "network")...); !strings.Contains(msg, "book  entry  active  viewer") {
+		t.Fatal(msg)
+	}
+	unreachable()
+	if msg := r.reject(append(view, "access", "book", "operator")...); !strings.Contains(msg, "403") {
+		t.Fatal(msg)
+	}
+	if err := local.Write(dir+"/client/endpoints.json", map[string]string{}); err != nil {
+		t.Fatal(err)
+	}
 	denied("", "/v1/invite", config.InviteRequest{})
 	denied("", "/v1/storage", api.StorageAction{Kind: "gc", Apply: true})
 	denied("", "/v1/logs/test?offset=0", nil)
@@ -93,6 +127,12 @@ func TestDeviceAccessT71T72(t *testing.T) {
 	var viewer api.Status
 	if err := c.Call(ctx, "", "/v1/status", nil, &viewer); err != nil || viewer.Jobs[id] == nil || viewer.Jobs[id].Spec.Commands.Start != "[redacted]" {
 		t.Fatal("viewer received job command or lost visibility", err)
+	}
+	if msg := r.reject(append(view, "template", "save", id, "copy")...); !strings.Contains(msg, "operator access required") {
+		t.Fatal(msg)
+	}
+	if _, err := os.Stat(dir + "/client/templates/copy.toml"); !os.IsNotExist(err) {
+		t.Fatal("saved a template with redacted commands")
 	}
 	denied("", "/v1/actions", control.Action{Kind: "cancel", Job: id})
 	denied("", "/v1/access", config.ChangeAccess{Node: "book", Access: cluster.Admin})
@@ -177,5 +217,57 @@ func TestWorkerReadAccessT72(t *testing.T) {
 	req := config.InviteRequest{Machine: config.Machine{ID: "other", Host: "127.0.0.1", Role: cluster.Compute, Port: 9870}, Lifetime: time.Hour}
 	if err = r.client.Call(t.Context(), "", "/v1/invite", req, new(config.Invitation)); err == nil || !strings.Contains(err.Error(), "400") {
 		t.Fatal("missing trust flag accepted", err)
+	}
+}
+
+func TestInvitationDeliveryT75(t *testing.T) {
+	r := newRig(t, 1)
+	ps := ports(t, 2)
+	args := func(id string, port int, file string) []string {
+		return []string{"invite", "--id", id, "--host", "127.0.0.1", "--port", fmt.Sprint(port), "--out", r.dir + "/" + file}
+	}
+	r.reject(args("badpath", ps[0], "missing/book.invite")...)
+	r.file("already", "original")
+	r.reject(args("badpath", ps[0], "already")...)
+	if got := r.cli("network"); strings.Contains(got, "badpath") {
+		t.Fatal("unwritable output reserved an ID", got)
+	}
+	if data, err := os.ReadFile(r.dir + "/already"); err != nil || string(data) != "original" {
+		t.Fatal("replaced an existing output")
+	}
+	r.cli(args("badpath", ps[0], "new.invite")...)
+
+	// Simulate losing the response after registration. The admin has only
+	// the durable local retry key and the original command arguments.
+	key := make([]byte, 32)
+	rand.Read(key)
+	path := r.file("deployment/client/.invite-retry.pending", string(key))
+	req := config.InviteRequest{Machine: config.Machine{ID: "retry", Host: "127.0.0.1", Port: ps[1], Role: cluster.Entry, Access: cluster.None}, Lifetime: 30 * time.Minute, RetryKey: key}
+	var first config.Invitation
+	if err := r.client.Call(t.Context(), "", "/v1/invite", req, &first); err != nil {
+		t.Fatal(err)
+	}
+	r.reject(append(args("retry", ps[1], "wrong.invite"), "--access", "admin")...)
+	if _, err := os.Stat(r.dir + "/wrong.invite"); !os.IsNotExist(err) {
+		t.Fatal("retained failed output")
+	}
+	r.stop("n0")
+	r.start("n0")
+	r.wait("n0", func(s api.Status) bool { return s.Leader == "n0" })
+	r.cli(args("retry", ps[1], "retry.invite")...)
+	var restored config.Invitation
+	if err := local.Read(r.dir+"/retry.invite", &restored); err != nil || !reflect.DeepEqual(first, restored) {
+		t.Fatal("did not restore the same invitation", err)
+	}
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Fatal("retry key retained")
+	}
+	r.cli("join", "--dir", r.dir+"/retry", r.dir+"/retry.invite")
+	if err := r.client.Call(t.Context(), "", "/v1/invite", req, new(config.Invitation)); err == nil {
+		t.Fatal("recovered a claimed invitation")
+	}
+	r.cli("remove", "retry")
+	if err := r.client.Call(t.Context(), "", "/v1/invite", req, new(config.Invitation)); err == nil {
+		t.Fatal("recovered a removed identity")
 	}
 }

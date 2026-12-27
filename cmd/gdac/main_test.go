@@ -67,3 +67,54 @@ func TestTemplates(t *testing.T) {
 		t.Fatal(err, string(data))
 	}
 }
+
+func TestStartWithLegacyCredentials(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(dir+"/config.json", []byte("{\"version\":1}"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	var b bytes.Buffer
+	if err := service([]string{"start", "--dir", dir}, &b); err == nil || !strings.Contains(err.Error(), "incompatible node credentials") {
+		t.Fatal("missing migration diagnostic", err)
+	}
+}
+
+func TestPendingInvitationFileT75(t *testing.T) {
+	dir := t.TempDir()
+	f, key, err := pendingInvite(dir, "book")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	if g, _, err := pendingInvite(dir, "book"); err == nil {
+		g.Close()
+		t.Fatal("concurrent invitation accepted")
+	}
+	if err := f.Close(); err != nil {
+		t.Fatal(err)
+	}
+	g, again, err := pendingInvite(dir, "book")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer g.Close()
+	if len(key) != 32 || !bytes.Equal(key, again) {
+		t.Fatal("retry lost its key")
+	}
+	victim := dir + "/unrelated"
+	if err := os.WriteFile(victim, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	for id, link := range map[string]func(string, string) error{"hard": os.Link, "soft": os.Symlink} {
+		if err := link(victim, dir+"/.invite-"+id+".pending"); err != nil {
+			t.Fatal(err)
+		}
+		if other, _, err := pendingInvite(dir, id); err == nil {
+			other.Close()
+			t.Fatal("accepted alias", id)
+		}
+	}
+	if info, err := os.Stat(victim); err != nil || info.Size() != 0 {
+		t.Fatal("modified unrelated file")
+	}
+}

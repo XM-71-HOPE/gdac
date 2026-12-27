@@ -203,6 +203,31 @@ func (d *dashboard) switchTab(tab dashboardTab) {
 }
 
 const readOnlyNotice = "Viewer access is read-only"
+const accessDenied = "Access denied"
+
+func (d *dashboard) writeRestriction() string {
+	switch d.view.Access {
+	case cluster.Viewer:
+		return readOnlyNotice
+	case cluster.None:
+		return accessDenied
+	}
+	return ""
+}
+
+func (d *dashboard) failedRefresh(err error) {
+	d.dispatch = nil
+	d.offline = err.Error()
+	if errors.Is(err, api.ErrForbidden) {
+		// A definitive denial isn't a transient disconnect. Drop the
+		// privileged snapshot and stop offering controls for stale jobs.
+		d.offline = accessDenied
+		d.view = api.Status{Access: cluster.None}
+		d.members, d.history, d.menu = nil, nil, nil
+		d.prompt, d.notice, d.target = "", "", ""
+		d.details, d.raw = false, false
+	}
+}
 
 func (d *dashboard) input(k rune) (*control.Action, bool) {
 	if k == 3 {
@@ -238,6 +263,10 @@ func (d *dashboard) input(k rune) (*control.Action, bool) {
 		case '\n', '\r':
 			prompt, value := d.prompt, string(d.text)
 			d.prompt = ""
+			if reason := d.writeRestriction(); prompt != "Filter" && reason != "" {
+				d.notice = reason
+				return nil, false
+			}
 			a := &control.Action{Job: d.target, RequestID: config.ID()}
 			switch prompt {
 			case "Filter":
@@ -316,6 +345,10 @@ func (d *dashboard) input(k rune) (*control.Action, bool) {
 		}
 	}
 	if d.tab == jobsTab && k == 'n' {
+		if reason := d.writeRestriction(); reason != "" {
+			d.notice = reason
+			return nil, false
+		}
 		if err := d.openEditor("new"); err != nil {
 			d.notice = err.Error()
 		}
@@ -386,8 +419,8 @@ func (d *dashboard) input(k rune) (*control.Action, bool) {
 			d.setText(d.filter)
 			return nil, false
 		}
-		if d.view.Access == cluster.Viewer {
-			d.notice = readOnlyNotice
+		if reason := d.writeRestriction(); reason != "" {
+			d.notice = reason
 			return nil, false
 		}
 		if k == 's' {
@@ -620,14 +653,16 @@ func tui(c *api.Client, node, home string, out io.Writer, start dashboardTab) er
 		case u := <-views:
 			polling = false
 			if u.err != nil {
-				d.offline = u.err.Error()
-				d.dispatch = nil
+				d.failedRefresh(u.err)
 			} else {
 				if u.members != nil || !maps.Equal(d.view.Endpoints, u.st.Endpoints) {
 					d.members = u.members
 				}
 				d.recordSamples(u.st)
 				d.view = u.st
+				if d.currentLog() != nil && d.writeRestriction() != "" {
+					d.menu = nil
+				}
 				d.observeDispatch(time.Now())
 				d.offline = ""
 			}
@@ -658,9 +693,9 @@ func tui(c *api.Client, node, home string, out io.Writer, start dashboardTab) er
 			if quit || !ok {
 				return nil
 			}
-			if a != nil && d.view.Access == cluster.Viewer {
+			if reason := d.writeRestriction(); a != nil && reason != "" {
 				// Access may have changed while a confirmation dialog was open.
-				d.notice = readOnlyNotice
+				d.notice = reason
 				noticeUntil = time.Now().Add(6 * time.Second)
 				a = nil
 			}

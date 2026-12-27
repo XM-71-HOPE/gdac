@@ -6,7 +6,6 @@ import (
 	"io"
 	"strings"
 
-	"gdac/internal/cluster"
 	"gdac/internal/config"
 	"gdac/internal/control"
 	"golang.org/x/term"
@@ -25,7 +24,7 @@ type draftView struct {
 
 func (d *dashboard) openEditor(args ...string) error {
 	b, err := openDraft(d.home, args, func(ref string) (*control.Job, error) {
-		return control.ResolveJob(d.view.Jobs, ref)
+		return editableJob(d.view, ref)
 	})
 	if err != nil {
 		return err
@@ -135,8 +134,8 @@ func (d *dashboard) draftInput(k rune) *control.Action {
 			return nil
 		}
 		b.top = 0
-		if d.view.Access == cluster.Viewer {
-			b.problem = readOnlyNotice
+		if reason := d.writeRestriction(); reason != "" {
+			b.problem = reason
 			return nil
 		}
 		if d.busy || d.offline != "" {
@@ -237,7 +236,12 @@ func (d *dashboard) drawDraft(lines []string, width int) {
 		}
 		rows = append(rows, rule)
 		keys := "e edit"
-		if b.invalid == nil && b.descriptionID != "" {
+		if d.writeRestriction() != "" && b.invalid == nil {
+			keys += "  read-only"
+			if b.descriptionID == "" && inner >= 29 {
+				keys += "  t template"
+			}
+		} else if b.invalid == nil && b.descriptionID != "" {
 			keys += "  s save"
 		} else if b.invalid == nil {
 			if b.target == "" {

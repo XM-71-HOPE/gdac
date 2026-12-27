@@ -34,6 +34,7 @@ type InviteRequest struct {
 	Machine    Machine       `json:"machine"`
 	Lifetime   time.Duration `json:"lifetime"`
 	TrustVoter bool          `json:"trust_voter"`
+	RetryKey   []byte        `json:"retry_key,omitempty"`
 }
 
 type Admission struct {
@@ -131,20 +132,27 @@ func (l Leaf) Install(dir string) error {
 	_, err := f.TLS()
 	return err
 }
-func (i Invitation) box() (cipher.AEAD, error) {
-	if len(i.Key) != 32 {
+func invitationBox(key []byte) (cipher.AEAD, error) {
+	if len(key) != 32 {
 		return nil, errors.New("invalid invitation key")
 	}
-	block, err := aes.NewCipher(i.Key)
+	block, err := aes.NewCipher(key)
 	if err != nil {
 		return nil, err
 	}
 	return cipher.NewGCMWithRandomNonce(block)
 }
 
-// IssueInvitation signs locally. Store public certificates for future CRLs.
-// The staging directory is private and never distributed to a daemon.
-func IssueInvitation(root, token string, m Machine, ttl time.Duration, seeds Client) (Invitation, Admission, error) {
+// A client keeps an independent random retry key until it has durably
+// written the invitation. The portable signing archive only holds ciphertext.
+// Bind retries to the same administrator, machine settings and original TTL.
+type invitationReceipt struct {
+	Invitation Invitation
+	Ticket     cluster.Enrollment
+}
+
+func IssueInvitation(root, token, issuer string, req InviteRequest, seeds Client, existing bool) (Invitation, Admission, error) {
+	m, ttl := req.Machine, req.Lifetime
 	var i Invitation
 	var a Admission
 	if err := m.ValidateJoin(); err != nil {
@@ -160,6 +168,38 @@ func IssueInvitation(root, token string, m Machine, ttl time.Duration, seeds Cli
 	defer lock.Close()
 	if err := unix.Flock(int(lock.Fd()), unix.LOCK_EX); err != nil {
 		return i, a, err
+	}
+	var box cipher.AEAD
+	var binding []byte
+	if len(req.RetryKey) > 0 {
+		box, err = invitationBox(req.RetryKey)
+		if err != nil {
+			return i, a, err
+		}
+		req.RetryKey = nil
+		binding, err = json.Marshal(struct {
+			Issuer  string
+			Request InviteRequest
+		}{issuer, req})
+		if err != nil {
+			return i, a, err
+		}
+	}
+	archive := filepath.Join(root, "offline", "issued", m.ID)
+	if _, err := os.Lstat(archive); existing || !os.IsNotExist(err) {
+		if box == nil {
+			return i, a, errors.New("node ID already reserved")
+		}
+		data, err := os.ReadFile(filepath.Join(archive, "receipt"))
+		if err != nil {
+			return i, a, errors.New("no recoverable invitation")
+		}
+		raw, err := box.Open(nil, nil, data, binding)
+		var saved invitationReceipt
+		if err != nil || json.Unmarshal(raw, &saved) != nil || saved.Ticket.Expires <= time.Now().Unix() {
+			return i, a, errors.New("invitation does not match or has expired")
+		}
+		return saved.Invitation, Admission{Machine: m, Ticket: saved.Ticket}, nil
 	}
 	stage, err := os.MkdirTemp(filepath.Join(root, "offline"), ".issuer-*")
 	if err != nil {
@@ -200,19 +240,27 @@ func IssueInvitation(root, token string, m Machine, ttl time.Duration, seeds Cli
 	if err != nil {
 		return i, a, err
 	}
-	box, err := i.box()
+	seal, err := invitationBox(i.Key)
 	if err != nil {
 		return i, a, err
 	}
-	a = Admission{Machine: m, Ticket: cluster.Enrollment{Fingerprint: Fingerprint(auth.Certificates[0].Leaf.Raw), Expires: i.Expires, Sealed: box.Seal(nil, nil, raw, []byte(m.ID))}}
-	if err = archiveCertificates(root, stage, m); err != nil {
+	a = Admission{Machine: m, Ticket: cluster.Enrollment{Issuer: issuer, Fingerprint: Fingerprint(auth.Certificates[0].Leaf.Raw), Expires: i.Expires, Sealed: seal.Seal(nil, nil, raw, []byte(m.ID))}}
+	var receipt []byte
+	if box != nil {
+		payload, err := json.Marshal(invitationReceipt{i, a.Ticket})
+		if err != nil {
+			return i, a, err
+		}
+		receipt = box.Seal(nil, nil, payload, binding)
+	}
+	if err = archiveCertificates(root, stage, m, receipt); err != nil {
 		return i, a, err
 	}
 	return i, a, nil
 }
 
 func (i Invitation) Materialize(root string, w Welcome) error {
-	box, err := i.box()
+	box, err := invitationBox(i.Key)
 	if err != nil {
 		return err
 	}

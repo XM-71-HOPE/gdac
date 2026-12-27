@@ -3,7 +3,6 @@ package main
 import (
 	"strings"
 
-	"gdac/internal/cluster"
 	"gdac/internal/config"
 	"gdac/internal/control"
 	"gdac/internal/domain"
@@ -41,7 +40,7 @@ var jobOptions = [...]struct{ section, label, key, summary, detail string }{
 	cancelJob:       {"", "Cancel", "c", "Cancellation cannot be undone", "A canceled job cannot resume."},
 	forceStop:       {"", "Force stop", "", "GDAC skips the interrupt script", "Unsaved work may be lost."},
 	renameJob:       {"Management", "Rename", "", "The job ID stays the same", "Existing dependencies still refer to this job."},
-	editDescription: {"", "Description", "d", "Searchable notes for operators", "The local editor opens a plain text copy. Review the changes before saving."},
+	editDescription: {"", "Description", "d", "Searchable notes visible to Viewers", "The local editor opens a plain text copy. Review the changes before saving."},
 	viewLogs:        {"", "View logs", "", "Command output by attempt", "Logs open on the latest attempt's main command."},
 	retryPrep:       {"", "Retry preparation", "", "Nodes can retry failed setup", "Nodes where setup failed become eligible again."},
 	retryCancel:     {"", "Retry cancel", "", "The interrupt script runs again", "Some files may have changed."},
@@ -83,8 +82,8 @@ func (d *dashboard) openActions() {
 
 // These hints describe a snapshot. The server still validates every action.
 func (d *dashboard) disabled(j *control.Job, option actionKey) string {
-	if d.view.Access == cluster.Viewer {
-		return readOnlyNotice
+	if reason := d.writeRestriction(); reason != "" {
+		return reason
 	}
 	if j == nil {
 		return "Job no longer available"

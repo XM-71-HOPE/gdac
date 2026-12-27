@@ -4,7 +4,7 @@
 
 # Job names should be unique among open jobs.
 name = ""
-# Optional notes for operators. Visible in job details and search.
+# Optional notes. Viewers can read and search this text. Omit secrets.
 description = ""
 priority = 0        # Higher values rank earlier. Ties follow queue order.
 

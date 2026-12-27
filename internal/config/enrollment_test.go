@@ -14,7 +14,7 @@ func TestSealedCredentialsAndRevocation(t *testing.T) {
 		t.Fatal(err)
 	}
 	m := Machine{ID: "b", Host: "127.0.0.1", Port: 9880}
-	i, a, err := IssueInvitation(root, "test", m, time.Minute, Client{})
+	i, a, err := IssueInvitation(root, "test", "a", InviteRequest{Machine: m, Lifetime: time.Minute}, Client{}, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -38,5 +38,43 @@ func TestSealedCredentialsAndRevocation(t *testing.T) {
 	}
 	if err := RevokeNode(root, "b"); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestInvitationReceiptBinding(t *testing.T) {
+	root := t.TempDir() + "/root"
+	if err := Bootstrap(root, []Machine{{ID: "a", Host: "127.0.0.1", Port: 9870}}); err != nil {
+		t.Fatal(err)
+	}
+	req := InviteRequest{Machine: Machine{ID: "b", Host: "127.0.0.1", Port: 9880}, Lifetime: time.Minute, RetryKey: make([]byte, 32)}
+	issue := func(issuer string, r InviteRequest, exists bool) (string, error) {
+		_, a, err := IssueInvitation(root, "test", issuer, r, Client{}, exists)
+		return a.Ticket.Fingerprint, err
+	}
+	if _, err := issue("a", req, true); err == nil {
+		t.Fatal("signed a new invitation for a reserved ID")
+	}
+	first, err := issue("a", req, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, existing := range []bool{false, true} {
+		if retry, err := issue("a", req, existing); err != nil || retry != first {
+			t.Fatal("retry did not preserve invitation before/after registration", err)
+		}
+		if _, err := issue("other", req, existing); err == nil {
+			t.Fatal("different admin recovered a ticket")
+		}
+		other := req
+		other.RetryKey = make([]byte, 32)
+		other.RetryKey[0] = 1
+		if _, err := issue("a", other, existing); err == nil {
+			t.Fatal("different client recovered a ticket")
+		}
+		other = req
+		other.Lifetime *= 2
+		if _, err := issue("a", other, existing); err == nil {
+			t.Fatal("changed ttl")
+		}
 	}
 }

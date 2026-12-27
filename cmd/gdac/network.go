@@ -4,7 +4,6 @@ import (
 	"bufio"
 	"context"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -38,25 +37,30 @@ func virtualGPU(m *config.Machine, value string) error {
 	return nil
 }
 
-func (o commonOptions) invite(ctx context.Context, args []string, in io.Reader, out io.Writer) error {
+type inviteOptions struct {
+	config.InviteRequest
+	root, dest string
+}
+
+func (opts *inviteOptions) parse(args []string, out io.Writer) error {
 	f := flag.NewFlagSet("invite", flag.ContinueOnError)
 	f.SetOutput(out)
-	root := f.String("dir", "", "deployment root containing client credentials")
-	var m config.Machine
+	f.StringVar(&opts.root, "dir", "", "deployment root containing client credentials")
+	m := &opts.Machine
 	f.StringVar(&m.ID, "id", "", "new node ID")
 	f.StringVar(&m.Host, "host", "", "new node IP address")
 	f.IntVar(&m.Port, "port", 9870, "first of three ports")
 	role := f.String("role", "", "node role: entry (default), worker, voter or compute")
 	access := f.String("access", "none", "client access: none, viewer, operator or admin")
-	trust := f.Bool("trust-voter", false, "confirm trust in this voting member")
+	f.BoolVar(&opts.TrustVoter, "trust-voter", false, "confirm trust in this voting member")
 	f.BoolVar(&m.EntryOnly, "entry-only", false, "non-voting API node")
-	ttl := f.Duration("ttl", 30*time.Minute, "time to redeem")
+	f.DurationVar(&opts.Lifetime, "ttl", 30*time.Minute, "time to redeem")
 	virtual := f.String("virtual", "", "simulated GPU capacity")
-	dest := f.String("out", "", "new private invitation file")
+	f.StringVar(&opts.dest, "out", "", "new private invitation file")
 	if err := f.Parse(args); err != nil {
 		return err
 	}
-	if *dest == "" || f.NArg() != 0 {
+	if opts.dest == "" || f.NArg() != 0 {
 		return errors.New("usage: gdac invite [--dir ROOT] --id NODE --host IP [--role ROLE] --out NEW_FILE")
 	}
 	if m.EntryOnly && *role != "" {
@@ -70,21 +74,30 @@ func (o commonOptions) invite(ctx context.Context, args []string, in io.Reader, 
 	if !m.Access.Valid() {
 		return errors.New("access must be none, viewer, operator or admin")
 	}
-	if *trust && !m.Kind().Votes() {
+	if opts.TrustVoter && !m.Kind().Votes() {
 		return errors.New("--trust-voter requires --role compute or voter")
 	}
-	if err := virtualGPU(&m, *virtual); err != nil {
+	if err := virtualGPU(m, *virtual); err != nil {
 		return err
 	}
 	if err := m.ValidateJoin(); err != nil {
 		return err
 	}
-	if _, err := os.Lstat(*dest); !os.IsNotExist(err) {
-		return errors.New("invitation output must be a new file")
+	if opts.Lifetime < time.Second || opts.Lifetime > 24*time.Hour {
+		return errors.New("invitation TTL must be between 1s and 24h")
 	}
+	return nil
+}
+
+func (o commonOptions) invite(ctx context.Context, args []string, in io.Reader, out io.Writer) error {
+	var opts inviteOptions
+	if err := opts.parse(args, out); err != nil {
+		return err
+	}
+	m := opts.Machine
 	if m.Kind().Votes() {
 		fmt.Fprintln(out, "WARNING: A voting member can lead scheduling and access all control data. Trust its system administrator with the entire network.")
-		if !*trust {
+		if !opts.TrustVoter {
 			if in == nil {
 				return errors.New("voting member requires --trust-voter")
 			}
@@ -92,39 +105,31 @@ func (o commonOptions) invite(ctx context.Context, args []string, in io.Reader, 
 			answer, _ := bufio.NewReader(io.LimitReader(in, 64)).ReadString('\n')
 			switch strings.ToLower(strings.TrimSpace(answer)) {
 			case "yes", "y":
-				*trust = true
+				opts.TrustVoter = true
 			default:
 				return errors.New("invitation cancelled, use --trust-voter to confirm non-interactively")
 			}
 		}
 	}
 	clientDir := o.dir
-	if *root != "" {
-		clientDir = filepath.Join(*root, "client")
+	if opts.root != "" {
+		clientDir = filepath.Join(opts.root, "client")
 	}
 	c, err := api.Open(clientDir)
 	if err != nil {
 		return err
 	}
-	var ticket config.Invitation
-	req := config.InviteRequest{Machine: m, Lifetime: *ttl, TrustVoter: *trust}
-	if err = c.Call(ctx, o.node, "/v1/invite", req, &ticket); err != nil {
-		return err
-	}
-	data, err := json.Marshal(ticket)
+	ticket, err := issueToFile(ctx, c, o.node, clientDir, opts.dest, opts.InviteRequest)
 	if err != nil {
-		return err
-	}
-	if err = identity.WriteNew(*dest, data); err != nil {
 		return err
 	}
 	if v := terminalReport(out); v != nil {
 		v.heading("Invitation for " + m.ID)
-		v.fields([2]string{"Role", string(m.Kind())}, [2]string{"Access", string(m.Access)}, [2]string{"File", *dest}, [2]string{"Expires", time.Unix(ticket.Expires, 0).UTC().Format(time.RFC3339)})
+		v.fields([2]string{"Role", string(m.Kind())}, [2]string{"Access", string(m.Access)}, [2]string{"File", opts.dest}, [2]string{"Expires", time.Unix(ticket.Expires, 0).UTC().Format(time.RFC3339)})
 		v.line(2, "33", "Send only the invitation file to the new host.")
 		return nil
 	}
-	fmt.Fprintf(out, "Private invitation for %s (%s, %s) expires at %s. Send only %s to the new host.\n", m.ID, m.Kind(), m.Access, time.Unix(ticket.Expires, 0).UTC().Format(time.RFC3339), clean(*dest))
+	fmt.Fprintf(out, "Private invitation for %s (%s, %s) expires at %s. Send only %s to the new host.\n", m.ID, m.Kind(), m.Access, time.Unix(ticket.Expires, 0).UTC().Format(time.RFC3339), clean(opts.dest))
 	return nil
 }
 

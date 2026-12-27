@@ -682,3 +682,44 @@ func TestViewerDashboardT72(t *testing.T) {
 		t.Fatal("viewer lost local filtering")
 	}
 }
+
+func TestAccessChangedInDashboardT72(t *testing.T) {
+	d := dashboardFixture()
+	d.frame(100, 24)
+	typeKeys(&d, "+")
+	if d.prompt == "" {
+		t.Fatal("missing priority prompt")
+	}
+	d.view.Access = cluster.Viewer
+	if a := typeKeys(&d, "12\r"); a != nil || d.notice != readOnlyNotice {
+		t.Fatal("stale edit allowed", a, d.notice)
+	}
+	d.notice = ""
+	for _, w := range []int{24, 38, 70, 120} {
+		frame := strings.Join(checkedRows(t, &d, w, 24), "\n")
+		for _, s := range []string{"s submit", "p pause", "n new", "+ priority"} {
+			if strings.Contains(frame, s) {
+				t.Fatal("viewer offered", s, frame)
+			}
+		}
+	}
+	typeKeys(&d, ":new --from CQA\r")
+	if d.draft != nil || d.command == nil || !strings.Contains(d.command.hint, "operator access required") {
+		t.Fatal("editor offered a redacted job")
+	}
+	d.command = nil
+	d.failedRefresh(fmt.Errorf("timeout"))
+	if len(d.view.Jobs) == 0 || !strings.Contains(d.frame(120, 24), "Disconnected") {
+		t.Fatal("lost cached view on a network outage")
+	}
+	d.failedRefresh(fmt.Errorf("%w: no access", api.ErrForbidden))
+	if len(d.view.Jobs) != 0 || d.view.Access != cluster.None {
+		t.Fatal("denied refresh kept previous access")
+	}
+	for _, w := range []int{24, 38, 70, 120} {
+		frame := strings.Join(checkedRows(t, &d, w, 24), "\n")
+		if !strings.Contains(frame, accessDenied) || strings.Contains(frame, "CQA") || strings.Contains(frame, "Disconnected") {
+			t.Fatal("incorrect access banner", frame)
+		}
+	}
+}

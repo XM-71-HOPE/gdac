@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"gdac/internal/api"
+	"gdac/internal/cluster"
 	"gdac/internal/control"
 	"gdac/internal/domain"
 	"gdac/internal/scheduler"
@@ -229,6 +230,7 @@ func (r *report) nodes(nodes []nodeRow, mode reportMode) {
 
 type nodeDetail struct {
 	nodeRow
+	Access cluster.Access `json:"access,omitempty"`
 	*control.Facts
 	Plan *scheduler.NodePlan `json:"preview,omitempty"`
 	Jobs []string            `json:"jobs"`
@@ -239,7 +241,7 @@ func (d *dashboard) nodeDetail(id string) (nodeDetail, error) {
 		if row.ID != id {
 			continue
 		}
-		n := nodeDetail{nodeRow: row, Jobs: []string{}}
+		n := nodeDetail{nodeRow: row, Access: d.members[id].Access, Jobs: []string{}}
 		if v, ok := d.view.Fleet[id]; ok {
 			n.Facts = &v
 		}
@@ -259,7 +261,7 @@ func (d *dashboard) nodeDetail(id string) (nodeDetail, error) {
 
 func (r *report) node(st api.Status, n nodeDetail) {
 	r.heading("Node " + n.ID)
-	r.fields([2]string{"Role", n.Role}, [2]string{"State", n.State}, [2]string{"Leader", yes(n.Leader)}, [2]string{"Endpoint", n.Endpoint}, [2]string{"Reason", n.Reason})
+	r.fields([2]string{"Role", n.Role}, [2]string{"Access", string(n.Access)}, [2]string{"State", n.State}, [2]string{"Leader", yes(n.Leader)}, [2]string{"Endpoint", n.Endpoint}, [2]string{"Reason", n.Reason})
 	if n.Facts != nil && (n.State == "ready" || n.State == "unavailable") {
 		h := n.Hardware
 		var sample, usedRAM, peakRAM string

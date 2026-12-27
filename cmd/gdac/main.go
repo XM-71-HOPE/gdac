@@ -32,6 +32,21 @@ func run(args []string, in io.Reader, out io.Writer) error {
 	return commonOptions{dir: config.ClientDir()}.run(context.Background(), args, in, out)
 }
 
+// The dashboard can be connected to a different network than GDAC_ROOT.
+// Keep signing-host operations and recovery input outside its command bar.
+func standaloneOnly(args []string) error {
+	if len(args) == 0 || len(args) == 2 && helpFlag(args[1]) {
+		return nil
+	}
+	switch args[0] {
+	case "recover":
+		return errors.New("use gdac recover outside the TUI, with a private file or stdin")
+	case "revoke":
+		return errors.New("use gdac revoke --dir ROOT NODE on the signing host outside the TUI")
+	}
+	return nil
+}
+
 // The dashboard supplies the same arguments as the standalone CLI, with its
 // client directory and gateway as defaults. Never change process-wide flags.
 func (o commonOptions) run(ctx context.Context, args []string, in io.Reader, out io.Writer) error {
@@ -40,6 +55,11 @@ func (o commonOptions) run(ctx context.Context, args []string, in io.Reader, out
 	}
 	if len(args) == 2 && helpFlag(args[1]) && !strings.HasPrefix(args[0], "-") {
 		return showHelp(out, args[:1])
+	}
+	if o.fromTUI {
+		if err := standaloneOnly(args); err != nil {
+			return err
+		}
 	}
 	switch args[0] {
 	case "help", "--help", "-h":

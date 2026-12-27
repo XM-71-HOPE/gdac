@@ -244,11 +244,12 @@ alone cannot justify removing the last managed copy.
 
 ## Interactive dashboard
 
-Run `gdac tui` on an operator host to start in Jobs, or use
+Run `gdac tui` with Viewer access or higher to start in Jobs, or use
 `gdac tui --overview` to open the resource monitor directly. For a phone
-with SSH access, use an interactive terminal on the operator host. The
+with SSH access, use an interactive terminal on the client host. The
 dashboard refreshes once per second. A disconnected banner marks the last
-snapshot. The dashboard never schedules work locally.
+snapshot. If the voter denies access, GDAC clears the network snapshot
+and shows **Access denied**. The dashboard never schedules work locally.
 
 Jobs opens on the live queue. The top line of counts covers all jobs closed
 in the last 24 hours, independent of the current filter. Filter changes affect
@@ -346,11 +347,16 @@ hidden. The dashboard displays up to 64 KiB per result. For longer logs,
 use **View logs** or the standalone CLI.
 
 Client commands inherit the dashboard's client directory and API endpoint.
-Commands such as `start`, `stop` and `revoke` use their usual local
-directories. Supply their own `--dir` when working with a different
-deployment. Commands that cancel jobs, stop services, retire nodes or
-apply cleanup require confirmation. Nested `tui`, `recover` and `plan -` are unavailable
-because the dashboard owns the terminal input.
+Local commands such as `start` and `stop` use their usual node directories.
+Supply their own `--dir` when working with a different deployment. Commands
+that cancel jobs, stop services, retire nodes or apply cleanup require
+confirmation. Nested `tui` and `plan -` are unavailable.
+
+Run `gdac recover` and `gdac revoke` in a separate shell. The dashboard
+rejects both commands before saving command history. Help stays available.
+Never paste a recovery code into the command bar. Revocation uses the
+signing host's local deployment root, which may belong to a different
+network from the dashboard.
 
 ### Action menus
 
@@ -547,13 +553,29 @@ gdac invite --id nas --role voter --trust-voter --host 10.0.0.14 --out nas.invit
 ```
 
 For `compute` and `voter`, confirm trust when prompted or pass
-`--trust-voter` explicitly. Keep the root private and send only the matching
+`--trust-voter` explicitly. In the TUI, include `--trust-voter` and type
+`trust` after checking the target and its network authority.
+Keep the root private and send only the matching
 invitation file over a trusted channel. Whoever redeems it first receives
 the requested service role and client access. Its default lifetime is
 30 minutes. Set `--ttl 10m` to shorten it. The legacy `--entry-only` flag
 is equivalent to `--role entry`. Choose one spelling. Use `--virtual 16GiB`
 with `compute` or `worker` for a simulated GPU. To bootstrap a network on a
 machine without compute capacity, use `gdac init --role voter`.
+
+**If saving the invitation fails**, retry before expiry from the same
+Admin client directory with the original options, including the TTL.
+Choose a fresh `--out` path if the earlier file exists. The CLI reserves
+the output filename before contacting the signer. A missing parent directory
+or existing file leaves the device ID available.
+
+The client directory must be writable. Keep its private
+`.invite-ID.pending` file until delivery succeeds. It lets the signer
+return the original invitation after a lost reply or interrupted write.
+The expiry stays fixed. A successful save removes the retry key.
+Claimed, cancelled and retired identities cannot be reissued this way.
+Update the signing daemon before using the new client for invitations.
+Older v2 signers may reject the retry field.
 
 On the worker, with a fresh root, run the following.
 
@@ -576,8 +598,16 @@ gdac status
 
 A `compute` or `voter` joins as a learner and votes after promotion.
 Finish one membership change before starting the next. The CLI remembers
-trusted control endpoints after `status` or `network`. Refresh each device
-client before retiring its only known endpoint.
+trusted control endpoints and active entries after `status` or `network`.
+Refresh each device client before retiring its only known endpoint.
+
+To use `book` as a relay, first run `gdac network` with a reachable voter
+and a writable client directory. Later, `gdac --node book status` can
+use the saved entry address even if the client can no longer reach any
+voter directly. The entry needs a route to a known voter. The client
+verifies both identities, and the voter checks the original client's
+access inside the TLS tunnel. Relay selection is explicit. Node-local
+operations such as reading logs still require the destination host.
 
 A `worker` polls trusted endpoints for preparation requests, granted
 commands and authorized transfers. Use
@@ -633,8 +663,8 @@ host and do not change destinations on error.
 
 ### Signing authority and revocation
 
-The first deployment stores its signing keys, public certificate archive
-and revocation lists under `ROOT/offline/`. Keep a protected backup current
+The first deployment stores its signing keys, public certificate archive,
+encrypted invitation receipts and revocation lists under `ROOT/offline/`. Keep a protected backup current
 after each change. An active voter running from `ROOT/nodes/ID` can sign
 invitations while that directory is available. The daemon checks both
 authority certificates against this network. Granting Admin access or
@@ -727,7 +757,9 @@ unchanged device and input bindings on resume.
 Templates are local TOML files in the client directory, for example
 `$GDAC_HOME/templates/train.toml` when `GDAC_HOME` is set. The default
 directory is `$GDAC_ROOT/client/templates`. Local template operations
-can run without a daemon. Saving a job by ID needs a connection.
+can run without a daemon. Copying a network job with `gdac template save`
+or `gdac new --from` requires Operator access or higher. Viewer snapshots
+hide the commands needed to run that job.
 
 ```sh
 gdac template new train
@@ -832,7 +864,7 @@ are applied in server order.
 
 Descriptions accept at most 4096 UTF-8 bytes, including line breaks (LF)
 and tabs. They remain searchable after closure. Once finalization or failure
-handling begins, the description is read-only. Operators can see this text,
+handling begins, the description is read-only. Viewers can see this text,
 so keep secrets out of it. GDAC omits it from worker assignments, scheduler
 snapshots and command environments. Empty descriptions are omitted from
 `spec.description` in JSON.
