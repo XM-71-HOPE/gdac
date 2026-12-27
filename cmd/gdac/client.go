@@ -13,7 +13,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"text/tabwriter"
+	"time"
 
 	"gdac/internal/api"
 	"gdac/internal/cluster"
@@ -157,6 +157,14 @@ func (o commonOptions) remote(ctx context.Context, args []string, in io.Reader, 
 	case "new", "template":
 		return o.author(ctx, args, in, out)
 	}
+	switch args[0] {
+	case "status", "job", "jobs", "nodes":
+		return o.inspect(ctx, args, out, mode)
+	case "node":
+		if len(args) == 2 {
+			return o.inspect(ctx, args, out, mode)
+		}
+	}
 	if _, known := lookupTopic(args[0]); !known {
 		return fmt.Errorf("unknown command %q. See gdac help", args[0])
 	}
@@ -216,7 +224,7 @@ func (o commonOptions) remote(ctx context.Context, args []string, in io.Reader, 
 			return errors.New("usage: gdac tui [--overview]")
 		}
 		return tui(c, o.node, o.dir, out, start)
-	case "fetch", "status", "logs":
+	case "fetch", "logs":
 		var st api.Status
 		if err := c.Call(ctx, o.node, "/v1/status", nil, &st); err != nil {
 			return err
@@ -238,35 +246,7 @@ func (o commonOptions) remote(ctx context.Context, args []string, in io.Reader, 
 			fmt.Fprintf(out, "Fetched %s to %s\n", j.ID, clean(args[2]))
 			return nil
 		}
-		if args[0] == "logs" {
-			return logs(ctx, c, st, args[1:], out)
-		}
-		if len(args) > 2 {
-			return errors.New("usage: gdac status [JOB | --short | --shortstat]")
-		}
-		if len(args) == 2 {
-			j, err := control.ResolveJob(st.Jobs, args[1])
-			if err != nil {
-				return err
-			}
-			if o.json {
-				return printJSON(out, j)
-			}
-			if v != nil {
-				v.job(st, j)
-				return nil
-			}
-			fmt.Fprintln(out, "Job ID:", j.ID)
-			st.Jobs = map[string]*control.Job{j.ID: j}
-		}
-		if o.json {
-			return printJSON(out, st)
-		}
-		if v != nil {
-			v.jobs(st, mode)
-			return nil
-		}
-		return status(out, st)
+		return logs(ctx, c, st, args[1:], out)
 	}
 	a := control.Action{Kind: args[0], RequestID: o.request}
 	switch a.Kind {
@@ -413,26 +393,98 @@ func printJSON(w io.Writer, v any) error {
 	return enc.Encode(v)
 }
 
-func status(out io.Writer, st api.Status) error {
-	fmt.Fprintf(out, "Scheduler: %s (term %d)\n", st.Leader, st.Term)
-	for _, id := range slices.Sorted(maps.Keys(st.Fleet)) {
-		n := st.Fleet[id].Hardware
-		fmt.Fprintf(out, "%s: %d GPU(s)  %s RAM  %s\n", id, len(n.GPUs), n.RAM, clean(n.Unavailable))
-		for _, g := range n.GPUs {
-			fmt.Fprintf(out, "  %s  %s  %s VRAM  %s committed  GPU usage %s\n", clean(g.UUID), clean(g.Model), g.VRAM, st.Plan.Nodes[id].Peak.VRAM[g.UUID], usage(g))
+// List results include the observed state used by filters, including unknown
+// execution after a disconnect. Single-job JSON keeps the existing wire shape.
+type jobRow struct {
+	*control.Job
+	State  string `json:"state"`
+	Node   string `json:"node,omitempty"`
+	Reason string `json:"reason,omitempty"`
+}
+
+// Only the fleet overview and node views need the separate role directory.
+func (o commonOptions) inspect(ctx context.Context, args []string, out io.Writer, mode reportMode) error {
+	verb := args[0]
+	var opts listOptions
+	if verb == "jobs" || verb == "nodes" {
+		var err error
+		opts, err = parseList(args, o.json)
+		if err != nil {
+			return err
+		}
+		mode = opts.mode
+	}
+	if verb == "job" && len(args) != 2 {
+		return errors.New("usage: gdac job JOB")
+	}
+	if verb == "status" && len(args) > 2 {
+		return errors.New("usage: gdac status [JOB | --short | --shortstat]")
+	}
+	c, err := api.Open(o.dir)
+	if err != nil {
+		return err
+	}
+	var d dashboard
+	if err = c.Call(ctx, o.node, "/v1/status", nil, &d.view); err != nil {
+		return err
+	}
+	st := d.view
+	r := terminalReport(out)
+	if r == nil {
+		r = &report{Writer: out}
+	}
+	switch {
+	case verb == "job" || verb == "status" && len(args) == 2:
+		j, err := control.ResolveJob(st.Jobs, args[1])
+		if err != nil {
+			return err
+		}
+		if o.json {
+			return printJSON(out, j)
+		}
+		r.job(st, j)
+	case verb == "jobs":
+		ids := opts.job.ids(st, "", time.Now().UnixMilli())
+		if o.json {
+			jobs := make([]jobRow, 0, len(ids))
+			for _, id := range ids {
+				j := st.Jobs[id]
+				node, state, reason := jobLine(st, j)
+				if j.Latest() == nil {
+					node = ""
+				}
+				jobs = append(jobs, jobRow{j, state, node, reason})
+			}
+			return printJSON(out, jobs)
+		}
+		r.jobs(st, ids, mode)
+	case verb == "status" && o.json:
+		return printJSON(out, st)
+	default:
+		if err = c.Call(ctx, o.node, "/v1/network", nil, &d.members); err != nil {
+			return err
+		}
+		switch verb {
+		case "status":
+			r.overview(&d, mode, time.Now().UnixMilli())
+		case "nodes":
+			nodes := d.nodeRows(opts.node)
+			if o.json {
+				return printJSON(out, nodes)
+			}
+			r.nodes(nodes, mode)
+		case "node":
+			n, err := d.nodeDetail(args[1])
+			if err != nil {
+				return err
+			}
+			if o.json {
+				return printJSON(out, n)
+			}
+			r.node(st, n)
 		}
 	}
-	t := tabwriter.NewWriter(out, 0, 4, 2, ' ', 0)
-	fmt.Fprintln(t, "JOB\tNAME\tPRIORITY\tSTATUS\tNODE\tPROGRESS\tDETAIL")
-	ids := slices.Sorted(maps.Keys(st.Jobs))
-	slices.SortFunc(ids, func(x, y string) int { return st.Jobs[x].Rank.Compare(st.Jobs[y].Rank) })
-	for _, id := range ids {
-		j := st.Jobs[id]
-		node, state, why := jobLine(st, j)
-		p, _ := json.Marshal(j.Priority)
-		fmt.Fprintf(t, "%s\t%s\t%s\t%s\t%s\t%s\t%s\n", shortID(st.Jobs, id), clean(j.Spec.Name), p, state, node, progress(st, j), clean(why))
-	}
-	return t.Flush()
+	return nil
 }
 
 func progress(st api.Status, j *control.Job) string {

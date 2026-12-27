@@ -5,6 +5,7 @@ import (
 	"io"
 	"slices"
 	"strings"
+	"time"
 
 	"gdac/internal/domain"
 	"github.com/rivo/uniseg"
@@ -155,12 +156,20 @@ func (d *dashboard) listRow(id string, width, full int) string {
 		}
 	} else {
 		prefix, name, state, node, rank, step := "JOB", "NAME", "STATE", "NODE", "PRI", "PROGRESS"
+		if d.query.scope == "closed" {
+			step = "CLOSED"
+		} else if d.query.scope == "all" {
+			step = "STEP / CLOSED"
+		}
 		if id != "" {
 			j := d.view.Jobs[id]
 			prefix, name = shortID(d.view.Jobs, id), j.Spec.Name
 			node, state, _ = jobLine(d.view, j)
 			style = jobStyle(state)
 			rank, step = priority(j.Priority), progress(d.view, j)
+			if j.Result != "" {
+				step = closedTime(j, "01-02 15:04")
+			}
 		}
 		if full < narrowWidth {
 			column(name, remaining-13)
@@ -198,6 +207,9 @@ func (d *dashboard) summary(width int) (string, string) {
 			return " Node  " + d.selected, " Role  " + role
 		}
 		j := d.view.Jobs[d.selected]
+		if j.Result != "" {
+			return " Job   " + j.Spec.Name, " Closed  " + closedTime(j, "01-02 15:04")
+		}
 		return " Job   " + j.Spec.Name, " Live  " + progress(d.view, j)
 	}
 	offset := min(38, width/2)
@@ -225,8 +237,12 @@ func (d *dashboard) summary(width int) (string, string) {
 	j := d.view.Jobs[d.selected]
 	node, state, _ := jobLine(d.view, j)
 	r := j.Spec.Requires
+	label, value := "Progress", progress(d.view, j)
+	if j.Result != "" {
+		label, value = "Closed", closedTime(j, "01-02 15:04")
+	}
 	return fields("Job", j.Spec.Name, "State", state, "Attempts", fmt.Sprint(len(j.Attempts)), "Intent", string(j.Intent)),
-		fields("Progress", progress(d.view, j), "Node", node, "VRAM/GPU", r.GPU.VRAM.String(), "Host RAM", r.RAM.String())
+		fields(label, value, "Node", node, "VRAM/GPU", r.GPU.VRAM.String(), "Host RAM", r.RAM.String())
 }
 
 func (d *dashboard) reason() string {
@@ -390,6 +406,9 @@ func (d *dashboard) frame(width, height int) string {
 		if d.menu != nil {
 			d.overlayActions(lines, width)
 		}
+		if d.filters != nil {
+			d.overlayFilter(lines, width)
+		}
 	}
 	if d.command != nil && !d.command.hidden {
 		d.drawCommand(lines, width)
@@ -454,7 +473,11 @@ func (d *dashboard) listRows(width, height int) []string {
 		}
 		return strings.Repeat("─", left) + joint + strings.Repeat("─", right)
 	}
-	line(edge, rule("┬"))
+	if d.tab == jobsTab {
+		lines = append(lines, d.jobStripe(width, time.Now().UnixMilli()))
+	} else {
+		line(edge, rule("┬"))
+	}
 	var panel []string
 	if right > 0 {
 		panel = d.inspector(right, d.page)
@@ -471,8 +494,10 @@ func (d *dashboard) listRows(width, height int) []string {
 				empty := "  No jobs yet. Press n to create one."
 				if d.tab == nodesTab {
 					empty = "  No nodes available."
-				} else if d.filter != "" {
-					empty = "  No matching jobs. Press / to filter."
+				} else if d.filter != "" || d.query != (jobQuery{}) {
+					empty = "  No match. f filters  / search"
+				} else if len(d.view.Jobs) != 0 {
+					empty = "  No open jobs. a all"
 				}
 				row = d.paint(dim, cell(empty, left))
 			default:
@@ -522,6 +547,10 @@ func (d *dashboard) listRows(width, height int) []string {
 		line("", keys)
 		return lines
 	}
+	switchScope := "a all"
+	if d.query.scope == "all" {
+		switchScope = "a open"
+	}
 	if width < narrowWidth {
 		line(dim, " jk move l info  q quit"+d.commandKey(width, 23))
 		switch {
@@ -530,7 +559,11 @@ func (d *dashboard) listRows(width, height int) []string {
 		case d.tab == nodesTab:
 			line("", " Enter actions  1 jobs")
 		default:
-			line("", " Enter menu  n new")
+			if width >= 36 {
+				line("", " Enter menu  n new  f filter  "+switchScope)
+			} else {
+				line("", " Enter menu  f  "+switchScope)
+			}
 		}
 		return lines
 	}
@@ -539,7 +572,7 @@ func (d *dashboard) listRows(width, height int) []string {
 		help = "  ↑↓ select  Tab view  l details  o overview  "
 		filter := ""
 		if d.tab == jobsTab {
-			filter = "/ filter"
+			filter = "/ search"
 		}
 		help += cell(filter, 10) + "q quit"
 	}
@@ -558,10 +591,12 @@ func (d *dashboard) listRows(width, height int) []string {
 	case d.tab == nodesTab:
 		line("", "  Enter actions  l or → inspect node")
 	default:
-		if width >= 73 {
-			line("", "  Enter actions  n new  s submit  p pause  r resume  c cancel  + priority")
+		if width >= 94 {
+			line("", "  Enter actions  n new  s submit  f filters  "+cell(switchScope, 8)+"p pause  r resume  c cancel  + priority")
+		} else if width >= 64 {
+			line("", "  Enter menu  n new  s submit  f filters  "+cell(switchScope, 8)+"+ priority")
 		} else {
-			line("", "  Enter menu  n new  s add  + priority  / filter")
+			line("", "  Enter menu  n new  f filters  "+cell(switchScope, 8)+"/ search")
 		}
 	}
 	return lines

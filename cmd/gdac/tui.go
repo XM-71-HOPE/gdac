@@ -77,6 +77,8 @@ type dashboard struct {
 	page         int
 	members      map[string]cluster.Participant
 	filter       string
+	query        jobQuery
+	filters      *filterMenu
 	prompt       string
 	lineEditor
 	target  string
@@ -143,21 +145,7 @@ func (d *dashboard) ids() []string {
 	if d.tab == nodesTab {
 		return d.nodeIDs()
 	}
-	ids := slices.Sorted(maps.Keys(d.view.Jobs))
-	ids = slices.DeleteFunc(ids, func(id string) bool {
-		return !strings.Contains(strings.ToLower(id+" "+d.view.Jobs[id].Spec.Name), strings.ToLower(d.filter))
-	})
-	slices.SortStableFunc(ids, func(x, y string) int {
-		a, b := d.view.Jobs[x], d.view.Jobs[y]
-		if (a.Result == "") != (b.Result == "") {
-			if a.Result == "" {
-				return -1
-			}
-			return 1
-		}
-		return a.Rank.Compare(b.Rank)
-	})
-	return ids
+	return d.query.ids(d.view, d.filter, time.Now().UnixMilli())
 }
 
 func (d *dashboard) move(by int) {
@@ -223,6 +211,10 @@ func (d *dashboard) input(k rune) (*control.Action, bool) {
 	}
 	if d.command != nil && !d.command.hidden {
 		d.commandInput(k)
+		return nil, false
+	}
+	if d.filters != nil {
+		d.filterInput(k)
 		return nil, false
 	}
 	if k == ':' && d.prompt == "" && (d.menu == nil || !d.menu.editing) {
@@ -306,6 +298,21 @@ func (d *dashboard) input(k rune) (*control.Action, bool) {
 		d.templateInput(k)
 		return nil, false
 	}
+	if d.tab == jobsTab {
+		switch k {
+		case 'f':
+			d.openFilter()
+			return nil, false
+		case 'a':
+			if d.query.scope == "all" {
+				d.query.setScope("")
+			} else {
+				d.query.setScope("all")
+			}
+			d.move(0)
+			return nil, false
+		}
+	}
 	if d.tab == jobsTab && k == 'n' {
 		if err := d.openEditor("new"); err != nil {
 			d.notice = err.Error()
@@ -367,7 +374,7 @@ func (d *dashboard) input(k rune) (*control.Action, bool) {
 			d.scroll = max(0, d.scroll)
 		}
 	case '/', 's', 'p', 'r', 'c', '+':
-		if d.busy || d.offline != "" || d.tab != jobsTab {
+		if d.tab != jobsTab || (k != '/' && (d.busy || d.offline != "")) {
 			return nil, false
 		}
 		d.lineEditor = lineEditor{}
@@ -382,6 +389,10 @@ func (d *dashboard) input(k rune) (*control.Action, bool) {
 			return nil, false
 		}
 		if d.selected == "" {
+			return nil, false
+		}
+		if j := d.view.Jobs[d.selected]; j == nil || j.Result != "" {
+			d.notice = "Job is closed"
 			return nil, false
 		}
 		if k == '+' {

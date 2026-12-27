@@ -32,25 +32,25 @@ func TestTerminalReports(t *testing.T) {
 	st := reportFixture()
 	var b bytes.Buffer
 	r := &report{Writer: &b, width: 120, color: true}
-	r.jobs(st, fullReport)
+	r.jobs(st, (jobQuery{scope: "all"}).ids(st, "", 0), fullReport)
 	raw := b.String()
 	plain := ansiStyle.ReplaceAllString(raw, "")
-	if !strings.Contains(raw, "\x1b[32msucceeded") || !strings.Contains(plain, "Jobs (2)  2 succeeded") || strings.Contains(plain, "unknown") || strings.Contains(plain, "Progress") || strings.Contains(plain, "Load") {
+	if !strings.Contains(raw, "\x1b[32msucceeded") || !strings.Contains(plain, "Jobs (2)  2 succeeded") || !strings.Contains(plain, "unknown") || strings.Contains(plain, "Progress") || strings.Contains(plain, "Load") {
 		t.Fatal(raw)
 	}
 	r.color = false
 	b.Reset()
-	r.jobs(st, fullReport)
+	r.jobs(st, (jobQuery{scope: "all"}).ids(st, "", 0), fullReport)
 	if b.String() != plain {
 		t.Fatal("color changed alignment", b.String())
 	}
 	b.Reset()
-	r.jobs(st, statReport)
-	if b.String() != "1 node, 1 GPU · 2 jobs · 2 succeeded\n" {
+	r.jobs(st, (jobQuery{scope: "all"}).ids(st, "", 0), statReport)
+	if b.String() != "2 jobs  2 succeeded\n" {
 		t.Fatal(b.String())
 	}
 	b.Reset()
-	r.jobs(st, shortReport)
+	r.jobs(st, (jobQuery{scope: "all"}).ids(st, "", 0), shortReport)
 	if strings.Count(b.String(), "\n") != 2 || !strings.HasPrefix(b.String(), "  8e66baf5") || strings.Contains(b.String(), "Scheduler") {
 		t.Fatal(b.String())
 	}
@@ -62,7 +62,7 @@ func TestTerminalReports(t *testing.T) {
 		j.Latest().Released = false
 	}
 	b.Reset()
-	r.jobs(st, fullReport)
+	r.jobs(st, (jobQuery{scope: "all"}).ids(st, "", 0), fullReport)
 	if !strings.Contains(b.String(), "2 unknown") || !strings.Contains(b.String(), "node offline") {
 		t.Fatal(b.String())
 	}
@@ -74,7 +74,7 @@ func TestReportWidths(t *testing.T) {
 	for _, w := range []int{32, 38, 80, 120} {
 		var b bytes.Buffer
 		r := &report{Writer: &b, width: w, color: true}
-		r.jobs(st, fullReport)
+		r.jobs(st, (jobQuery{scope: "all"}).ids(st, "", 0), fullReport)
 		list := ansiStyle.ReplaceAllString(b.String(), "")
 		r.job(st, st.Jobs["a"])
 		r.network(map[string]cluster.Participant{"a": {Phase: cluster.Active}}, fullReport)

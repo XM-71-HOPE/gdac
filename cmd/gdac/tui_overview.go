@@ -131,7 +131,7 @@ type fleetSummary struct {
 
 // Both layouts use the same readings. Entry and offline nodes appear in
 // the roster but do not contribute capacity or synthetic zero readings.
-func (d *dashboard) fleetSummary() fleetSummary {
+func (d *dashboard) fleetCapacity() fleetSummary {
 	var fleet fleetSummary
 	for _, id := range d.nodeIDs() {
 		facts := d.view.Fleet[id]
@@ -166,6 +166,11 @@ func (d *dashboard) fleetSummary() fleetSummary {
 		}
 		fleet.nodes = append(fleet.nodes, item)
 	}
+	return fleet
+}
+
+func (d *dashboard) fleetSummary() fleetSummary {
+	fleet := d.fleetCapacity()
 	for _, key := range slices.Sorted(maps.Keys(d.view.Jobs)) {
 		j := d.view.Jobs[key]
 		node, state, _ := jobLine(d.view, j)

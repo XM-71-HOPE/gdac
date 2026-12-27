@@ -1,7 +1,6 @@
 package main
 
 import (
-	"cmp"
 	"fmt"
 	"maps"
 	"slices"
@@ -27,111 +26,70 @@ func (counts stateCounts) format(r *report) string {
 	return strings.Join(parts, ", ")
 }
 
-func (r *report) jobs(st api.Status, mode reportMode) {
-	gpus := 0
-	for _, n := range st.Fleet {
-		gpus += len(n.Hardware.GPUs)
+// A long history should not require a full ResolveJob scan per line.
+// Hidden IDs and open names can still make a displayed prefix ambiguous.
+func listIDs(jobs map[string]*control.Job) func(string) string {
+	uses := make(map[string]int, len(jobs))
+	for id, j := range jobs {
+		if len(id) == 32 || len(id) == 8 {
+			uses[id[:8]]++
+		}
+		if j.Result == "" && len(j.Spec.Name) == 8 {
+			uses[j.Spec.Name]++
+		}
 	}
-	nodes, cards := counted(len(st.Fleet), "node"), counted(gpus, "GPU")
+	return func(id string) string {
+		if len(id) == 32 && uses[id[:8]] == 1 {
+			return id[:8]
+		}
+		return shortID(jobs, id)
+	}
+}
+
+func (r *report) jobs(st api.Status, ids []string, mode reportMode) {
 	states := stateCounts{}
-	if mode == statReport {
-		for _, j := range st.Jobs {
-			_, state, _ := jobLine(st, j)
-			states[state]++
-		}
-		totals := r.style("1", nodes+", "+cards) + " · " + r.style("1", counted(len(st.Jobs), "job"))
-		if len(states) > 0 {
-			totals += " · " + states.format(r)
-		}
-		fmt.Fprintln(r, totals)
-		return
+	var label func(string) string
+	if mode != statReport && len(ids) > 0 {
+		label = listIDs(st.Jobs)
 	}
-	ids := slices.Sorted(maps.Keys(st.Jobs))
-	slices.SortStableFunc(ids, func(x, y string) int {
-		a, b := st.Jobs[x], st.Jobs[y]
-		if (a.Result == "") != (b.Result == "") {
-			if a.Result == "" {
-				return -1
-			}
-			return 1
-		}
-		return a.Rank.Compare(b.Rank)
-	})
 	var rows []reportRow
 	for _, id := range ids {
 		j := st.Jobs[id]
 		node, state, why := jobLine(st, j)
 		states[state]++
-		if node == "-" && j.Latest() == nil {
+		if mode == statReport {
+			continue
+		}
+		if j.Latest() == nil {
 			node = ""
 		}
-		item := row(shortID(st.Jobs, id), j.Spec.Name, state, node)
+		item := row(label(id), j.Spec.Name, state, node)
 		if mode == fullReport {
 			p := progress(st, j)
-			if p == "unknown" {
+			if p == "unknown" || j.Result != "" {
 				p = ""
 			}
-			item.cells = append(item.cells, priority(j.Priority), p)
+			item.cells = append(item.cells, priority(j.Priority), p, closedTime(j, "2006-01-02 15:04"))
 			item.note = why
 		}
 		rows = append(rows, item)
+	}
+	if mode == statReport {
+		r.totals(counted(len(ids), "job"), states)
+		return
 	}
 	if mode == shortReport {
 		r.table([]string{"Job", "Name", "State", "Node"}, rows, false)
 		return
 	}
-	if st.Leader == "" {
-		r.line(0, "33", "Waiting for a scheduler")
-	} else {
-		r.line(0, "", fmt.Sprintf("Scheduler on %s (term %d)", st.Leader, st.Term))
-	}
-	fmt.Fprintln(r)
-	r.heading("Resources  " + nodes + ", " + cards)
-	var devices []reportRow
-	for _, id := range slices.Sorted(maps.Keys(st.Fleet)) {
-		hw := st.Fleet[id].Hardware
-		node, ram := id, hw.RAM.String()
-		if hw.RAM <= 0 {
-			ram = ""
-		}
-		reason := hw.Unavailable
-		if len(hw.GPUs) == 0 {
-			devices = append(devices, reportRow{[]string{id, ram, "", "", "", "", ""}, reason})
-		}
-		for i, g := range hw.GPUs {
-			planned, load := "", ""
-			if p, ok := st.Plan.Nodes[id]; ok {
-				planned = p.Peak.VRAM[g.UUID].String()
-			}
-			if g.Utilization != nil {
-				load = usage(g)
-			}
-			card := cmp.Or(g.Name, fmt.Sprintf("GPU %d", i))
-			if g.Model == "simulated" {
-				card = cmp.Or(g.UUID, card)
-			}
-			devices = append(devices, reportRow{[]string{node, ram, card, g.Model, g.VRAM.String(), planned, load}, reason})
-			reason = ""
-		}
-	}
-	r.table([]string{"Node", "Host RAM", "GPU", "Model", "VRAM", "Planned", "Load"}, devices, true)
-	fmt.Fprintln(r)
-	title := fmt.Sprintf("Jobs (%d)", len(rows))
-	summary := states.format(nil)
-	if len(rows) == 0 || r.width > 0 && len(title)+2+len(summary) > r.width {
-		r.heading(title)
-		if summary != "" {
-			r.line(2, "", summary)
-		}
-	} else {
-		fmt.Fprintln(r, r.style("1", title)+"  "+states.format(r))
-	}
+	r.totals(fmt.Sprintf("Jobs (%d)", len(rows)), states)
 	if len(rows) == 0 {
-		r.hint(`use "gdac new" to create a job`)
+		r.line(2, "", "No matching jobs.")
+		r.hint(`use "gdac jobs --all" to see all jobs`)
 		return
 	}
-	r.table([]string{"Job", "Name", "State", "Node", "Priority", "Progress"}, rows, true)
-	r.hint(`use "gdac status <job>" for details`)
+	r.table([]string{"Job", "Name", "State", "Node", "Priority", "Progress", "Closed"}, rows, true)
+	r.hint(`use "gdac job <id>" for details`)
 }
 
 func (r *report) job(st api.Status, j *control.Job) {
@@ -142,7 +100,7 @@ func (r *report) job(st api.Status, j *control.Job) {
 		p = ""
 	}
 	r.heading("Job " + j.Spec.Name)
-	r.fields([2]string{"ID", j.ID}, [2]string{"State", state}, [2]string{"Reason", why},
+	r.fields([2]string{"ID", j.ID}, [2]string{"State", state}, [2]string{"Closed", closedTime(j, "2006-01-02 15:04:05 MST")}, [2]string{"Reason", why},
 		[2]string{"Node", node}, [2]string{"Priority", priority(j.Priority)}, [2]string{"Attempts", fmt.Sprint(len(j.Attempts))}, [2]string{"Progress", p})
 	fmt.Fprintln(r)
 	r.heading("Requirements")
@@ -235,7 +193,7 @@ func (r *report) action(a control.Action, j *control.Job) {
 		r.line(2, "33", "Cancellation requires resuming on the original device. The job is still open.")
 	}
 	if a.Kind == "submit" {
-		r.hint(fmt.Sprintf(`use "gdac status %s" to follow this job`, j.ID))
+		r.hint(fmt.Sprintf(`use "gdac job %s" to follow this job`, j.ID))
 	}
 }
 

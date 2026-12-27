@@ -29,8 +29,10 @@ var helpGroups = []struct {
 		{"help [COMMAND]", "Show all commands or help for one command", "Examples: gdac help start, gdac status --help"},
 	}},
 	{"Jobs and scheduling", []helpTopic{
-		{"tui [--overview]", "Open the dashboard", "Press : for commands. Use --overview to start on the resource page."},
-		{"status [JOB | --short | --shortstat]", "Show resources, jobs and reasons for waiting", summaries + "\nUse gdac status JOB for one job. Planned VRAM is the scheduler's peak estimate."},
+		{"tui [--overview]", "Open the dashboard", "Press : for commands. In Jobs, press f to filter, a for all jobs and / to search.\nUse --overview to start on the resource page."},
+		{"status [JOB | --short | --shortstat]", "Summarize the fleet and the last 24 hours", "Use --short for a compact overview or --shortstat for one line.\nUse gdac jobs and gdac nodes for lists. gdac status JOB is an alias for gdac job JOB."},
+		{"jobs [options]", "List open jobs or filter past results", summaries + "\nScope: --open (default), --closed or -a / --all.\nFilters: --node NODE, --state STATE, --since 24h (or 7d).\nStates: " + strings.Join(openStates, ", ") + ", " + strings.Join(closedStates, ", ") + ".\nA terminal state or --since selects closed jobs. --since uses closure time.\nUse --sort closed for recent results, or --all --sort closed to include open jobs.\nOrder: --sort priority|submitted|closed, --order asc|desc, -n COUNT.\nExample: gdac jobs --state failed --since 24h"},
+		{"job JOB", "Inspect one job, including closed jobs", "Use the ID for a closed job."},
 		{"new [FILE | @TEMPLATE | --from JOB]", "Edit and preview a job before submitting", "Editor order: GDAC_EDITOR, VISUAL, EDITOR, vi"},
 		{"check FILE|@TEMPLATE [options]", "Check a job without submitting it", submitOptions},
 		{"submit FILE|@TEMPLATE [options]", "Submit a job from a file or template", submitOptions},
@@ -57,7 +59,8 @@ var helpGroups = []struct {
 	}},
 	{"Network and nodes", []helpTopic{
 		{"network [--short | --shortstat]", "List members, roles and endpoints", summaries + "\nThe command gdac network create is an alias for gdac init."},
-		{"node NODE [SETTING VALUE]", "Inspect or edit node settings", "Settings: sharing on|off, backfill on|off, auto-transfer on|off, labels LIST.\nUse a comma-separated list, or an empty string to clear the labels."},
+		{"nodes [--role ROLE] [--state STATE] [--short | --shortstat]", "List nodes with live availability and resources", summaries + "\nRoles: compute, worker, voter, entry. States: ready, online, unavailable, offline.\nReady includes busy compute nodes and workers. Online denotes connected voters and entries."},
+		{"node NODE [SETTING VALUE]", "Inspect a node or edit its compute settings", "Settings: sharing on|off, backfill on|off, auto-transfer on|off, labels LIST.\nUse a comma-separated list, or an empty string to clear the labels."},
 		{"invite [--dir ROOT] --id NODE --host IP --out FILE [options]", "Create a private invitation", "Use the joining node's IP. Options: --port PORT, --ttl 30m, --virtual 16GiB,\n--role compute (default), worker, voter or entry. --entry-only selects entry."},
 		{"join [--dir ROOT] INVITATION", "Join a network using an invitation file", "Run gdac start after enrollment."},
 		{"leave [--dir NODE_DIR]", "Retire the local node", nodeDir},
@@ -138,7 +141,7 @@ func showHelp(out io.Writer, args []string) error {
 	}
 	fmt.Fprintln(r)
 	r.line(0, "", jobReference)
-	r.line(0, "", "Use -s, --short or --shortstat with status, network or templates.")
+	r.line(0, "", "Use -s, --short or --shortstat with status, jobs, nodes, network or templates.")
 	r.line(0, "", "Use \"gdac help <command>\" for details. Try \"gdac help start\".")
 	return nil
 }

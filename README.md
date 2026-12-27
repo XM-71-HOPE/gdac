@@ -36,27 +36,52 @@ Use `gdac help` for the command index. Both `gdac help start` and
 daemon. The same help is available with `:help start` in the dashboard.
 
 ```sh
-gdac status                 # Resource budgets, open jobs and history
-gdac status --short         # Job ID, name, state and assigned node
-gdac status --shortstat     # One line of resource and job counts
-gdac network -s             # Member, role and membership state
-gdac templates --shortstat  # Number of local templates
-gdac --json status          # Complete machine-readable status
+gdac status                          # Connected nodes, ready capacity and job counts
+gdac status --shortstat              # One line for a quick check
+gdac jobs                            # Open jobs, highest priority first
+gdac jobs --state failed --since 24h # Failures in a rolling 24-hour window
+gdac jobs --closed -n 20             # Last 20 closures
+gdac jobs -a -s                      # All jobs, one compact row each
+gdac job 8e66baf5                    # One job by ID prefix or open name
+gdac nodes                           # Roles, availability, GPUs, memory and running jobs
+gdac nodes --role worker --state offline
+gdac node fedodesk                   # Devices, assignments and node settings
+gdac network -s                      # Membership, including pending invitations
+gdac --json status                   # Complete status snapshot, including history
 ```
 
-`status`, `network` and `templates` each accept `-s` (or `--short`) and
-`--shortstat`. Choose one output format per invocation. The status summary
-counts nodes in the current fleet report. The network summary counts registered
-members, including entry nodes and outstanding invitations.
+The overview counts connected nodes across all roles. Capacity includes only
+ready execution nodes. `Used` comes from the hardware sample. `Plan peak` is
+the scheduler preview, including commitments to preempted jobs awaiting
+automatic recovery. Missing measurements leave an empty column out of the report.
+Use `gdac nodes` for availability. A connected entry or voting-only node is
+`online`. A connected execution node is `ready` or `unavailable`. A ready
+node can still be busy. Use `gdac network` for enrollment and membership.
 
-In the terminal, `status` lists open jobs first. `Planned` is the peak VRAM
-commitment in the scheduler preview. `Load` is sampled GPU utilization.
-Columns with no readings disappear. An `unknown` job state still appears
-when execution cannot be confirmed. Use `gdac status JOB` for details.
+`gdac jobs` accepts `--open` (default), `--closed` or `--all`. Open jobs
+include pauses and unconfirmed execution. Closed jobs include successes,
+failures and cancellations. A terminal `--state` or a duration such as
+`--since 30m` or `--since 7d` selects closed jobs. Time windows use the
+recorded closure time. Older records with no timestamp remain visible in
+`--closed` and `--all`, outside the rolling counts. Display times are local.
 
-Set `NO_COLOR=1` for plain text with the same layout. Redirected output
-retains its original data format unless a summary is requested. GDAC adds
-no colors to pipes, JSON, raw job logs or `template show` output.
+The default order puts open jobs first by priority then queue order,
+followed by the latest closures. Use `--sort priority|submitted|closed`,
+`--order asc|desc` and `-n COUNT` to change the order and limit. Sorting
+by closure time selects closed jobs unless combined with `--all`.
+`gdac --node A jobs --node B` queries A for jobs whose latest attempt
+was assigned to B. `gdac status JOB` remains an alias for `gdac job JOB`.
+
+`status`, `jobs`, `nodes`, `network` and `templates` accept `-s` or `--short`
+for compact output and `--shortstat` for counts. Choose one output format.
+For scripts that previously read the table from `gdac status -s`, use
+`gdac jobs -a -s`. The top-level `--json` option preserves the original
+`status` and single-job schemas. `gdac --json jobs` returns an ordered array
+with the observed state, latest node and reason where available.
+`gdac --json nodes` returns a filtered array of node summaries.
+
+Set `NO_COLOR=1` for plain text with the same layout. GDAC adds no colors to
+pipes, JSON, raw job logs or `template show` output.
 
 ## Simulate a scheduling round
 
@@ -110,13 +135,13 @@ gdac start
 gdac status
 gdac check examples/job.toml
 gdac submit examples/job.toml --name demo
-gdac status demo
+gdac job demo
 ```
 
 Save the full ID printed by `submit`. While the example is running,
 try `gdac pause demo`, wait for `paused` and run `gdac resume demo`.
 The resumed attempt can read the original output. Use the ID from
-`gdac status` after the job closes. The output lives under
+`gdac jobs --closed` after the job closes. The output lives under
 `$GDAC_ROOT/nodes/local/work/outputs/FULL_ID`.
 
 Use `gdac stop` to shut down the daemon. Its log is in the node directory
@@ -221,6 +246,10 @@ with SSH access, use an interactive terminal on the operator host. The
 dashboard refreshes once per second. A disconnected banner marks the last
 snapshot. The dashboard never schedules work locally.
 
+Jobs opens on the live queue. The top line of counts covers all jobs closed
+in the last 24 hours, independent of the current filter. Filter changes affect
+only this dashboard session. They never dismiss results for another user.
+
 | Key | Action |
 | --- | --- |
 | 1 / 2 / 3 / 4 | Open Jobs, Nodes, Overview or Templates |
@@ -236,6 +265,8 @@ snapshot. The dashboard never schedules work locally.
 | PgUp / PgDn / Home / End | Page or jump within details or Overview |
 | : | Open the GDAC command line or return to a command running in the background |
 | v | Toggle the detail summary and JSON. The JSON can include full commands and environment settings |
+| f | In Jobs, filter by scope, state, node or time and choose the sort order. Use ↑/↓ to move, ←/→ to change, e for a custom duration on Closed in, r to reset, Enter to apply or Esc to discard |
+| a | In Jobs, switch between open and all jobs. This clears state and time restrictions and keeps the node and text filters |
 | / | Edit the current job name or ID filter. Ctrl+U then Enter clears it |
 | n | In Jobs, open a new job in your editor. In Templates, create a named template |
 | s | In Jobs, submit a TOML path or @template. In a job preview, submit the displayed draft |

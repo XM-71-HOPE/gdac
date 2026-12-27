@@ -10,8 +10,8 @@ import (
 	"golang.org/x/term"
 )
 
-// Reports are for the terminal and the dashboard's command pane. Pipes
-// retain the original line formats unless a summary was explicitly requested.
+// Reports for the terminal and command pane use the available width.
+// Redirected reports have no color or width limit.
 type report struct {
 	io.Writer
 	width int
@@ -42,7 +42,7 @@ func (r *report) style(code, s string) string {
 
 func stateInk(state string) string {
 	switch state {
-	case "running", "succeeded", "active", "ready", "done":
+	case "running", "succeeded", "active", "ready", "online", "done":
 		return "32"
 	case "failed", "offline", "unknown", "unavailable", "invalid", "removed":
 		return "31"
@@ -175,7 +175,7 @@ func (r *report) table(labels []string, rows []reportRow, header bool) {
 			}
 			gap := strings.Repeat(" ", max(0, w-uniseg.StringWidth(text)))
 			switch labels[i] {
-			case "GPUs", "RAM", "Host RAM", "VRAM", "VRAM/GPU", "Planned", "Load", "Priority", "Size":
+			case "GPUs", "RAM", "Host RAM", "VRAM", "VRAM/GPU", "Planned", "Load", "Priority", "Size", "Running", "Used", "Peak", "Used GiB", "Total GiB", "Plan peak GiB":
 				b.WriteString(gap + r.style(code, text))
 			default:
 				b.WriteString(r.style(code, text) + gap)

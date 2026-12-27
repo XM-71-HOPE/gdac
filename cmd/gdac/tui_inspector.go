@@ -87,7 +87,11 @@ func (s *detailSheet) job(j *control.Job) {
 	}
 	s.line(teal, j.Spec.Name)
 	s.field("State", state)
-	s.field("Progress", progress(d.view, j))
+	if j.Result != "" {
+		s.field("Closed", closedTime(j, "2006-01-02 15:04"))
+	} else {
+		s.field("Progress", progress(d.view, j))
+	}
 	s.field("Node", node)
 	s.field("Priority", priority(j.Priority))
 	s.field("Intent", j.Intent)

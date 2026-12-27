@@ -188,6 +188,25 @@ diagnostics and machine output. The PTY test below also checks terminal
 colors, `NO_COLOR`, `TERM=dumb`, JSON, compact reports, local help,
 the scheduler preview and the storage and cleanup summaries.
 
+`TestJobViews`, `TestInvalidViewOptions` and `TestListIDsRespectHiddenJobs`
+cover scope, state, latest attempt, stable ordering, limits and ID collisions.
+The client checks for T69 use a fixed clock to exclude undated, future and
+expired closures from the last 24 hours. `TestFleetViews` uses synthetic
+online, unavailable and disconnected nodes. It checks that a closed job
+holding resources stays visible on its node. `TestDashboardFilter` checks
+session-local filters, draft cancellation, text search, custom durations and
+layout down to 24×12. No server-side history pruning or pagination is involved.
+
+The loopback PTY test switches from open jobs to all jobs and then to closed
+jobs through the filter overlay. It compares the CLI lists, JSON, legacy
+single-job alias and rolling totals against the submitted job, checks the
+node role and GPU, then scrolls through the node report in the command pane.
+An additional loopback run with temporary assertions in the worker outage
+and voting-only scenarios verified filtered offline worker and unknown job
+queries, retained assignments and the connected/ready counts after failover.
+These runs used virtual GPUs. The full Go tests, including a race run with
+`GDAC_RACE_DAEMONS=1`, and `go vet ./...` passed.
+
 After building both commands, run `python3 integration/terminal.py`. It
 uses a real pseudo-terminal, a temporary loopback deployment, an imported
 environment package, uv without third-party dependencies, and a client-side
