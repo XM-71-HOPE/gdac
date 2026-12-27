@@ -171,6 +171,7 @@ deterministic Go fixtures.
 | T55–60 | Reservation versus queue, indirect priority, paired hook validation, retryable cancellation, cancel-resume policy and separately authorized hooks. |
 | T61–64 | Two-node repair after local corruption, own-claim eligibility, private instance retention, strict queue RAM and reassignment after a known non-start. |
 | T65–68 | Actual daemon crash and reload, two-voter loss of quorum, direct executor tests for unused and delivered grants, and live protected cleanup. |
+| T69 | `TestClosedAtFinalizeT54T60` and `TestClosedAtCancelT03` advance a virtual clock across failure handling, release, reload and request replay. `TestLegacyClosedAtUnknown` verifies that an old result stays undated. `TestSubmitPauseResumeFinalize` reads `closed_at` through `/v1/status` before and after a real daemon restart on loopback with a virtual GPU. |
 
 Additional regression tests cover self-displacing `when` conditions, a
 displacement earlier in the same scheduling round, status at 100% while a

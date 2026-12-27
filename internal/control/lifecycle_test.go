@@ -1,8 +1,12 @@
 package control
 
 import (
+	"bytes"
+	"encoding/json"
 	"fmt"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"gdac/internal/domain"
 )
@@ -73,7 +77,7 @@ func TestSubmissionAndGrantT01T03T15(t *testing.T) {
 		t.Fatal("preflight treated as start")
 	}
 	action(t, s, j, "cancel")
-	if err := s.Grant(j, &first.Main, online); err == nil || j.Result != Cancelled {
+	if err := s.Grant(j, &first.Main, online); err == nil || j.Result != Cancelled || j.ClosedAt == 0 {
 		t.Fatal("cancel lost race")
 	}
 	dep.Spec.Require = []string{j.ID}
@@ -108,7 +112,7 @@ func TestInterruptIntentT04T50T51T52T53(t *testing.T) {
 					t.Fatal("interruption completed before process exit")
 				}
 				confirm(t, j, &old.Main, Exited, 0)
-				if !j.Suspended() || old.Interrupted != reason || len(old.Stops) != 1 || j.Intent != intent {
+				if !j.Suspended() || j.ClosedAt != 0 || old.Interrupted != reason || len(old.Stops) != 1 || j.Intent != intent {
 					t.Fatal(j)
 				}
 				if intent == Cancel {
@@ -136,7 +140,7 @@ func TestInterruptIntentT04T50T51T52T53(t *testing.T) {
 					start(t, s, j, r.Stop())
 					confirm(t, j, &r.Main, Exited, 0)
 					confirm(t, j, r.Stop(), Exited, 0)
-					if j.Result != Cancelled {
+					if j.Result != Cancelled || j.ClosedAt == 0 {
 						t.Fatal(j)
 					}
 					if err := j.Observe(Report{Attempt: old.ID, Command: old.Main.ID, Phase: Exited, Owner: "process"}); err == nil {
@@ -157,7 +161,7 @@ func TestFailedCancelT58(t *testing.T) {
 	start(t, s, j, a.Stop())
 	confirm(t, j, a.Stop(), Exited, 1)
 	action(t, s, j, "cancel")
-	if len(a.Stops) != 1 || a.OnFailure != nil || j.Result != "" {
+	if len(a.Stops) != 1 || a.OnFailure != nil || j.Result != "" || j.ClosedAt != 0 {
 		t.Fatal("failure must remain local to the operation")
 	}
 	action(t, s, j, "retry-cancel")
@@ -167,7 +171,7 @@ func TestFailedCancelT58(t *testing.T) {
 	start(t, s, j, a.Stop())
 	confirm(t, j, &a.Main, Exited, 0)
 	confirm(t, j, a.Stop(), Exited, 1)
-	if j.Result != Failed || a.OnFailure == nil {
+	if j.Result != Failed || a.OnFailure == nil || j.ClosedAt == 0 {
 		t.Fatal(j)
 	}
 }
@@ -179,7 +183,7 @@ func TestFinalizeAndFailureT54T60(t *testing.T) {
 	a := j.assign("n", nil)
 	start(t, s, j, &a.Main)
 	confirm(t, j, &a.Main, Exited, 0)
-	if j.Result != "" || a.Finalize.Phase != Planned {
+	if j.Result != "" || j.ClosedAt != 0 || a.Finalize.Phase != Planned {
 		t.Fatal(j)
 	}
 	for _, kind := range []string{"pause", "resume", "cancel"} {
@@ -193,7 +197,7 @@ func TestFinalizeAndFailureT54T60(t *testing.T) {
 	}
 	start(t, s, j, a.Finalize)
 	confirm(t, j, a.Finalize, Exited, 7)
-	if j.Result != Failed || a.OnFailure == nil || a.Released {
+	if j.Result != Failed || j.ClosedAt == 0 || a.OnFailure == nil || a.Released {
 		t.Fatal(j)
 	}
 	failure := a.OnFailure
@@ -212,12 +216,82 @@ func TestGrantedBeforeCancelT66T67(t *testing.T) {
 		t.Fatal(err)
 	}
 	action(t, s, j, "cancel")
-	if j.Result != "" || j.Started || a.Main.Phase != Granted {
+	if j.Result != "" || j.ClosedAt != 0 || j.Started || a.Main.Phase != Granted {
 		t.Fatal(j)
 	}
 	confirm(t, j, &a.Main, Running, 0)
 	j.reconcileIntent()
 	if a.Stop() == nil || a.Stop().Reason != "cancel" {
 		t.Fatal("cancel not reconciled")
+	}
+}
+
+func TestClosedAtFinalizeT54T60(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s, j := newState(t)
+		j.Spec.Commands.Finalize = "upload"
+		j.Spec.Commands.OnFailure = "notify"
+		f := Fleet{"n": fixture("n", j)}
+		round(t, s, f)
+		a := j.Latest()
+		start(t, s, j, &a.Main)
+		confirm(t, j, &a.Main, Exited, 0)
+		start(t, s, j, a.Finalize)
+		time.Sleep(123 * time.Millisecond)
+		closed := time.Now().UnixMilli()
+		confirm(t, j, a.Finalize, Exited, 1)
+		if j.Result != Failed || j.ClosedAt != closed || j.Allocation == nil {
+			t.Fatalf("closure while failure handling is pending: %+v", j)
+		}
+		time.Sleep(time.Hour)
+		s = reload(t, s)
+		j = s.Jobs[j.ID]
+		a = j.Latest()
+		confirm(t, j, a.Finalize, Exited, 1)
+		start(t, s, j, a.OnFailure)
+		confirm(t, j, a.OnFailure, Exited, 0)
+		a.Released = true
+		round(t, s, f)
+		if j.ClosedAt != closed || j.Allocation != nil {
+			t.Fatal("release or reconciliation changed closure", j)
+		}
+	})
+}
+
+func TestClosedAtCancelT03(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s, queued := newState(t)
+		cancel := Action{Kind: "cancel", Job: queued.ID, RequestID: "never-started"}
+		time.Sleep(321 * time.Millisecond)
+		if _, err := s.Apply(cancel); err != nil {
+			t.Fatal(err)
+		}
+		cancelled := time.Now().UnixMilli()
+		data, err := json.Marshal(queued)
+		if err != nil || !bytes.Contains(data, fmt.Appendf(nil, `"closed_at":%d`, cancelled)) {
+			t.Fatalf("closed_at missing or wrong unit: %s (%v)", data, err)
+		}
+		time.Sleep(time.Minute)
+		s = reload(t, s)
+		got, err := s.Apply(cancel)
+		if err != nil || got.Started || got.Result != Cancelled || got.ClosedAt != cancelled {
+			t.Fatal("replayed cancellation", got, err)
+		}
+	})
+}
+
+func TestLegacyClosedAtUnknown(t *testing.T) {
+	s, err := Decode([]byte(`{"jobs":{"old":{"id":"old","result":"succeeded"}},"requests":{}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	round(t, s, nil)
+	open := enqueue(t, s, spec(), "open")
+	data, err := json.Marshal(s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s.Jobs["old"].Result != Succeeded || open.Result != "" || bytes.Contains(data, []byte(`"closed_at"`)) {
+		t.Fatalf("unknown closure time must stay absent: %s", data)
 	}
 }

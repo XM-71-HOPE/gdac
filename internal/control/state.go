@@ -106,6 +106,7 @@ type Job struct {
 	Intent     Intent                `json:"intent"`
 	Started    bool                  `json:"started"`
 	Result     Outcome               `json:"result,omitempty"`
+	ClosedAt   int64                 `json:"closed_at,omitempty"` // Unix milliseconds, zero if open or unknown.
 	Problem    string                `json:"problem,omitempty"`
 	Attempts   []*Attempt            `json:"attempts,omitempty"`
 	Inputs     map[string]Input      `json:"inputs,omitempty"`
@@ -327,7 +328,7 @@ func (j *Job) change(a Action) error {
 			}
 		}
 		if j.Intent == Cancel && !j.Started && (t == nil || t.Main.Phase == Sealed) {
-			j.Result = Cancelled
+			j.close(Cancelled)
 		}
 	default:
 		return fmt.Errorf("unknown action %q", a.Kind)

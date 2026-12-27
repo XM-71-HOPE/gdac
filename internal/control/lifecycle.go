@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"time"
 )
 
 func (a *Attempt) AllDone() bool {
@@ -147,11 +148,21 @@ func (j *Job) Observe(r Report) error {
 	return nil
 }
 
-func (j *Job) fail(msg string) {
+// close records the first terminal decision in the same snapshot as its
+// outcome. A legacy result without a timestamp is already final.
+func (j *Job) close(result Outcome) bool {
 	if j.Result != "" {
+		return false
+	}
+	j.Result, j.ClosedAt = result, time.Now().UnixMilli()
+	return true
+}
+
+func (j *Job) fail(msg string) {
+	if !j.close(Failed) {
 		return
 	}
-	j.Result, j.Problem = Failed, msg
+	j.Problem = msg
 	a := j.Latest()
 	if j.Spec.Commands.OnFailure != "" && a != nil {
 		a.OnFailure = a.hook("on_failure")
@@ -171,7 +182,7 @@ func (j *Job) advance() {
 			return
 		}
 		if a.Finalize.OK() {
-			j.Result = Succeeded
+			j.close(Succeeded)
 		} else {
 			j.fail("finalize failed")
 		}
@@ -179,14 +190,14 @@ func (j *Job) advance() {
 	}
 	if a.Kill {
 		if a.AllDone() {
-			j.Result = Cancelled
+			j.close(Cancelled)
 		}
 		return
 	}
 	if m.Phase == Sealed {
 		switch {
 		case !j.Started && j.Intent == Cancel:
-			j.Result = Cancelled
+			j.close(Cancelled)
 		case m.Detail == InputUnavailable:
 			j.Problem = m.Detail
 			if j.Started {
@@ -226,7 +237,7 @@ func (j *Job) advance() {
 			}
 			switch {
 			case stop.Reason == "cancel":
-				j.Result = Cancelled
+				j.close(Cancelled)
 			case !m.OK():
 				j.fail(m.Kind + " failed during interruption")
 			default:
@@ -259,7 +270,7 @@ func (j *Job) advance() {
 		a.Finalize = a.hook("finalize")
 		return
 	}
-	j.Result = Succeeded
+	j.close(Succeeded)
 }
 
 // reconcileIntent collapses unapproved user requests. It never replaces an

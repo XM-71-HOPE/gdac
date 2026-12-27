@@ -95,8 +95,8 @@ finalize="echo done >outputs/result"
 	if !strings.Contains(r.cli("status"), "unknown") {
 		t.Fatal("lost execution should display unknown")
 	}
-	if st.Jobs[id].Allocation == nil || len(st.Jobs[id].Attempts) != 1 {
-		t.Fatal("lost worker claim")
+	if st.Jobs[id].Allocation == nil || len(st.Jobs[id].Attempts) != 1 || st.Jobs[id].ClosedAt != 0 {
+		t.Fatal("lost or closed the disconnected worker's job")
 	}
 	if got := r.reject("remove", "rented"); !strings.Contains(got, "owns job") {
 		t.Fatal(got)
@@ -179,6 +179,9 @@ on_failure="echo handled >outputs/failed"
 `)
 	id := strings.Fields(r.cli("submit", file))[0]
 	st := r.wait("vote0", func(s api.Status) bool { return s.Jobs[id].Result == control.Failed && s.Jobs[id].Allocation == nil })
+	if st.Jobs[id].ClosedAt == 0 {
+		t.Fatal("missing closure time for failed worker job")
+	}
 	if a := st.Jobs[id].Latest(); a.Node != "rented" || a.OnFailure == nil || !a.OnFailure.OK() {
 		t.Fatal("worker did not receive separate failure hook grant", a)
 	}

@@ -223,10 +223,14 @@ finalize="echo done >outputs/final"
 		t.Fatal(plan)
 	}
 	r.cli("pause", "周期")
-	r.wait("n0", func(s api.Status) bool { j := s.Jobs[id1]; return j.Status() == "paused" && j.Allocation == nil })
+	paused := r.wait("n0", func(s api.Status) bool { j := s.Jobs[id1]; return j.Status() == "paused" && j.Allocation == nil })
+	if paused.Jobs[id1].ClosedAt != 0 {
+		t.Fatal("paused job has a closure time")
+	}
 	if got := r.cli("gc", "--apply"); !strings.Contains(got, "still eligible") {
 		t.Fatal(got)
 	}
+	before := time.Now().UnixMilli()
 	r.cli("resume", id1[:8])
 	st := r.wait("n0", func(s api.Status) bool {
 		j := s.Jobs[id1]
@@ -235,6 +239,9 @@ finalize="echo done >outputs/final"
 	j := st.Jobs[id1]
 	if len(j.Attempts) != 2 || !j.Latest().Finalize.OK() || len(st.Jobs) != 1 {
 		t.Fatal(j)
+	}
+	if j.ClosedAt < before || j.ClosedAt > time.Now().UnixMilli() {
+		t.Fatal("invalid closed_at from /v1/status", j.ClosedAt)
 	}
 	if got := r.cli("gc", "--apply"); !strings.Contains(got, "removed instance") {
 		t.Fatal(got)
@@ -251,6 +258,12 @@ finalize="echo done >outputs/final"
 	}
 	if got := r.cli("logs", id1); got != "resumed\n" {
 		t.Fatal(got)
+	}
+	r.stop("n0")
+	r.start("n0")
+	restarted := r.wait("n0", func(s api.Status) bool { return s.Leader == "n0" && s.Fleet.Live("n0") })
+	if got := restarted.Jobs[id1]; got == nil || got.ClosedAt != j.ClosedAt {
+		t.Fatal("lost closure time after restart", got)
 	}
 }
 
