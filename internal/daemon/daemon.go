@@ -28,25 +28,27 @@ import (
 )
 
 type server struct {
-	entry      *api.Client
-	worker     *api.Client
-	pending    workerPoll
-	nextChange time.Time
-	boot       string
-	catalog    control.Catalog
-	checks     map[string]chan error
-	finished   *copyResult
-	storage    *packages.Store
-	copying    string
-	copies     chan copyResult
-	dir        string
-	cfg        config.Node
-	db         *cluster.Store
-	session    *cluster.Session
-	executor   executor.Executor
-	preparing  map[string]control.Preparation
-	completed  chan prepared
-	facts      control.Facts
+	entry       *api.Client
+	worker      *api.Client
+	pending     workerPoll
+	storageID   string
+	storageDone chan control.StorageReport
+	nextChange  time.Time
+	boot        string
+	catalog     control.Catalog
+	checks      map[string]chan error
+	finished    *copyResult
+	storage     *packages.Store
+	copying     string
+	copies      chan copyResult
+	dir         string
+	cfg         config.Node
+	db          *cluster.Store
+	session     *cluster.Session
+	executor    executor.Executor
+	preparing   map[string]control.Preparation
+	completed   chan prepared
+	facts       control.Facts
 }
 
 func Serve(ctx context.Context, root string) error {

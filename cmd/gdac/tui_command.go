@@ -11,6 +11,7 @@ import (
 	"strings"
 	"unicode"
 
+	"gdac/internal/api"
 	"gdac/internal/diagnostic"
 
 	"github.com/rivo/uniseg"
@@ -126,6 +127,7 @@ func (w *commandOutput) Write(p []byte) (int, error) {
 }
 
 type commandResult struct {
+	publish           []string
 	output            string
 	failed, truncated bool
 }
@@ -134,6 +136,10 @@ func dashboardCommand(ctx context.Context, home, node string, args []string, wid
 	var out commandOutput
 	opts := commonOptions{dir: home, via: node, fromTUI: true}
 	err := opts.run(ctx, args, nil, &report{Writer: &out, width: width})
+	var preview *api.Publication
+	if !opts.json && errors.As(err, &preview) {
+		return commandResult{output: publicationText(preview), publish: append(slices.Clone(args), "--expected-digest", preview.Digest)}
+	}
 	failed := err != nil && !errors.Is(err, flag.ErrHelp) && !errors.Is(err, errOutputLimit)
 	if failed && !errors.Is(err, errNoMatch) && !errors.Is(err, errInconclusive) {
 		out.buf.Reset()
@@ -148,7 +154,7 @@ func dashboardCommand(ctx context.Context, home, node string, args []string, wid
 	if text == "" {
 		text = "No output"
 	}
-	return commandResult{text, failed, out.truncated}
+	return commandResult{output: text, failed: failed, truncated: out.truncated}
 }
 
 type commandBar struct {
@@ -188,6 +194,11 @@ func (d *dashboard) commandInput(k rune) {
 			b.hidden = true
 		}
 	case b.result != nil:
+		if k == 'y' && b.result.publish != nil {
+			b.pending, b.running = b.result.publish, true
+			b.result, b.top, b.rows = nil, 0, nil
+			return
+		}
 		switch k {
 		case 27, 'q', 'h', '\r', '\n':
 			d.command = nil
@@ -375,7 +386,9 @@ func (d *dashboard) drawCommandResult(lines []string, width int) {
 	b.page = min(len(b.rows), len(lines)-8)
 	b.top = min(b.top, len(b.rows)-b.page)
 	title, style := "Command", teal
-	if b.result.failed {
+	if b.result.publish != nil {
+		title, style = "Publish?", amber
+	} else if b.result.failed {
 		title, style = "Error", coral
 	} else if b.result.truncated {
 		title, style = "Truncated", amber
@@ -393,6 +406,9 @@ func (d *dashboard) drawCommandResult(lines []string, width int) {
 	}
 	if inner >= 56 {
 		keys = "↑↓ scroll   PgUp/Dn page   e edit   : command   Esc back"
+	}
+	if b.result.publish != nil {
+		keys = "y publish Esc cancel"
 	}
 	rows = append(rows, rule, d.paint(dim, cell(keys, inner)))
 	d.overlayPanel(lines, d.panel(w, title, note, rows, memoryGroup{}), width, w)

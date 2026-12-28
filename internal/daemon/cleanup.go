@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"time"
 
 	"gdac/internal/api"
 	"gdac/internal/control"
@@ -76,7 +77,18 @@ func (s *server) collect(ctx context.Context, apply bool) ([]api.Cleanup, error)
 // replica removal interrupted by the preceding process without deleting
 // anything else. A surviving but incomplete object is quarantined logically.
 func (s *server) recoverCleanup(st *control.State) {
+	// Keep only short-lived receipts. Never expire a pending authorization.
+	cutoff := time.Now().Add(-time.Minute).Unix()
+	for id, op := range st.Storage {
+		if op.Result != nil && op.CompletedAt < cutoff {
+			delete(st.Storage, id)
+		}
+	}
 	for digest, p := range st.Catalog.Pruning {
+		if p.Verifier == s.cfg.ID && p.Boot != s.boot && !deletionPending(st, p) {
+			delete(st.Catalog.Pruning, digest)
+			continue
+		}
 		if p.Target != s.cfg.ID || p.Boot == s.boot || !packages.DigestOK(digest) {
 			continue
 		}

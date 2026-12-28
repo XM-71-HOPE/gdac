@@ -22,9 +22,10 @@ func (e *requestError) Unwrap() error { return e.err }
 func writeDiagnostic(w io.Writer, err error) {
 	var result struct {
 		Error struct {
-			Code      string `json:"code"`
-			Message   string `json:"message"`
-			RequestID string `json:"request_id,omitempty"`
+			Details   *api.Publication `json:"details,omitempty"`
+			Code      string           `json:"code"`
+			Message   string           `json:"message"`
+			RequestID string           `json:"request_id,omitempty"`
 		} `json:"error"`
 	}
 	d := &result.Error
@@ -33,6 +34,7 @@ func writeDiagnostic(w io.Writer, err error) {
 		d.RequestID = req.id
 		err = req.err
 	}
+	errors.As(err, &d.Details)
 	d.Message = err.Error()
 	fallback := "invalid_argument"
 	switch {

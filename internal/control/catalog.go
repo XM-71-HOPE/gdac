@@ -39,11 +39,12 @@ type Transfer struct {
 }
 
 type Protection struct {
-	Boot   string `json:"boot"`
-	ID     string `json:"id"`
-	Ref    string `json:"ref"`
-	Target string `json:"target"`
-	Keep   string `json:"keep"`
+	Verifier string `json:"verifier,omitempty"`
+	Boot     string `json:"boot"`
+	ID       string `json:"id"`
+	Ref      string `json:"ref"`
+	Target   string `json:"target"`
+	Keep     string `json:"keep"`
 }
 
 type Catalog struct {

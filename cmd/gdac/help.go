@@ -70,7 +70,7 @@ var subcommands = map[string][]helpTopic{
 		{"backfill NODE on|off", "Allow smaller jobs to use spare capacity", ""},
 		{"auto-transfer NODE on|off", "Allow incoming automatic transfers", ""},
 		{"labels NODE LIST", "Replace node labels", "Use a comma-separated list, or an empty string to clear the labels."},
-		{"gc NODE [--dry-run | --apply]", "Preview or apply cleanup of unused environment instances", "Only supported on the serving voter."},
+		{"gc NODE [--dry-run | --apply]", "Preview or apply cleanup of unused environment instances", "Select a voting host or an online worker."},
 	},
 	"network": {
 		{"list [--short | --shortstat]", "List members, roles, access and endpoints", summaries},
@@ -86,8 +86,8 @@ var subcommands = map[string][]helpTopic{
 	"package": {
 		{"list [NAME@VERSION] [--node NODE] [--auto] [--unused-for 7d]", "Show replicas and transfers", "Use gdac --via VOTER package list --node WORKER to filter the catalog."},
 		{"inspect NAME@VERSION [--node NODE]", "Show replicas and transfers for one version", ""},
-		{"link /node/path NAME@VERSION [--node NODE]", "Register an external package directory", replicaTarget},
-		{"import /node/path NAME@VERSION [--node NODE]", "Copy a package into managed storage", replicaTarget},
+		{"link /node/path NAME@VERSION [--node NODE] [--expected-digest HEX]", "Register an external package directory", publicationHelp},
+		{"import /node/path NAME@VERSION [--node NODE] [--expected-digest HEX]", "Copy a package into managed storage", publicationHelp},
 		{"verify NAME@VERSION [--node NODE]", "Check the contents of a replica", replicaTarget + "\nOn a mismatch, exit 1 and keep the invalid replica record on JSON stdout."},
 		{"unlink NAME@VERSION [--node NODE]", "Unregister a link without deleting external files", replicaTarget},
 		{"transfer NAME@VERSION --to NODE", "Request a copy on another node", "Check error and done before polling gdac package list by ID. An existing copy can finish immediately with an empty ID."},
@@ -108,7 +108,8 @@ var subcommands = map[string][]helpTopic{
 	},
 }
 
-const replicaTarget = "Select a voting host with --node. Without it, use the configured default. An explicit --via must match the target."
+const replicaTarget = "Select a voting host or worker with --node. Defaults to the configured voting host.\nFor a voting target, --via must match. For a worker, --via selects the serving voter."
+const publicationHelp = replicaTarget + "\nFor a new version on a worker, confirm the manifest interactively or supply\n--expected-digest with all 64 lowercase hex digits. Existing versions must match."
 
 func helpFlag(arg string) bool { return arg == "--help" || arg == "-h" }
 

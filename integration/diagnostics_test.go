@@ -201,13 +201,14 @@ start="cat inputs/input/value >outputs/result"
 	for _, args := range [][]string{
 		{"package", "prune", ref, "--apply", "--dry-run"},
 		{"package", "prune", ref, "--dry-run", "--apply"},
-		{"--via", "n0", "package", "prune", ref, "--node", "rent", "--apply"},
 		{"package", "prune", "--auto", "--apply", "--node", ""},
 		{"package", "prune", "--auto", "--node", "--dry-run", "--apply"},
-		{"package", "prune", "--node", "rent", "--auto", "--apply"},
 	} {
 		r.reject(args...)
 	}
+	// An empty worker selection must never fall back to the serving voter.
+	r.cli("--via", "n0", "package", "prune", ref, "--node", "rent", "--apply")
+	r.cli("package", "prune", "--node", "rent", "--auto", "--apply")
 	catalog := func(args ...string) control.Catalog {
 		t.Helper()
 		var c control.Catalog
@@ -240,4 +241,19 @@ start="cat inputs/input/value >outputs/result"
 	if err := json.Unmarshal([]byte(out), &done); err != nil || !done.Done || done.Error != "" || done.ID != "" {
 		t.Fatal(err, out)
 	}
+	r.wait("n0", func(s api.Status) bool { return s.Jobs[id].Latest().Released })
+	if got := r.cli("node", "gc", "rent"); !strings.Contains(got, "eligible") {
+		t.Fatal(got)
+	}
+	if got := r.cli("node", "gc", "rent", "--apply"); !strings.Contains(got, "removed instance") {
+		t.Fatal(got)
+	}
+	r.cli("--via", "n0", "package", "verify", ref, "--node", "rent")
+	if got := r.cli("package", "prune", "--node", "rent", "--auto", "--apply"); !strings.Contains(got, "removed replica") {
+		t.Fatal(got)
+	}
+	if len(catalog().Versions[ref].Replicas) != 1 {
+		t.Fatal("worker cleanup touched wrong replica")
+	}
+
 }

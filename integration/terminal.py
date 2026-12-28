@@ -480,6 +480,43 @@ path.write_text(text)
             os.write(master, b"q")
             assert dashboard.wait(timeout=5) == 0
             assert termios.tcgetattr(slave) == before
+        # Use the same client and separate worker state. A new worker version
+        # requires consent even from the original administrator.
+        invite = work / "rent.invite"
+        cli("network", "invite", "--id", "rent", "--role", "worker", "--virtual", "16GiB",
+            "--port", str(free_ports()), "--out", invite)
+        cli("network", "join", "--dir", work / "rent", "--my-host", "127.0.0.1", invite)
+        worker = work / "rent/nodes/rent"
+        source = worker / "inbox/books"
+        source.mkdir(parents=True)
+        (source / "sample").write_text("demo")
+        with process([BIN / "gdacd", "--dir", worker]):
+            deadline = time.monotonic() + 15
+            while "rent" not in cli("nodes", "--presence", "online", "-s").split():
+                if time.monotonic() > deadline:
+                    raise RuntimeError("Worker never registered")
+                time.sleep(0.2)
+            ref = "worker/books@1.0.0"
+            args = ["package", "link", str(source), ref, "--node", "rent"]
+            with process([BIN / "gdac", *args], stdin=slave, stdout=slave,
+                         stderr=slave, env=env) as prompt:
+                expect(master, b"Publish this version? [y/N]")
+                os.write(master, b"\r")
+                assert prompt.wait(timeout=5) == 1
+            assert ref not in cli("package", "list")
+            with process([BIN / "gdac", "tui"], stdin=slave, stdout=slave,
+                         stderr=slave, env=env) as dashboard:
+                expect(master, b"Scheduler  local")
+                os.write(master, (":" + " ".join(args) + "\r").encode())
+                expect(master, b"y publish")
+                assert ref not in cli("package", "list")
+                os.write(master, b"y")
+                expect(master, b"Linked worker/books@1.0.0")
+                # The unchanged dashboard footer may not be repainted.
+                os.write(master, b"\rq")
+                assert dashboard.wait(timeout=5) == 0
+            cli("package", "verify", ref, "--node", "rent")
+        print("Passed worker CLI default refusal and TUI digest confirmation")
         print("Passed PTY, editor handoff, job descriptions, templates, dry run, private venv, outputs and live access changes")
 
 

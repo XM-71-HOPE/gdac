@@ -24,6 +24,7 @@ import (
 	"gdac/internal/diagnostic"
 	"gdac/internal/identity"
 	"gdac/internal/local"
+	"gdac/internal/packages"
 	"gdac/internal/scheduler"
 )
 
@@ -260,6 +261,13 @@ func (c *Client) request(ctx context.Context, node, addr, path string, in, out a
 		if !validErrorCode.MatchString(code) {
 			code = ""
 		}
+		if a, ok := in.(StorageAction); ok && path == "/v1/storage" && code == ConfirmationRequired && (a.Kind == "link" || a.Kind == "import") && a.ExpectedDigest == "" {
+			var preview Publication
+			if json.Unmarshal(b, &preview) == nil && packages.DigestOK(preview.Digest) && preview.Size >= 0 && preview.Node == a.Target && preview.Ref == a.Ref {
+				return diagnostic.Wrap(code, &preview)
+			}
+			return diagnostic.Errorf("invalid_response", "invalid publication preview")
+		}
 		if code == "result_unknown" {
 			return unknownResult(errors.New(string(bytes.TrimSpace(b))))
 		}
@@ -309,23 +317,33 @@ func mutating(path string, in any) bool {
 }
 
 type StorageAction struct {
-	Kind          string `json:"kind"`
-	Path          string `json:"path,omitempty"`
-	Ref           string `json:"ref,omitempty"`
-	Target        string `json:"target,omitempty"`
-	Enabled       bool   `json:"enabled,omitempty"`
-	Auto          bool   `json:"auto,omitempty"`
-	UnusedSeconds int64  `json:"unused_seconds,omitempty"`
-	Apply         bool   `json:"apply,omitempty"`
+	ExpectedDigest string `json:"expected_digest,omitempty"`
+	Kind           string `json:"kind"`
+	Path           string `json:"path,omitempty"`
+	Ref            string `json:"ref,omitempty"`
+	Target         string `json:"target,omitempty"`
+	Enabled        bool   `json:"enabled,omitempty"`
+	Auto           bool   `json:"auto,omitempty"`
+	UnusedSeconds  int64  `json:"unused_seconds,omitempty"`
+	Apply          bool   `json:"apply,omitempty"`
+}
+
+const ConfirmationRequired = "publication_confirmation_required"
+
+type Publication struct {
+	Node   string `json:"node"`
+	Ref    string `json:"ref"`
+	Digest string `json:"digest"`
+	Size   int64  `json:"size"`
+}
+
+func (p *Publication) Error() string {
+	return fmt.Sprintf("Publish %s from %s (%d bytes)? Confirm the manifest with --expected-digest %s", p.Ref, p.Node, p.Size, p.Digest)
 }
 
 const RemovedReplica = "removed replica"
 
-type Cleanup struct {
-	Ref    string `json:"ref"`
-	Reason string `json:"reason"`
-	Bytes  int64  `json:"bytes"`
-}
+type Cleanup = control.Cleanup
 
 // WorkerClient authenticates with a node leaf, never an operator credential.
 func WorkerClient(dir string, n config.Node) (*Client, error) {

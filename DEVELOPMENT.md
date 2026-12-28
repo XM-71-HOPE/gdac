@@ -13,6 +13,45 @@ the release criteria. This page records what has actually been tested.
 | Package transfer, cleanup and isolated environments | T07 staging, T22 and T30 automatic transfers, T61 repair and T68 retention checks tested. Two-daemon TLS transfer, job input read, deduplication and protected cleanup exercised with a small local package. |
 | Terminal client and operations guide | English CLI and TUI, interactive selection, submission and controls. A separate pseudo-terminal smoke test reached a live daemon, switched views and verified terminal restoration on exit. |
 
+## Worker packages and environment cleanup
+
+See the [operator walkthrough](README.md#manage-a-workers-packages) and
+[Worker authorization rules](docs/design/FILES_AND_ENVIRONMENT.md#worker-的文件管理授权).
+The interface uses the existing package commands and `node gc NODE`.
+Worker paths belong to the named target. The serving voter checks access,
+commits a session-bound operation and receives a scoped report. A report
+alone cannot publish a version. The catalog keeps the protected copy
+locked during deletion. An interrupted deletion is reconciled without
+replaying the old grant.
+
+- `go test ./internal/daemon ./cmd/gdac -run 'WorkerStorage|WorkerCleanup|StorageEndpoint|DashboardPublication'`
+  checks session changes, receipt scope, repeated reports, lock recovery,
+  endpoint conflicts, digest parsing and the dashboard's default refusal
+  using test fixtures.
+- `GDAC_RACE_DAEMONS=1 go test -race ./integration -run 'TestPreflightTransfersAndStorage|TestWorkerStorage' -count=1`
+  passed with race instrumentation in both binaries. T07, T08, T14, T22,
+  T30 and T68 cover manifest approval, changes after preview, imports,
+  external links, invalidation, manual and automatic transfers, protected
+  removal, and instance GC after a job exits. The tests use loopback TLS,
+  temporary files, a compute voter and a Worker with virtual GPU budgets.
+- `make build` followed by `UV_OFFLINE=1 UV_PYTHON_DOWNLOADS=never python3 integration/terminal.py`
+  verified interactive cancellation in the CLI and confirmed publication
+  from the TUI, including a final content check.
+- A separate four-daemon loopback exercise used two voting-only hosts,
+  a compute voter and a Worker. One voting-only host verified the Worker
+  replica through the API. The other coordinated its deletion while the
+  compute voter held the protected copy. The surviving copy verified after
+  removal. No live GPU, remote deployment or rented machine was used.
+
+The full `go test ./...` and `go test -race ./...` runs passed. The integration
+package took 234.6 s and 233.8 s respectively. `go vet ./...` passed.
+
+Upgrade all participants together. A Worker handles one filesystem
+operation at a time in addition to its normal transfer loop. GC reports
+are limited to 64 KiB. If the Worker reports an oversized result after
+applying cleanup, check the remaining instances before retrying. No
+offline node-forgetting or last-copy override is included.
+
 ## CLI command grouping and endpoint selection
 
 The [command tree](docs/design/TERMINAL.md#命令分层与节点选择) is shared
@@ -529,7 +568,7 @@ concurrent allocations, selecting a stable minimum set of 16 victims.
   voters. Entries relay end-to-end TLS to voters. Workers poll voting
   gateways and report evidence for local attempts. They require trusted
   execution and truthful reports. The API accepts bounded requests (256 KiB).
-  Direct worker storage administration is outside this interface.
+  Worker storage operations require authorization through a voter.
   Network tests used loopback with simulated GPUs. Public WANs and rented
   hosts have not been tested. Operators restart the daemon manually.
 - Control state uses a single replicated JSON snapshot and conditional writes.

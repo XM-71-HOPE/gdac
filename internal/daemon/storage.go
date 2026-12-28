@@ -40,6 +40,10 @@ func (s *server) state(ctx context.Context) (*control.State, cluster.View, error
 }
 
 func (s *server) record(ctx context.Context, update func(*control.State, control.Fleet) error) error {
+	return s.recordFor(ctx, "", update)
+}
+
+func (s *server) recordFor(ctx context.Context, worker string, update func(*control.State, control.Fleet) error) error {
 	for {
 		st, v, err := s.state(ctx)
 		if err != nil {
@@ -49,6 +53,12 @@ func (s *server) record(ctx context.Context, update func(*control.State, control
 		if err != nil {
 			return err
 		}
+		if worker != "" {
+			member := v.Network.Nodes[worker]
+			if member.Phase != cluster.Active || member.Kind() != cluster.Worker || f[worker].Session == "" {
+				return errors.New("worker offline or inactive")
+			}
+		}
 		if err := update(st, f); err != nil {
 			return err
 		}
@@ -56,7 +66,12 @@ func (s *server) record(ctx context.Context, update func(*control.State, control
 		if err != nil {
 			return err
 		}
-		if err := s.session.Record(ctx, v, data); !errors.Is(err, cluster.ErrConflict) {
+		if worker != "" {
+			err = s.session.RecordNodeEdit(ctx, v, data, worker)
+		} else {
+			err = s.session.Record(ctx, v, data)
+		}
+		if !errors.Is(err, cluster.ErrConflict) {
 			return err
 		}
 	}
@@ -121,8 +136,10 @@ func (s *server) storageAction(w http.ResponseWriter, r *http.Request) {
 	if !readJSON(w, r, &a) {
 		return
 	}
-	if a.Kind != "storage" && a.Kind != "transfer" && a.Target != "" && a.Target != s.cfg.ID {
-		http.Error(w, "storage target must match the serving node", 400)
+	node := s.cfg.ID
+	worker := ""
+	if a.ExpectedDigest != "" && ((a.Kind != "link" && a.Kind != "import") || !packages.DigestOK(a.ExpectedDigest)) {
+		http.Error(w, "invalid expected digest", 400)
 		return
 	}
 	ctx := r.Context()
@@ -135,6 +152,14 @@ func (s *server) storageAction(w http.ResponseWriter, r *http.Request) {
 			readError(w, err)
 			return
 		}
+		if a.Kind != "transfer" && a.Target != "" && a.Target != node {
+			member := v.Network.Nodes[a.Target]
+			if member.Phase != cluster.Active || member.Kind() != cluster.Worker || a.Kind == "allow-auto" {
+				http.Error(w, "storage target must match the serving node or an active worker", 400)
+				return
+			}
+			node, worker = a.Target, a.Target
+		}
 		if a.Kind == "transfer" {
 			if target, ok := v.Network.Nodes[a.Target]; ok && target.Kind() == cluster.Entry {
 				http.Error(w, "entry nodes cannot receive packages", http.StatusConflict)
@@ -143,7 +168,17 @@ func (s *server) storageAction(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if a.Kind == "gc" {
-		rows, err := s.collect(ctx, a.Apply)
+		var rows []api.Cleanup
+		var err error
+		if worker != "" {
+			var report *control.StorageReport
+			report, err = s.workerOperation(ctx, worker, &control.StorageOperation{Kind: "gc", Apply: a.Apply})
+			if err == nil {
+				rows = report.Rows
+			}
+		} else {
+			rows, err = s.collect(ctx, a.Apply)
+		}
 		if err != nil {
 			writeAPIError(w, err, 409)
 			return
@@ -170,34 +205,54 @@ func (s *server) storageAction(w http.ResponseWriter, r *http.Request) {
 	var reg control.Replica
 	var checked *control.Version
 	var invalid string
+	var op *control.StorageOperation
 	switch a.Kind {
 	case "link", "import":
-		if _, _, err := packages.ParseRef(a.Ref); err != nil || !s.permitted(a.Path) {
+		if _, _, err := packages.ParseRef(a.Ref); err != nil || !filepath.IsAbs(a.Path) || filepath.Clean(a.Path) != a.Path || len(a.Path) > 4096 {
 			http.Error(w, "expected name@version and an absolute path under the node inbox or an approved link root", 400)
 			return
 		}
-		m, err := packages.Scan(a.Path)
-		if err != nil {
-			writeAPIError(w, err, 400)
-			return
-		}
-		digest, size, err = m.Identify()
-		if err != nil {
-			writeAPIError(w, err, 400)
-			return
-		}
-		reg = control.Replica{Origin: a.Kind, LastUsed: time.Now().Unix()}
-		if a.Kind == "import" {
-			if err := s.storage.Import(a.Path, m, digest); err != nil {
+		if worker != "" {
+			st, _, err := s.state(ctx)
+			if err != nil {
+				readError(w, err)
+				return
+			}
+			op = &control.StorageOperation{Kind: a.Kind, Path: a.Path, Ref: a.Ref, Digest: a.ExpectedDigest}
+			if known := st.Catalog.Versions[a.Ref]; known != nil {
+				if op.Digest != "" && op.Digest != known.Digest {
+					http.Error(w, "expected digest conflicts with published version", 409)
+					return
+				}
+				op.Digest = known.Digest
+			}
+			if op.Digest == "" {
+				op.Kind = "scan"
+			}
+			report, err := s.workerOperation(ctx, worker, op)
+			if err != nil {
 				writeAPIError(w, err, 409)
 				return
 			}
+			digest, size = report.Digest, report.Size
+			if op.Kind == "scan" {
+				w.Header().Set(api.ErrorCodeHeader, api.ConfirmationRequired)
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(http.StatusConflict)
+				respond(w, api.Publication{Node: worker, Ref: a.Ref, Size: size, Digest: digest})
+				return
+			}
 		} else {
-			reg.Path = a.Path
+			var err error
+			digest, size, err = s.stagePackage(a.Kind, a.Path, a.ExpectedDigest)
+			if err != nil {
+				writeAPIError(w, err, 409)
+				return
+			}
 		}
-		if err := s.saveManifest(m, digest); err != nil {
-			writeAPIError(w, err, 500)
-			return
+		reg = control.Replica{Origin: a.Kind, LastUsed: time.Now().Unix()}
+		if a.Kind == "link" {
+			reg.Path = a.Path
 		}
 	case "verify":
 		st, _, err := s.state(ctx)
@@ -209,6 +264,24 @@ func (s *server) storageAction(w http.ResponseWriter, r *http.Request) {
 		if checked == nil {
 			http.Error(w, "unknown version", 404)
 			return
+		}
+		if worker != "" {
+			rep, ok := checked.Replicas[worker]
+			if !ok || st.Catalog.Pruning[checked.Digest].ID != "" {
+				http.Error(w, "missing replica or cleanup pending", 409)
+				return
+			}
+			op = &control.StorageOperation{Kind: "verify", Ref: a.Ref, Digest: checked.Digest}
+			if rep.Origin == "link" {
+				op.Path = rep.Path
+			}
+			report, err := s.workerOperation(ctx, worker, op)
+			if err != nil {
+				writeAPIError(w, err, 409)
+				return
+			}
+			invalid = report.Invalid
+			break
 		}
 		dir, err := s.replicaPath(checked)
 		if err != nil {
@@ -253,9 +326,15 @@ func (s *server) storageAction(w http.ResponseWriter, r *http.Request) {
 		respond(w, st.Catalog)
 		return
 	}
-	err := s.record(ctx, func(st *control.State, f control.Fleet) error {
+	err := s.recordFor(ctx, worker, func(st *control.State, f control.Fleet) error {
 		c := &st.Catalog
-		node := s.cfg.ID
+		if op != nil {
+			slot := st.Storage[worker]
+			if f[worker].Session != op.Session || slot == nil || slot.ID != op.ID || slot.Result == nil || slot.Result.Error != "" {
+				return errors.New("worker operation superseded, retry")
+			}
+			delete(st.Storage, worker)
+		}
 		switch a.Kind {
 		case "link", "import":
 			if err := c.Register(node, a.Ref, digest, size, reg); err != nil {
@@ -354,6 +433,9 @@ func (s *server) prune(ctx context.Context, a api.StorageAction) ([]api.Cleanup,
 	}
 	before := time.Now().Add(-time.Duration(a.UnusedSeconds) * time.Second)
 	node := s.cfg.ID
+	if a.Target != "" {
+		node = a.Target
+	}
 	var plan []api.Cleanup
 	for _, ref := range slices.Sorted(maps.Keys(st.Catalog.Versions)) {
 		ver := st.Catalog.Versions[ref]
@@ -378,7 +460,7 @@ func (s *server) prune(ctx context.Context, a api.StorageAction) ([]api.Cleanup,
 			}
 		}
 		if a.Apply {
-			row.Reason, err = s.removeReplica(ctx, ref, before, a.Auto)
+			row.Reason, err = s.removeReplica(ctx, node, ref, before, a.Auto)
 			if err != nil {
 				return plan, err
 			}

@@ -1,0 +1,224 @@
+package daemon
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"strings"
+	"time"
+	"unicode"
+
+	"gdac/internal/config"
+	"gdac/internal/control"
+	"gdac/internal/diagnostic"
+	"gdac/internal/packages"
+)
+
+// One slot per worker. The session fence and the operation ID make a lost
+// poll response safe: the worker reports the same result until acknowledged.
+// A subsequent request can replace a completed receipt, never an active grant.
+func (s *server) workerOperation(ctx context.Context, node string, op *control.StorageOperation) (*control.StorageReport, error) {
+	if op.ID == "" {
+		op.ID = config.ID()
+	}
+	err := s.recordFor(ctx, node, func(st *control.State, f control.Fleet) error {
+		n := f[node]
+		if op.Session != "" && op.Session != n.Session {
+			return errors.New("worker offline or session changed")
+		}
+		if !n.StorageOps {
+			return errors.New("update the worker to support storage operations")
+		}
+		if old := st.Storage[node]; old != nil && old.Result == nil {
+			return diagnostic.Errorf("storage_busy", "worker storage operation in progress")
+		}
+		if op.Kind == "delete" && !ownsCleanup(st, node, op) {
+			return errors.New("cleanup ownership changed")
+		}
+		if st.Storage == nil {
+			st.Storage = make(map[string]*control.StorageOperation)
+		}
+		op.Session = n.Session
+		st.Storage[node] = op
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	tick := time.NewTicker(150 * time.Millisecond)
+	defer tick.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return nil, diagnostic.Wrap("result_unknown", ctx.Err())
+		case <-tick.C:
+		}
+		st, v, err := s.state(ctx)
+		if err != nil {
+			return nil, diagnostic.Wrap("result_unknown", err)
+		}
+		slot := st.Storage[node]
+		if slot == nil || slot.ID != op.ID {
+			return nil, diagnostic.Errorf("result_unknown", "worker receipt replaced, check state before retrying")
+		}
+		if r := slot.Result; r != nil {
+			if r.Error != "" {
+				return nil, diagnostic.Errorf("worker_storage_failed", "worker %s: %s", node, r.Error)
+			}
+			return r, nil
+		}
+		if _, ok := v.Active[node]; !ok {
+			return nil, diagnostic.Errorf("result_unknown", "worker disconnected, reconciliation pending")
+		}
+	}
+}
+
+func ownsCleanup(st *control.State, node string, op *control.StorageOperation) bool {
+	lock := st.Catalog.Pruning[op.Digest]
+	return lock.Verifier != "" && lock.ID == op.ID && lock.Target == node && lock.Ref == op.Ref
+}
+
+func safeStorageText(s string) string {
+	if len(s) > 1024 {
+		return "worker diagnostic too long"
+	}
+	return strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) || unicode.Is(unicode.Cf, r) {
+			return ' '
+		}
+		return r
+	}, s)
+}
+
+// No worker response can publish a version. Registration and verification
+// require another authorized CAS by the requesting voter. Only a previously
+// authorized delete can settle a cleanup lock during reconciliation.
+func observeStorage(st *control.State, node, session string, r *control.StorageReport) {
+	op := st.Storage[node]
+	if op == nil || op.Result != nil {
+		return
+	}
+	result := &control.StorageReport{ID: op.ID}
+	switch {
+	case op.Session != session:
+		result.Error = "worker restarted, previous storage result unknown"
+	case r == nil || r.ID != op.ID:
+		return
+	case r.Error != "":
+		result.Error = safeStorageText(r.Error)
+	case op.Kind == "scan" || op.Kind == "link" || op.Kind == "import":
+		if !packages.DigestOK(r.Digest) || r.Size < 0 || op.Digest != "" && r.Digest != op.Digest {
+			result.Error = "unexpected package digest or size"
+		} else {
+			result.Digest, result.Size = r.Digest, r.Size
+		}
+	case op.Kind == "verify":
+		result.Invalid = safeStorageText(r.Invalid)
+	case op.Kind == "gc":
+		if data, _ := json.Marshal(r.Rows); len(data) > maxStorageRowsBytes {
+			result.Error = "worker cleanup report too large"
+		} else {
+			result.Rows = []control.Cleanup{}
+			for _, row := range r.Rows {
+				result.Rows = append(result.Rows, control.Cleanup{Ref: safeStorageText(row.Ref), Reason: safeStorageText(row.Reason)})
+			}
+		}
+	case op.Kind != "delete":
+		result.Error = "unknown storage operation"
+	}
+	if op.Kind == "delete" && ownsCleanup(st, node, op) {
+		v := st.Catalog.Versions[op.Ref]
+		if v != nil && v.Digest == op.Digest {
+			if result.Error == "" {
+				delete(v.Replicas, node)
+			} else if rep, ok := v.Replicas[node]; ok {
+				rep.Invalid = "interrupted cleanup, run gdac package verify"
+				v.Replicas[node] = rep
+			}
+		}
+		delete(st.Catalog.Pruning, op.Digest)
+	}
+	op.Result = result
+	op.CompletedAt = time.Now().Unix()
+	op.Path = ""
+}
+
+const maxStorageRowsBytes = 64 << 10
+
+// Only the polling loop touches the slot. Filesystem operations run off the
+// heartbeat path, including directory scans and calls back to the gateway.
+func (s *server) storageTick(ctx context.Context, op *control.StorageOperation) {
+	if op == nil || op.Session != s.facts.Session {
+		return
+	}
+	if op.ID != s.storageID {
+		done := make(chan control.StorageReport, 1)
+		s.storageID, s.storageDone = op.ID, done
+		go func() { done <- s.runStorage(ctx, *op) }()
+	}
+	select {
+	case r := <-s.storageDone:
+		s.pending.Storage = &r
+	default:
+	}
+}
+
+func (s *server) runStorage(ctx context.Context, op control.StorageOperation) control.StorageReport {
+	r := control.StorageReport{ID: op.ID}
+	var err error
+	switch op.Kind {
+	case "scan", "link", "import":
+		r.Digest, r.Size, err = s.stagePackage(op.Kind, op.Path, op.Digest)
+	case "verify":
+		path := s.storage.Path(op.Digest)
+		if op.Path != "" {
+			if !s.permitted(op.Path) {
+				return control.StorageReport{ID: op.ID, Error: "link outside approved roots"}
+			}
+			path = op.Path
+		}
+		if e := packages.Verify(path, op.Digest); e != nil {
+			r.Invalid = safeStorageText(e.Error())
+		}
+	case "delete":
+		err = s.storage.DeleteManaged(op.Digest)
+	case "gc":
+		r.Rows, err = s.collect(ctx, op.Apply)
+		if data, _ := json.Marshal(r.Rows); len(data) > maxStorageRowsBytes {
+			r.Rows = nil
+			err = errors.New("cleanup report too large, inspect the worker before retrying")
+		}
+	default:
+		err = errors.New("unknown storage operation")
+	}
+	if err != nil {
+		r.Error = safeStorageText(err.Error())
+	}
+	return r
+}
+
+func (s *server) stagePackage(kind, path, expected string) (string, int64, error) {
+	if !s.permitted(path) {
+		return "", 0, errors.New("expected an absolute path under the node inbox or an approved link root")
+	}
+	m, err := packages.Scan(path)
+	if err != nil {
+		return "", 0, err
+	}
+	digest, size, err := m.Identify()
+	if err != nil {
+		return "", 0, err
+	}
+	if expected != "" && digest != expected {
+		return "", 0, diagnostic.Errorf("digest_mismatch", "manifest does not match expected digest")
+	}
+	if kind == "scan" {
+		return digest, size, nil
+	}
+	if kind == "import" {
+		if err := s.storage.Import(path, m, digest); err != nil {
+			return "", 0, err
+		}
+	}
+	return digest, size, s.saveManifest(m, digest)
+}

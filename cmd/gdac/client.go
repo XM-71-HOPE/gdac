@@ -158,7 +158,7 @@ func (o commonOptions) remote(ctx context.Context, args []string, in io.Reader, 
 	}
 	switch args[0] {
 	case "gc", "link", "import", "transfer", "verify", "unlink", "pin", "unpin", "allow-auto", "storage", "inspect", "rm", "prune":
-		return o.storage(ctx, args, out)
+		return o.storage(ctx, args, in, out)
 	case "status", "job", "jobs", "nodes":
 		return o.inspect(ctx, args, out, mode)
 	case "node":

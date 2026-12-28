@@ -267,6 +267,9 @@ func retire(st *control.State, n *cluster.Network, id string) error {
 	if p.Compute != nil && p.Phase == cluster.Active && len(n.Voters()) <= 1 {
 		return errors.New("cannot remove the last voter")
 	}
+	if op := st.Storage[id]; op != nil && op.Result == nil {
+		return errors.New("worker storage operation in progress")
+	}
 	if st.Handoffs[id] != nil {
 		return errors.New("handoff in progress")
 	}
@@ -281,7 +284,7 @@ func retire(st *control.State, n *cluster.Network, id string) error {
 		}
 	}
 	for _, p := range st.Catalog.Pruning {
-		if p.Target == id || p.Keep == id {
+		if p.Target == id || p.Keep == id || p.Verifier == id {
 			return errors.New("cleanup in progress")
 		}
 	}

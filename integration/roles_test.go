@@ -52,6 +52,9 @@ func TestWorkerOutageT10T13T65(t *testing.T) {
 	if err = c.Call(t.Context(), "", "/v1/actions", control.Action{Kind: "cancel"}, new(any)); err == nil || !strings.Contains(err.Error(), "403") {
 		t.Fatal("worker has operator privileges", err)
 	}
+	if err = c.Call(t.Context(), "", "/v1/storage", api.StorageAction{Kind: "gc", Target: "rented", Apply: true}, new(any)); err == nil || !strings.Contains(err.Error(), "403") {
+		t.Fatal("worker authorized its own storage request", err)
+	}
 	st := r.wait("n0", func(st api.Status) bool { return st.Fleet.Live("rented") })
 	if len(st.Gateways) != 1 || st.Gateways["n0"] == "" || st.Leader != "n0" || !strings.Contains(r.cli("network", "list"), "rented  worker  active") {
 		t.Fatal("worker became a gateway or a voter")

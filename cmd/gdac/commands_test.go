@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"gdac/internal/cluster"
 	"gdac/internal/diagnostic"
 )
 
@@ -88,8 +89,6 @@ func TestCommandTreeAndOptions(t *testing.T) {
 	for line, want := range map[string]string{
 		"package rm a@1.0.0": "invalid_argument", "package rm invalid --node desk": "invalid_argument",
 		"package rm a@1.0.0 --node desk --node desk": "invalid_argument",
-		"--via book package rm a@1.0.0 --node desk":  "target_mismatch",
-		"--via book node gc desk --apply":            "target_mismatch",
 		"package prune --auto --apply --dry-run":     "invalid_argument",
 		"--request-id hello package pin x@1.0.0":     "unsupported_operation",
 		"package list --node=":                       "invalid_argument",
@@ -135,6 +134,48 @@ func TestJSONDiagnosticCodes(t *testing.T) {
 		var v cliFailure
 		if json.Unmarshal(b.Bytes(), &v) != nil || v.Error.Code != want || (want == "result_unknown" && (v.Error.RequestID != "run-17" || v.Error.Message != "lost response")) {
 			t.Error(b.String())
+		}
+	}
+}
+
+func TestStorageEndpointAndDigest(t *testing.T) {
+	voter := cluster.Participant{Role: cluster.Compute, Phase: cluster.Active}
+	worker := cluster.Participant{Role: cluster.Worker, Phase: cluster.Active}
+	if _, err := storageEndpoint("book", "desk", voter); diagnostic.Code(err, "") != "target_mismatch" {
+		t.Fatal(err)
+	}
+	if got, err := storageEndpoint("desk", "rent", worker); err != nil || got != "desk" {
+		t.Fatal(got, err)
+	}
+	if got, err := storageEndpoint("", "rent", worker); err != nil || got != "" {
+		t.Fatal(got, err)
+	}
+	digest := strings.Repeat("a", 64)
+	for _, args := range []string{"import /data a@1.0.0 --expected-digest " + digest, "link --expected-digest=" + digest + " /data a@1.0.0 --node rent"} {
+		if a, err := parseStorage(strings.Fields(args)); err != nil || a.ExpectedDigest != digest {
+			t.Fatal(a, err)
+		}
+	}
+	for _, args := range []string{"import /data a@1.0.0 --expected-digest short", "pin a@1.0.0 --expected-digest " + digest, "link /data a@1.0.0 --expected-digest " + digest + " --expected-digest=" + digest} {
+		if _, err := parseStorage(strings.Fields(args)); err == nil {
+			t.Fatal(args)
+		}
+	}
+}
+
+func TestDashboardPublicationRequiresConfirmation(t *testing.T) {
+	for _, key := range []rune{27, '\r', 'y'} {
+		d := dashboardFixture()
+		d.openCommand()
+		args := []string{"package", "link", "/data", "a@1.0.0", "--node", "rent", "--expected-digest", strings.Repeat("a", 64)}
+		d.finishCommand(commandResult{publish: args})
+		d.commandInput(key)
+		if key != 'y' {
+			if d.command != nil {
+				t.Fatal("default must cancel")
+			}
+		} else if !d.command.running || !slices.Equal(d.command.pending, args) || d.command.result != nil {
+			t.Fatal("changed approval")
 		}
 	}
 }

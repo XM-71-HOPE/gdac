@@ -349,10 +349,13 @@ using node edits. Older daemons can discard overrides when writing state.
 
 ## Work with packages
 
-Node paths belong to the voting host selected by `--node` or, if omitted,
-the configured default host. For local file operations an explicit `--via`
-must match that host. Directory queries can use another voter or an Entry
-to inspect replicas on any node. By default, create
+Paths belong to the host named by `--node`. Omitting it selects the configured
+default voting host for local file operations. When the target is a voting
+host, an explicit `--via` must match it. When the target is a Worker,
+`--via` selects the voter that authorizes the request. Directory queries
+can use any voter or an Entry to inspect replicas on any node.
+
+By default, create
 an `inbox` directory under that node's directory and put a dataset in it.
 Additional allowed paths can be set as absolute `link_roots` on that node.
 Never authorize a directory containing node credentials. The package scanner
@@ -393,10 +396,9 @@ input on an otherwise idle node. Use `gdac package allow-auto datasets/books@1.4
 to disable automatic transfer of all versions of the package. Preview cleanup
 with `gdac package prune --node NODE --auto --unused-for 7d`. Applying the preview
 requires repeating the selection with `--apply`. Combining `--apply` with
-`--dry-run` is an error. Cleanup runs on the selected voting host only.
-Worker catalog entries can be inspected, but remote Worker cleanup is
-unsupported. A writable external link
-alone cannot justify removing the last managed copy.
+`--dry-run` is an error. Cleanup can target a voting host or Worker.
+GDAC requires a verified, protected managed copy on another voting host.
+A writable link or a Worker alone cannot justify deletion.
 
 To remove one managed replica, preview it with
 `gdac package prune datasets/books@1.4.0 --node desk`. Then run
@@ -405,6 +407,50 @@ protection checks to that one copy. The target is required. Missing or
 protected copies return a nonzero exit code. For an external link,
 `gdac package unlink datasets/books@1.4.0 --node desk` removes the
 registration and keeps the external files.
+
+### Manage a Worker's packages
+
+Use an Operator or Admin client. Keep the Worker online and upgrade the
+client, voters and Worker together. In these examples `desk` is a voter,
+`rental` is the Worker, and `/data/books` is under an approved link root on
+`rental`. The Worker needs no Operator credentials.
+
+```sh
+gdac --via desk package import /data/books datasets/books@1.4.0 --node rental
+gdac package verify datasets/books@1.4.0 --node rental
+gdac package transfer datasets/books@1.4.0 --to desk
+gdac package list datasets/books@1.4.0
+```
+
+To publish a new version from a Worker, `package import` and `package link`
+first show the node, version, byte count and full manifest digest. Compare
+the digest with a trusted reference. Press `y` to approve or Enter to cancel.
+The dashboard command bar offers the same choice. GDAC rescans the directory
+on approval. A change to the manifest stops publication. For an existing
+version, GDAC requires its recorded digest and skips the prompt.
+
+For automation, supply `--expected-digest "$DIGEST"` with the trusted
+64-character lowercase hex digest of the **package manifest**. Without it,
+a new Worker version in `--json` mode returns a nonzero exit and
+`error.code = publication_confirmation_required` on stderr. The preview is
+in `error.details` with `node`, `ref`, `size` in bytes and `digest`. No version
+is published. Avoid automatically approving a value reported by the Worker.
+
+After the transfer to `desk` completes, preview removal on `rental`. The
+second preview below covers automatic replicas only. Instance cleanup
+is separate and keeps job outputs.
+
+```sh
+gdac package prune datasets/books@1.4.0 --node rental
+gdac package prune --node rental --auto --unused-for 7d
+gdac node gc rental
+```
+
+Add `--apply` to a selected preview to run its checks again and clean up.
+A Worker handles one local storage request at a time. If a connection drops,
+check the catalog before retrying. An authorized deletion may still finish.
+If the Worker restarts during deletion, check the affected replica with
+`gdac package verify REF --node rental`. GDAC never replays the old delete.
 
 ## Interactive dashboard
 
@@ -825,9 +871,9 @@ A `worker` polls trusted endpoints for preparation requests, granted
 commands and authorized transfers. Use
 `gdac package transfer REF --to rental` on a trusted endpoint or submit with
 `--auto-transfer`. Operator logs and output downloads contact the worker
-directly. Cluster management and local storage commands such as `package import`,
-`package prune` and `node gc` require a trusted endpoint. Automated cleanup on trusted
-hosts never relies on a worker as the surviving copy.
+directly. To [manage the Worker's packages](#manage-a-workers-packages),
+send the request through a voter. The Worker polls for operations scoped to
+its own session. It cannot approve publication or act as a protected keeper.
 
 Workers still need to be trusted with the environments they prepare, data
 they receive, execution of assigned commands and accuracy of reports. Keep

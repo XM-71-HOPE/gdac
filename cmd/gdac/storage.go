@@ -1,20 +1,24 @@
 package main
 
 import (
+	"bufio"
 	"context"
 	"errors"
 	"fmt"
 	"io"
 	"math"
+	"os"
 	"strconv"
 	"strings"
 	"time"
 
 	"gdac/internal/api"
+	"gdac/internal/cluster"
 	"gdac/internal/control"
 	"gdac/internal/diagnostic"
 	"gdac/internal/identity"
 	"gdac/internal/packages"
+	"golang.org/x/term"
 )
 
 // A catalog filter is independent of the HTTP peer. Mutations of local
@@ -34,9 +38,25 @@ func parseStorage(args []string) (api.StorageAction, error) {
 func storageArgs(a *api.StorageAction, args []string) error {
 	var operands []string
 	target := oneOption(&a.Target)
+	expected := oneOption(&a.ExpectedDigest)
 	for i := 0; i < len(args); i++ {
 		arg := args[i]
-		if arg == "--node" || strings.HasPrefix(arg, "--node=") {
+		if arg == "--expected-digest" || strings.HasPrefix(arg, "--expected-digest=") {
+			if a.Kind != "import" && a.Kind != "link" {
+				return errors.New("--expected-digest is only for package link and import")
+			}
+			val, inline := strings.CutPrefix(arg, "--expected-digest=")
+			if !inline {
+				i++
+				if i == len(args) {
+					return errors.New("missing --expected-digest value")
+				}
+				val = args[i]
+			}
+			if expected(val) != nil || !packages.DigestOK(val) {
+				return errors.New("expected one full manifest digest (64 lowercase hex digits)")
+			}
+		} else if arg == "--node" || strings.HasPrefix(arg, "--node=") {
 			switch a.Kind {
 			case "gc", "transfer", "allow-auto":
 				return fmt.Errorf("%s does not take --node", publicName(a.Kind))
@@ -69,7 +89,7 @@ func storageArgs(a *api.StorageAction, args []string) error {
 		}
 	case "link", "import":
 		if len(args) != 2 || !strings.HasPrefix(args[0], "/") || args[1] == "" {
-			return fmt.Errorf("usage: gdac package %s /node/path NAME@VERSION [--node NODE]", a.Kind)
+			return fmt.Errorf("usage: gdac package %s /node/path NAME@VERSION [--node NODE] [--expected-digest HEX]", a.Kind)
 		}
 		a.Path, a.Ref = args[0], args[1]
 	case "transfer":
@@ -151,16 +171,13 @@ func storageArgs(a *api.StorageAction, args []string) error {
 	return nil
 }
 
-func (o commonOptions) storage(ctx context.Context, args []string, out io.Writer) error {
+func (o commonOptions) storage(ctx context.Context, args []string, in io.Reader, out io.Writer) error {
 	node, asJSON := o.via, o.json
 	a, err := parseStorage(args)
 	if err != nil {
 		return err
 	}
 	local := a.Kind != "storage" && a.Kind != "transfer" && a.Kind != "allow-auto"
-	if local && a.Target != "" && node != "" && a.Target != node {
-		return diagnostic.Errorf("target_mismatch", "%s target must match the API endpoint. Omit --via or choose the same voter", publicName(args[0]))
-	}
 	c, err := api.Open(o.dir)
 	if err != nil {
 		return diagnostic.Wrap("client_not_configured", err)
@@ -169,10 +186,21 @@ func (o commonOptions) storage(ctx context.Context, args []string, out io.Writer
 		if a.Target == "" {
 			a.Target = c.DefaultEndpoint()
 		}
-		if a.Target == "" || node != "" && node != a.Target {
-			return diagnostic.Errorf("target_mismatch", "%s target must match the API endpoint. Select the target with --node or omit --via", publicName(args[0]))
+		if a.Target == "" {
+			return diagnostic.Errorf("target_mismatch", "select a storage target")
 		}
-		node = a.Target
+		var member cluster.Participant
+		if a.Target != c.DefaultEndpoint() && a.Target != node {
+			var members map[string]cluster.Participant
+			if err := c.Call(ctx, node, "/v1/network", nil, &members); err != nil {
+				return err
+			}
+			member = members[a.Target]
+		}
+		node, err = storageEndpoint(node, a.Target, member)
+		if err != nil {
+			return err
+		}
 	}
 	v := terminalReport(out)
 	if args[0] == "rm" {
@@ -229,7 +257,23 @@ func (o commonOptions) storage(ctx context.Context, args []string, out io.Writer
 			result = new(bool)
 		}
 		if err := c.Call(ctx, node, "/v1/storage", a, result); err != nil {
-			return err
+			var preview *api.Publication
+			input, ok := in.(*os.File)
+			if !errors.As(err, &preview) || !ok || !term.IsTerminal(int(input.Fd())) {
+				return err
+			}
+			for line := range strings.SplitSeq(publicationText(preview), "\n") {
+				v.line(0, "33", line)
+			}
+			fmt.Fprint(v, "Publish this version? [y/N] ")
+			answer, readErr := bufio.NewReader(input).ReadString('\n')
+			if readErr != nil || !strings.EqualFold(strings.TrimSpace(answer), "y") {
+				return diagnostic.Errorf("cancelled", "publication cancelled")
+			}
+			a.ExpectedDigest = preview.Digest
+			if err := c.Call(ctx, node, "/v1/storage", a, result); err != nil {
+				return err
+			}
 		}
 		v.storageResult(a, result)
 		return nil
@@ -238,4 +282,22 @@ func (o commonOptions) storage(ctx context.Context, args []string, out io.Writer
 		return err
 	}
 	return printJSON(out, result)
+}
+
+func publicationText(p *api.Publication) string {
+	return fmt.Sprintf("Node      %s\nPackage   %s\nSize      %d bytes\nDigest    %s", p.Node, p.Ref, p.Size, p.Digest)
+}
+
+// Only an explicit worker target permits a different serving voter.
+func storageEndpoint(via, target string, member cluster.Participant) (string, error) {
+	if member.Kind() == cluster.Worker && member.Phase == cluster.Active {
+		if via == target {
+			return "", diagnostic.Errorf("unsupported_operation", "select a voter with --via and the worker with --node")
+		}
+		return via, nil
+	}
+	if via != "" && via != target {
+		return "", diagnostic.Errorf("target_mismatch", "voting target must match --via")
+	}
+	return target, nil
 }

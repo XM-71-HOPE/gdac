@@ -19,6 +19,7 @@ import (
 // A worker never reads the replicated record or writes a replacement job.
 // Only observations are returned. The gateway derives the node from mTLS.
 type workerPoll struct {
+	Storage                 *control.StorageReport `json:",omitempty"`
 	Facts                   control.Facts
 	Evidence                []attemptEvidence
 	Transfer, TransferError string
@@ -31,6 +32,7 @@ type attemptEvidence struct {
 	Released     bool
 }
 type workerView struct {
+	Storage  *control.StorageOperation `json:",omitempty"`
 	State    control.State
 	Labels   []string
 	Gateways map[string]string
@@ -203,6 +205,9 @@ func scopedView(st *control.State, v cluster.View, id string, f control.Fleet, p
 	out := workerView{Gateways: v.Network.Gateways(), Peers: map[string]cluster.Participant{}}
 	if poll {
 		out.Labels = f[id].Hardware.Labels
+		if op := st.Storage[id]; op != nil && op.Result == nil && op.Session == f[id].Session {
+			out.Storage = op
+		}
 	}
 	out.State.Jobs = map[string]*control.Job{}
 	c := &out.State.Catalog
@@ -237,7 +242,7 @@ func scopedView(st *control.State, v cluster.View, id string, f control.Fleet, p
 		a := j.Latest()
 		own := a != nil && a.Node == id
 		if !poll {
-			if own && j.Started && j.Result != "" && a.Released {
+			if own && j.Result != "" && a.Released && j.Allocation == nil && a.Uncertain == "" && a.AllDone() {
 				out.State.Jobs[key] = &control.Job{Started: true, Result: j.Result, Attempts: []*control.Attempt{{Node: id, Released: true}}}
 			}
 			continue
@@ -302,6 +307,7 @@ func applyPoll(st *control.State, id string, f control.Fleet, p workerPoll) erro
 	}
 	st.NodePolicies[id].ApplyTo(&n)
 	f[id] = n
+	observeStorage(st, id, n.Session, p.Storage)
 	for key, ready := range n.Prepared {
 		j := st.Jobs[key]
 		if !candidate(st, j, id, f) {
@@ -377,6 +383,7 @@ func recordEvidence(st *control.State, id, session string, e attemptEvidence) er
 func (s *server) workerTick(parent, ctx context.Context) error {
 	var reply workerView
 	s.pending.Facts = s.facts
+	s.pending.Facts.StorageOps = true
 	if err := s.worker.Call(ctx, "", "/v1/worker/poll", s.pending, &reply); err != nil {
 		return err
 	}
@@ -386,6 +393,7 @@ func (s *server) workerTick(parent, ctx context.Context) error {
 	s.worker.RememberGateways(reply.Gateways)
 	st := &reply.State
 	s.pending = workerPoll{}
+	s.storageTick(parent, reply.Storage)
 	s.copyTick(parent, st)
 	if s.finished != nil {
 		s.pending.Transfer = s.finished.id

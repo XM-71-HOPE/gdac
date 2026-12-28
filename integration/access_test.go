@@ -101,6 +101,7 @@ func TestDeviceAccessT71T72(t *testing.T) {
 	}
 	denied("", "/v1/invite", config.InviteRequest{})
 	denied("", "/v1/storage", api.StorageAction{Kind: "gc", Apply: true})
+	denied("", "/v1/storage", api.StorageAction{Kind: "link", Target: "rent", Path: "/inbox/data", Ref: "data@1.0.0"})
 	denied("", "/v1/logs/test?offset=0", nil)
 	denied("", "/v1/outputs/test", nil)
 	if err := c.Call(ctx, "", "/v1/storage", api.StorageAction{Kind: "storage"}, new(control.Catalog)); err != nil {

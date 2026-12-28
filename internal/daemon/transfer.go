@@ -52,7 +52,11 @@ func (s *server) peer(w http.ResponseWriter, r *http.Request) {
 	c := st.Catalog
 	if kind == "keep" {
 		p := c.Pruning[id]
-		if p.ID == "" || p.ID != r.URL.Query().Get("lock") || p.Keep != s.cfg.ID || p.Target != target || !c.Available(p.Ref, s.cfg.ID) {
+		verifier := p.Verifier
+		if verifier == "" {
+			verifier = p.Target
+		}
+		if p.ID == "" || p.ID != r.URL.Query().Get("lock") || p.Keep != s.cfg.ID || verifier != target || !c.Available(p.Ref, s.cfg.ID) {
 			deny()
 			return
 		}
@@ -214,12 +218,21 @@ func (s *server) copyTick(ctx context.Context, st *control.State) {
 
 // removeReplica protects the keeper in the replicated ledger first. A lost
 // response after deletion leaves that protection intact for reconciliation.
-func (s *server) removeReplica(ctx context.Context, ref string, before time.Time, auto bool) (string, error) {
+func (s *server) removeReplica(ctx context.Context, target, ref string, before time.Time, auto bool) (string, error) {
 	var digest string
-	target := s.cfg.ID
+	remote := target != s.cfg.ID
+	var session string
 	lock := control.Protection{Boot: s.boot, ID: config.ID(), Target: target, Ref: ref}
 	shared := false
 	err := s.record(ctx, func(st *control.State, f control.Fleet) error {
+		if remote {
+			n := f[target]
+			if !n.Ephemeral || !n.StorageOps || n.Session == "" {
+				return errors.New("worker offline or missing storage support")
+			}
+			lock.Verifier = s.cfg.ID
+			session = n.Session
+		}
 		keeper, why := st.PruneCandidate(ref, target, f, auto, before)
 		if why != "" {
 			return errors.New(why)
@@ -244,6 +257,11 @@ func (s *server) removeReplica(ctx context.Context, ref string, before time.Time
 	if err != nil {
 		return "", err
 	}
+	if remote {
+		// A lost write reply may mean that the delete was already granted.
+		// Only release an unused lock. A delivered grant must be reconciled.
+		defer s.releaseUnusedProtection(lock, digest)
+	}
 	finish := func(remove bool) error {
 		return s.record(ctx, func(st *control.State, f control.Fleet) error {
 			if st.Catalog.Pruning[digest] != lock {
@@ -265,12 +283,36 @@ func (s *server) removeReplica(ctx context.Context, ref string, before time.Time
 	if err != nil || got != digest {
 		return "skipped: keeper not verified", finish(false)
 	}
+	if !shared && remote {
+		op := &control.StorageOperation{ID: lock.ID, Kind: "delete", Ref: ref, Digest: digest, Session: session}
+		if _, err := s.workerOperation(ctx, target, op); err != nil {
+			return "", err
+		}
+		return api.RemovedReplica, nil
+	}
 	if !shared {
 		if err := s.storage.DeleteManaged(digest); err != nil {
 			return "", err
 		}
 	}
 	return api.RemovedReplica, finish(true)
+}
+
+func (s *server) releaseUnusedProtection(lock control.Protection, digest string) {
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	_ = s.record(ctx, func(st *control.State, _ control.Fleet) error {
+		if st.Catalog.Pruning[digest] != lock || deletionPending(st, lock) {
+			return errors.New("protection already settled or in use")
+		}
+		delete(st.Catalog.Pruning, digest)
+		return nil
+	})
+}
+
+func deletionPending(st *control.State, lock control.Protection) bool {
+	op := st.Storage[lock.Target]
+	return op != nil && op.ID == lock.ID && op.Result == nil
 }
 
 func finishCopy(st *control.State, t *control.Transfer, err error) {

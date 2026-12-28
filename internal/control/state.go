@@ -161,12 +161,13 @@ type Receipt struct {
 }
 
 type State struct {
-	NodePolicies map[string]NodePolicy `json:"node_policies,omitempty"`
-	Catalog      Catalog               `json:"catalog"`
-	Handoffs     map[string]*Handoff   `json:"handoffs,omitempty"`
-	Sequence     uint64                `json:"sequence"`
-	Jobs         map[string]*Job       `json:"jobs"`
-	Requests     map[string]Receipt    `json:"requests"`
+	Storage      map[string]*StorageOperation `json:"storage,omitempty"`
+	NodePolicies map[string]NodePolicy        `json:"node_policies,omitempty"`
+	Catalog      Catalog                      `json:"catalog"`
+	Handoffs     map[string]*Handoff          `json:"handoffs,omitempty"`
+	Sequence     uint64                       `json:"sequence"`
+	Jobs         map[string]*Job              `json:"jobs"`
+	Requests     map[string]Receipt           `json:"requests"`
 }
 
 func Decode(data []byte) (*State, error) {
