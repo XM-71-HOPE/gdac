@@ -21,6 +21,10 @@ is design only. Offline help on client `eaac1fd` still shows the global
 `--via` and has no `package` command group. Keep automation on the existing
 syntax until its client supports the new grammar.
 
+The [minimal JSON error format](docs/design/TERMINAL.md#机器可读的命令错误)
+is also a design decision. Client `eaac1fd` still writes plain text to
+stderr for invalid options in JSON mode.
+
 ## Current-network preflight and automation
 
 Run `go test ./cmd/gdac ./internal/control ./integration -run 'TestCheckVerdicts|TestClientOptions|TestPreflight|TestWorkerWaitReasons|TestWorkerOutage|TestVerifyExitStatus'`.
