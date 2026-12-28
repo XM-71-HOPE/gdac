@@ -14,11 +14,31 @@ import (
 )
 
 type Replica struct {
-	Origin   string `json:"origin"`         // link, import, manual, auto
-	Path     string `json:"path,omitempty"` // only for link
-	Invalid  string `json:"invalid,omitempty"`
-	Pinned   bool   `json:"pinned,omitempty"`
-	LastUsed int64  `json:"last_used"`
+	Integrity    packages.Integrity `json:"integrity,omitempty"`
+	Availability string             `json:"availability,omitempty"`
+	Origin       string             `json:"origin"`         // link, import, manual, auto
+	Path         string             `json:"path,omitempty"` // only for link
+	Invalid      string             `json:"invalid,omitempty"`
+	Pinned       bool               `json:"pinned,omitempty"`
+	LastUsed     int64              `json:"last_used"`
+}
+
+// RecordCheck retains the last conclusive observation during an outage.
+// Invalid still blocks use by the scheduler until verification succeeds.
+func (r *Replica) RecordCheck(integrity packages.Integrity, detail string) {
+	r.Invalid = detail
+	if integrity == packages.Healthy && detail == "" || integrity.Broken() && detail != "" {
+		r.Integrity = integrity
+		r.Availability = "available"
+		return
+	}
+	if r.Integrity == "" {
+		r.Integrity = packages.Unknown
+	}
+	r.Availability = "unavailable"
+	if detail == "" {
+		r.Invalid = "verification unavailable"
+	}
 }
 
 type Version struct {
@@ -81,6 +101,9 @@ func (c *Catalog) Register(node, ref, digest string, size int64, r Replica) erro
 			return nil
 		}
 		r.Pinned = prev.Pinned
+	}
+	if r.Invalid == "" {
+		r.RecordCheck(packages.Healthy, "")
 	}
 	v.Replicas[node] = r
 	return nil
@@ -271,52 +294,11 @@ func (s *State) autoTransfers(f Fleet, p scheduler.Plan) {
 // PruneCandidate is conservative about unacknowledged operations. The
 // caller installs a replicated protection before asking the keeper to verify.
 func (s *State) PruneCandidate(ref, node string, f Fleet, auto bool, before time.Time) (string, string) {
+	if why := s.ReplicaProtection(ref, node, auto, before); why != "" {
+		return "", why
+	}
 	c := s.Catalog
 	v := c.Versions[ref]
-	if v == nil {
-		return "", "no such version"
-	}
-	r, ok := v.Replicas[node]
-	if !ok {
-		return "", "not on this node"
-	}
-	if r.Origin == "link" {
-		return "", "external directory"
-	}
-	if auto && r.Origin != "auto" {
-		return "", "not automatic"
-	}
-	if r.Pinned {
-		return "", "pinned"
-	}
-	if r.LastUsed > before.Unix() {
-		return "", "recently used"
-	}
-	if c.Pruning[v.Digest].ID != "" {
-		return "", "cleanup pending"
-	}
-	for _, t := range c.Transfers {
-		if !t.Done && t.Digest == v.Digest {
-			return "", "transfer in progress"
-		}
-	}
-	for _, j := range s.Jobs {
-		if j.Result != "" && (j.Latest() == nil || j.Latest().Released) {
-			continue
-		}
-		for _, i := range j.Inputs {
-			if i.Digest == v.Digest && j.Latest().Node == node {
-				return "", "used by " + j.ID
-			}
-		}
-		if !j.Started {
-			for _, r := range j.Requirements() {
-				if r.Name == v.Name && r.Matches(v.Version) {
-					return "", "possible preparation for " + j.ID
-				}
-			}
-		}
-	}
 	why := "no other complete online replica"
 	for _, other := range slices.Sorted(maps.Keys(v.Replicas)) {
 		if other == node || f[other].Ephemeral || f[other].Session == "" || !c.Available(ref, other) {
@@ -329,6 +311,58 @@ func (s *State) PruneCandidate(ref, node string, f Fleet, auto bool, before time
 		return other, ""
 	}
 	return "", why
+}
+
+// ReplicaProtection covers both physical removal and registration-only
+// forgetting. Only physical removal additionally requires a protected copy.
+func (s *State) ReplicaProtection(ref, node string, auto bool, before time.Time) string {
+	c := s.Catalog
+	v := c.Versions[ref]
+	if v == nil {
+		return "no such version"
+	}
+	r, ok := v.Replicas[node]
+	if !ok {
+		return "not on this node"
+	}
+	if r.Origin == "link" {
+		return "external directory"
+	}
+	if auto && r.Origin != "auto" {
+		return "not automatic"
+	}
+	if r.Pinned {
+		return "pinned"
+	}
+	if r.LastUsed > before.Unix() {
+		return "recently used"
+	}
+	if c.Pruning[v.Digest].ID != "" {
+		return "cleanup pending"
+	}
+	for _, t := range c.Transfers {
+		if !t.Done && t.Digest == v.Digest {
+			return "transfer in progress"
+		}
+	}
+	for _, j := range s.Jobs {
+		if j.Result != "" && (j.Latest() == nil || j.Latest().Settled()) {
+			continue
+		}
+		for _, i := range j.Inputs {
+			if i.Digest == v.Digest && j.Latest() != nil && j.Latest().Node == node {
+				return "used by " + j.ID
+			}
+		}
+		if !j.Started {
+			for _, r := range j.Requirements() {
+				if r.Name == v.Name && r.Matches(v.Version) {
+					return "possible preparation for " + j.ID
+				}
+			}
+		}
+	}
+	return ""
 }
 
 // TouchInputs updates retention only for a new assignment or confirmed release.

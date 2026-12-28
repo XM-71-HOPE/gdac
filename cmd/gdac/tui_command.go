@@ -89,6 +89,12 @@ func operationConfirmation(rest []string) string {
 			}
 			return "yes"
 		}
+	case "forget-node":
+		return "forget"
+	case "forget":
+		if !slices.Contains(rest, "--dry-run") && (!slices.Contains(rest, "--broken") || slices.Contains(rest, "--apply")) {
+			return "yes"
+		}
 	case "rm", "unlink":
 		return "yes"
 	case "template":
@@ -272,6 +278,9 @@ func (d *dashboard) commandInput(k rune) {
 			}
 		}
 		b.index = len(d.historyLines)
+		if b.confirm == "forget" && !slices.Contains(args, "--yes") {
+			args = append(args, "--yes")
+		}
 		b.confirm, b.hint, b.voter, b.answer = "", "", "", lineEditor{}
 		if editorCommand(args) && !helpFlag(args[len(args)-1]) {
 			if err := d.openEditor(args...); err != nil {
@@ -358,6 +367,10 @@ func (d *dashboard) drawCommand(lines []string, width int) {
 	case b.hint != "":
 		hint, style = " "+b.hint, amber
 	case b.confirm != "":
+		if b.confirm == "forget" && row >= 2 {
+			lines[row-2] = d.paint(amber, cell(" Jobs fail. Files stay.", width))
+			lines[row-1] = d.paint(amber, cell(" Old commands may run.", width))
+		}
 		if b.voter != "" {
 			// Even on a phone, two long IDs with the same prefix must
 			// be distinguishable before granting voting rights.

@@ -9,6 +9,7 @@ import (
 	"slices"
 	"time"
 
+	"gdac/internal/diagnostic"
 	client "go.etcd.io/etcd/client/v3"
 )
 
@@ -47,8 +48,9 @@ func (p Participant) Kind() Role {
 }
 
 type Participant struct {
-	Access Access `json:"access"`
-	Role   Role   `json:"role,omitempty"`
+	ForgottenAt int64  `json:"forgotten_at,omitempty"`
+	Access      Access `json:"access"`
+	Role        Role   `json:"role,omitempty"`
 	// Compute is the voting member descriptor. Keep the legacy wire name.
 	API     string  `json:"api"`
 	Compute *Member `json:"compute,omitempty"`
@@ -140,6 +142,27 @@ func (s *Session) UpdateNetwork(ctx context.Context, v View) error {
 	r, err := s.store.kv.Txn(ctx).If(s.live(), client.Compare(client.ModRevision(networkKey), "=", v.NetworkRev), client.Compare(client.ModRevision(stateKey), "=", v.Revision)).Then(client.OpPut(networkKey, string(data))).Commit()
 	if err != nil {
 		return err
+	}
+	if !r.Succeeded {
+		return ErrConflict
+	}
+	return nil
+}
+
+// Forget commits the membership change and its consequences as one decision.
+// Fence the absence of a lease in the transaction, not just in the preview.
+func (s *Session) Forget(ctx context.Context, v View, id string, state []byte) error {
+	data, err := json.Marshal(v.Network)
+	if err != nil {
+		return err
+	}
+	r, err := s.store.kv.Txn(ctx).If(s.live(),
+		client.Compare(client.ModRevision(networkKey), "=", v.NetworkRev),
+		client.Compare(client.ModRevision(stateKey), "=", v.Revision),
+		client.Compare(client.Version(activePrefix+id), "=", 0),
+	).Then(client.OpPut(networkKey, string(data)), client.OpPut(stateKey, string(state))).Commit()
+	if err != nil {
+		return diagnostic.Wrap("result_unknown", err)
 	}
 	if !r.Succeeded {
 		return ErrConflict

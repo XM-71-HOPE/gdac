@@ -48,7 +48,7 @@ func (a *Attempt) hook(kind string) *Command {
 // devices, session identity and resource reservations in the same snapshot.
 func (s *State) Grant(j *Job, c *Command, live func(string) bool) error {
 	a := j.Latest()
-	if a == nil || !slices.Contains(a.Commands(), c) || c.Phase != Ready || c.Owner == "" || !live(a.Node) || a.Uncertain != "" || a.Kill {
+	if a == nil || a.Forgotten || !slices.Contains(a.Commands(), c) || c.Phase != Ready || c.Owner == "" || !live(a.Node) || a.Uncertain != "" || a.Kill {
 		return errors.New("command not ready for a grant")
 	}
 	switch c.Kind {
@@ -100,7 +100,7 @@ type Report struct {
 
 func (j *Job) Observe(r Report) error {
 	a := j.Latest()
-	if a == nil || a.ID != r.Attempt {
+	if a == nil || a.Forgotten || a.ID != r.Attempt {
 		return errors.New("stale attempt")
 	}
 	var op *Command
@@ -277,7 +277,7 @@ func (j *Job) advance() {
 // in-flight interrupt with another command.
 func (j *Job) reconcileIntent() {
 	a := j.Latest()
-	if a == nil || a.Uncertain != "" || a.Kill || a.Main.Phase != Running {
+	if a == nil || a.Forgotten || a.Uncertain != "" || a.Kill || a.Main.Phase != Running {
 		return
 	}
 	stop := a.Stop()

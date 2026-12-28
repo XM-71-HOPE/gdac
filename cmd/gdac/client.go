@@ -157,7 +157,7 @@ func (o commonOptions) remote(ctx context.Context, args []string, in io.Reader, 
 		}
 	}
 	switch args[0] {
-	case "gc", "link", "import", "transfer", "verify", "unlink", "pin", "unpin", "allow-auto", "storage", "inspect", "rm", "prune":
+	case "gc", "forget", "link", "import", "transfer", "verify", "unlink", "pin", "unpin", "allow-auto", "storage", "inspect", "rm", "prune":
 		return o.storage(ctx, args, in, out)
 	case "status", "job", "jobs", "nodes":
 		return o.inspect(ctx, args, out, mode)
@@ -192,7 +192,7 @@ func (o commonOptions) remote(ctx context.Context, args []string, in io.Reader, 
 		}
 		fmt.Fprintf(out, "%s  %s\n", args[1], nodes[args[1]].Access)
 		return nil
-	case "network", "remove":
+	case "network", "remove", "forget-node":
 		var nodes map[string]cluster.Participant
 		if args[0] == "network" {
 			if len(args) != 1 {
@@ -200,6 +200,18 @@ func (o commonOptions) remote(ctx context.Context, args []string, in io.Reader, 
 			}
 			if err := c.Call(ctx, o.via, "/v1/network", nil, &nodes); err != nil {
 				return err
+			}
+		} else if args[0] == "forget-node" {
+			target, err := o.confirmForget(args[1:], in, out)
+			if err != nil {
+				return err
+			}
+			if err := c.Call(ctx, o.via, "/v1/forget", target, &nodes); err != nil {
+				return err
+			}
+			if !o.json {
+				fmt.Fprintf(out, "Forgot %s (%s). Old processes may still run. No files were deleted.\n", target, nodes[target].Phase)
+				return nil
 			}
 		} else {
 			if len(args) != 2 {
@@ -621,7 +633,7 @@ func jobLine(st api.Status, j *control.Job) (string, string, string) {
 				state, why = "unknown", "node heartbeat unconfirmed"
 			}
 		}
-		if a.Uncertain != "" {
+		if a.Uncertain != "" && !a.Forgotten {
 			why = a.Uncertain
 		}
 		if a.OnFailure != nil && a.OnFailure.Done() && !a.OnFailure.OK() {

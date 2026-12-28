@@ -107,6 +107,28 @@ func TestWorkerStorageT07T14T22T30T68(t *testing.T) {
 	if b, err := os.ReadFile(path + "/value"); err != nil || string(b) != "new contents" {
 		t.Fatal(err, string(b))
 	}
+	r.cli("package", "transfer", ref, "--to", "rent")
+	deadline = time.Now().Add(15 * time.Second)
+	for c := catalog(); !c.Available(ref, "rent"); c = catalog() {
+		if time.Now().After(deadline) {
+			t.Fatal("copy back to worker failed")
+		}
+		time.Sleep(150 * time.Millisecond)
+	}
+	if err := os.WriteFile(obj+"/value", []byte("worker drift"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	r.reject("package", "verify", ref, "--node", "rent")
+	if c := catalog(); c.Versions[ref].Replicas["rent"].Integrity != packages.Corrupted {
+		t.Fatal(c)
+	}
+	r.cli("package", "forget", ref, "--node", "rent")
+	if c := catalog(); len(c.Versions[ref].Replicas) != 1 || !c.Available(ref, "n0") {
+		t.Fatal(c)
+	}
+	if b, err := os.ReadFile(obj + "/value"); err != nil || string(b) != "worker drift" {
+		t.Fatal(err, string(b))
+	}
 	r.cli("node", "gc", "rent")
 	r.cli("--via", "n0", "node", "gc", "rent", "--apply")
 }

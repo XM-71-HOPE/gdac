@@ -13,6 +13,44 @@ the release criteria. This page records what has actually been tested.
 | Package transfer, cleanup and isolated environments | T07 staging, T22 and T30 automatic transfers, T61 repair and T68 retention checks tested. Two-daemon TLS transfer, job input read, deduplication and protected cleanup exercised with a small local package. |
 | Terminal client and operations guide | English CLI and TUI, interactive selection, submission and controls. A separate pseudo-terminal smoke test reached a live daemon, switched views and verified terminal restoration on exit. |
 
+## Forgetting a node or a broken replica
+
+See [network forget](README.md#forget-a-permanently-lost-node) and
+[package forget](README.md#forget-a-broken-replica). Upgrade voters,
+Workers and clients together before using these commands. Older binaries
+do not understand the new state fields.
+
+- T78 covers a registration racing with retirement, Admin and voter
+  protections, an offline Worker with a running job, dependent jobs,
+  restart, repeated confirmation and removal of a lost voting member
+  from three voters. Control tests cover paused and preempted jobs,
+  outstanding hooks, retained history, catalog locks and late transfer
+  results. The HTTP tests reject unauthorized requests.
+- T79 exercises both a voting target and a Worker. It checks pinned
+  copies, unreadable paths, damage, missing directories, a repair between
+  preview and apply, inconclusive Worker reports, retention of the
+  manifest identity and recovery of the same version.
+- `GDAC_RACE_DAEMONS=1 go test -race ./integration -run 'Forget|TestWorkerStorage|TestDeviceAccess' -count=1`
+  passed with race instrumentation in both binaries. `make build` and
+  `UV_OFFLINE=1 UV_PYTHON_DOWNLOADS=never python3 integration/terminal.py`
+  verified that even `:network forget rent --yes` requires typing
+  `forget` in the TUI. A wrong confirmation left the registration intact.
+- In an additional two-voter loopback exercise the remaining voter could
+  not commit `network forget` alone. The client reported `result_unknown`.
+  After recovery both identities were still active. In a separate run a
+  Worker retained the damaged file after `package forget --broken --apply`.
+  A new job with `--auto-transfer` received and read the correct contents
+  from a compute voter and finished successfully.
+- A returning Worker using its original directory exited with `node removed
+  from network`. The retired ID could not be invited again and a test file
+  remained unchanged. The CLI rejected piped confirmation without `--yes`.
+
+The final `go test ./...` and `go test -race ./...` runs passed. The
+integration package took 266.6 s and 268.2 s. `go vet ./...` passed.
+These runs used temporary directories, loopback TLS and virtual GPU
+budgets or voting-only hosts. They did not exercise physical GPUs, rented
+machines or an existing deployment.
+
 ## Worker packages and environment cleanup
 
 See the [operator walkthrough](README.md#manage-a-workers-packages) and
@@ -49,8 +87,8 @@ package took 234.6 s and 233.8 s respectively. `go vet ./...` passed.
 Upgrade all participants together. A Worker handles one filesystem
 operation at a time in addition to its normal transfer loop. GC reports
 are limited to 64 KiB. If the Worker reports an oversized result after
-applying cleanup, check the remaining instances before retrying. No
-offline node-forgetting or last-copy override is included.
+applying cleanup, check the remaining instances before retrying. Physical
+cleanup still requires a protected surviving copy.
 
 ## CLI command grouping and endpoint selection
 

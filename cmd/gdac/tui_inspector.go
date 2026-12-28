@@ -150,6 +150,9 @@ func (s *detailSheet) job(j *control.Job) {
 		a := j.Attempts[i]
 		s.section(fmt.Sprintf("Attempt %d", i+1))
 		s.field("Node", a.Node)
+		if a.Forgotten {
+			s.field("Forgotten", "yes")
+		}
 		s.field("Released", yes(a.Released))
 		s.field("Interrupted", a.Interrupted)
 		for _, card := range a.GPUs {

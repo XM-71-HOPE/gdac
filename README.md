@@ -408,6 +408,37 @@ protected copies return a nonzero exit code. For an external link,
 `gdac package unlink datasets/books@1.4.0 --node desk` removes the
 registration and keeps the external files.
 
+### Forget a broken replica
+
+Use `package forget` when a managed copy has disappeared or failed a
+manifest check. An Operator can preview and apply a sweep on one online
+node, or name a single version. A named request applies immediately unless
+you add `--dry-run`.
+
+```sh
+gdac package forget --broken --node rental
+gdac package forget --broken --node rental --apply
+gdac package forget datasets/books@1.4.0 --node rental
+```
+
+Each invocation checks the files again. Only `missing` and `corrupted`
+qualify. A failed read, an inaccessible store or an offline node cannot
+establish damage. The catalog reports the last known `integrity` separately
+from `availability`. Use `package verify` after repairing a copy to clear an
+old diagnostic. Pinned, in-use, linked and transferring copies are protected.
+
+**The files stay on disk.** Only the replica registration is removed.
+`package inspect` keeps the version and digest even with no replicas.
+Restoring the same version requires the same contents. A later transfer
+can use another verified source. To reclaim disk space on a healthy node,
+use `package rm` or `package prune`.
+
+For scripts, `--json` returns an array. Check `forgotten` on each row
+(absent means false). `bytes` is zero. A sweep can skip protected rows.
+It commits each change separately, so check `package list` after an
+interruption. A named apply fails if the replica is missing from the
+catalog or ineligible.
+
 ### Manage a Worker's packages
 
 Use an Operator or Admin client. Keep the Worker online and upgrade the
@@ -887,6 +918,44 @@ and preserve needed packages. Use `gdac network leave` on the running worker or
 invitation or an abandoned learner too. Retired node IDs stay reserved.
 Retirement leaves files on disk and does not revoke certificates.
 Follow the separate revocation procedure below when withdrawing trust.
+
+### Forget a permanently lost node
+
+A disconnect leaves the job unresolved and its reservation intact. If the
+machine can return, let GDAC reconcile it. If it is permanently lost, an
+Admin can explicitly abandon reconciliation for that node.
+
+```sh
+gdac nodes --presence offline
+gdac network forget rental
+gdac network list
+```
+
+Type `forget` to confirm. Scripts must supply `--yes`. The TUI command bar
+still prompts when given that flag. The node must be an active member whose
+registration has expired. `unconfirmed` and `unavailable` are insufficient.
+This applies to all four roles, requires the original voting majority and
+protects the last Admin and voter. For a voter, keep the majority online
+until `network list` reports `removed`. Its ID remains reserved.
+`gdac --json network list` retains `forgotten_at` in Unix milliseconds.
+If the request returns `result_unknown`, check this field after connectivity
+and quorum return. A timeout alone cannot tell you whether the change took
+effect. A forgotten device needs a new ID and invitation to join again.
+
+**The old process may still run.** This operation cannot stop a machine,
+erase its files or revoke certificates. Confirm that it is safe for
+downstream jobs to start and for any external writes to continue.
+
+- Unresolved jobs assigned to the host close as `failed` with
+  `problem = node_forgotten`, including suspended jobs tied to that host.
+  `:closed` dependencies can proceed. `:success` stays blocked. GDAC
+  neither redispatches those jobs nor starts new hooks for them.
+- Earlier results and timestamps remain intact. An attempt marked
+  `forgotten` is no longer tracked for reconciliation. Its `released` flag
+  still reflects actual observations.
+- GDAC drops the host's reservations and replica records, preserves package
+  versions and reports unfinished transfers involving that node as failed.
+  Repeating `network forget` on the same forgotten ID is safe.
 
 ### Bootstrap a complete topology
 

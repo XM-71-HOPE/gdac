@@ -13,6 +13,7 @@ import (
 	"gdac/internal/control"
 	"gdac/internal/domain"
 	"gdac/internal/identity"
+	"gdac/internal/packages"
 	"gdac/internal/scheduler"
 )
 
@@ -40,9 +41,10 @@ type workerView struct {
 	Retired  bool
 }
 type invalidReplica struct {
-	Input    control.Input
-	Previous control.Replica
-	Reason   string
+	Integrity packages.Integrity `json:",omitempty"`
+	Input     control.Input
+	Previous  control.Replica
+	Reason    string
 }
 
 func (s *server) workerRequest(w http.ResponseWriter, r *http.Request) {
@@ -184,7 +186,7 @@ func markInvalid(st *control.State, node string, i invalidReplica) bool {
 	if !ok || r != i.Previous {
 		return false
 	}
-	r.Invalid = i.Reason
+	r.RecordCheck(i.Integrity, safeStorageText(i.Reason))
 	v.Replicas[node] = r
 	return true
 }
@@ -343,7 +345,7 @@ func recordEvidence(st *control.State, id, session string, e attemptEvidence) er
 		return nil
 	}
 	a := j.Latest()
-	if a == nil || a.ID != e.Attempt || a.Node != id || a.Released {
+	if a == nil || a.ID != e.Attempt || a.Node != id || a.Settled() {
 		return nil
 	}
 	for _, r := range e.Reports {

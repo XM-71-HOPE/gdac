@@ -96,6 +96,11 @@ func TestQuorumAndRecoveryT10T16T65(t *testing.T) {
 		t.Fatalf("double leader: %v %v", won, err)
 	}
 	v := read(1)
+	// A registration that arrives before the forget transaction wins, even
+	// when the network and job revisions have not changed since the check.
+	if err := a.Forget(ctx, v, "b", []byte("abandon")); !errors.Is(err, ErrConflict) {
+		t.Fatalf("forgot a registered node: %v", err)
+	}
 	if err := b.Publish(ctx, []byte("changed")); err != nil {
 		t.Fatal(err)
 	}

@@ -184,18 +184,28 @@ func (s *server) copyTick(ctx context.Context, st *control.State) {
 	c := &st.Catalog
 	if s.copying != "" {
 		t := c.Transfers[s.copying]
-		if t == nil || t.Done {
-			s.copying = ""
-			s.finished = nil
-			return
+		// A source may have been forgotten while the destination was
+		// receiving data. Cancel the request, then drain this writer's
+		// result before starting another copy on the same channel.
+		if (t == nil || t.Done) && s.cancelCopy != nil {
+			s.cancelCopy()
+			s.cancelCopy = nil
 		}
 		if s.finished == nil {
 			select {
 			case r := <-s.copies:
+				if r.id != s.copying {
+					return
+				}
 				s.finished = &r
 			default:
 				return
 			}
+		}
+		if t == nil || t.Done {
+			s.copying = ""
+			s.finished = nil
+			return
 		}
 		// Workers report the outcome and wait for the gateway to register it.
 		if s.worker == nil {
@@ -208,9 +218,11 @@ func (s *server) copyTick(ctx context.Context, st *control.State) {
 		if t.Target != s.cfg.ID || t.Done {
 			continue
 		}
-		s.copying = id
+		copyCtx, cancel := context.WithCancel(ctx)
+		s.copying, s.cancelCopy = id, cancel
 		go func(copy control.Transfer) {
-			s.copies <- copyResult{copy.ID, s.receive(ctx, copy)}
+			defer cancel()
+			s.copies <- copyResult{copy.ID, s.receive(copyCtx, copy)}
 		}(*t)
 		return
 	}

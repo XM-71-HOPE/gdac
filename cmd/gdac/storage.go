@@ -120,16 +120,24 @@ func storageArgs(a *api.StorageAction, args []string) error {
 			return errors.New("expected NAME@VERSION true|false")
 		}
 		a.Ref, a.Enabled = args[0], args[1] == "true"
-	case "storage", "prune":
+	case "storage", "prune", "forget":
 		var mode string
 
 		for i := 0; i < len(args); i++ {
 			switch args[i] {
+			case "--broken":
+				if a.Kind != "forget" || a.Broken {
+					return errors.New("use --broken once with package forget")
+				}
+				a.Broken = true
 			case "--auto":
+				if a.Kind == "forget" {
+					return errors.New("use --broken or one package")
+				}
 				a.Auto = true
 			case "--dry-run", "--apply":
-				if a.Kind != "prune" {
-					return errors.New("--dry-run and --apply are for package prune or node gc")
+				if a.Kind != "prune" && a.Kind != "forget" {
+					return errors.New("--dry-run and --apply are for package prune, package forget or node gc")
 				}
 				if mode != "" && mode != args[i] {
 					return errors.New("choose either --dry-run or --apply")
@@ -137,6 +145,9 @@ func storageArgs(a *api.StorageAction, args []string) error {
 				mode = args[i]
 				a.Apply = mode == "--apply"
 			case "--unused-for":
+				if a.Kind == "forget" {
+					return errors.New("package forget does not accept --unused-for")
+				}
 				i++
 				if i == len(args) {
 					return errors.New("missing option value")
@@ -160,6 +171,13 @@ func storageArgs(a *api.StorageAction, args []string) error {
 				}
 				a.Ref = args[i]
 			}
+		}
+		if a.Kind == "forget" {
+			if a.Target == "" || a.Broken == (a.Ref != "") {
+				return errors.New("usage: gdac package forget (NAME@VERSION | --broken) --node NODE [--dry-run | --apply]")
+			}
+			a.Apply = mode == "--apply" || !a.Broken && mode == ""
+			return nil
 		}
 		if a.Apply && !a.Auto && a.Ref == "" {
 			return errors.New("select --auto or one package before applying cleanup")
@@ -245,7 +263,7 @@ func (o commonOptions) storage(ctx context.Context, args []string, in io.Reader,
 		switch a.Kind {
 		case "storage":
 			result = new(control.Catalog)
-		case "gc", "prune":
+		case "gc", "prune", "forget":
 			result = new([]api.Cleanup)
 		case "transfer":
 			result = new(control.Transfer)

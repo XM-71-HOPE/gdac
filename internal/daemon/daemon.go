@@ -40,6 +40,7 @@ type server struct {
 	finished    *copyResult
 	storage     *packages.Store
 	copying     string
+	cancelCopy  context.CancelFunc
 	copies      chan copyResult
 	dir         string
 	cfg         config.Node
@@ -135,7 +136,7 @@ func Serve(ctx context.Context, root string) error {
 		s.session, err = db.Register(instanceCtx, 6, info)
 		if err != nil {
 			stop()
-			if ctx.Err() != nil {
+			if ctx.Err() != nil || errors.Is(err, cluster.ErrRetired) {
 				return nil
 			}
 			log.Printf("registration: %s", err)

@@ -7,6 +7,7 @@ import (
 	"gdac/internal/cluster"
 	"gdac/internal/config"
 	"gdac/internal/control"
+	"gdac/internal/packages"
 )
 
 func TestWorkerStorageAuthority(t *testing.T) {
@@ -89,5 +90,23 @@ func TestWorkerCleanupRecovery(t *testing.T) {
 				t.Fatal("replayed command")
 			}
 		})
+	}
+}
+
+func TestForgetRequiresConclusiveWorkerReportT79(t *testing.T) {
+	for _, r := range []control.StorageReport{
+		{Invalid: "missing"},
+		{Integrity: packages.Missing},
+		{Integrity: packages.Corrupted},
+		{Integrity: "invalid", Invalid: "missing"},
+		{Integrity: packages.Unknown, Invalid: "permission denied"},
+	} {
+		op := &control.StorageOperation{ID: "check", Session: "s", Kind: "verify"}
+		st := &control.State{Storage: map[string]*control.StorageOperation{"rent": op}}
+		r.ID = op.ID
+		observeStorage(st, "rent", "s", &r)
+		if op.Result == nil || op.Result.Integrity != packages.Unknown || op.Result.Invalid == "" {
+			t.Fatalf("accepted inconclusive evidence %+v", r)
+		}
 	}
 }

@@ -114,6 +114,17 @@ func observeStorage(st *control.State, node, session string, r *control.StorageR
 		}
 	case op.Kind == "verify":
 		result.Invalid = safeStorageText(r.Invalid)
+		switch {
+		case r.Integrity == packages.Healthy && r.Invalid == "" || r.Integrity.Broken() && r.Invalid != "":
+			result.Integrity = r.Integrity
+		case r.Integrity == "" && r.Invalid == "": // Prior workers reported only success or an error.
+			result.Integrity = packages.Healthy
+		default:
+			result.Integrity = packages.Unknown
+			if result.Invalid == "" {
+				result.Invalid = "invalid verification report"
+			}
+		}
 	case op.Kind == "gc":
 		if data, _ := json.Marshal(r.Rows); len(data) > maxStorageRowsBytes {
 			result.Error = "worker cleanup report too large"
@@ -132,7 +143,7 @@ func observeStorage(st *control.State, node, session string, r *control.StorageR
 			if result.Error == "" {
 				delete(v.Replicas, node)
 			} else if rep, ok := v.Replicas[node]; ok {
-				rep.Invalid = "interrupted cleanup, run gdac package verify"
+				rep.RecordCheck(packages.Unknown, "interrupted cleanup, run gdac package verify")
 				v.Replicas[node] = rep
 			}
 		}
@@ -177,7 +188,9 @@ func (s *server) runStorage(ctx context.Context, op control.StorageOperation) co
 			}
 			path = op.Path
 		}
-		if e := packages.Verify(path, op.Digest); e != nil {
+		var e error
+		r.Integrity, e = packages.Check(path, op.Digest)
+		if e != nil {
 			r.Invalid = safeStorageText(e.Error())
 		}
 	case "delete":

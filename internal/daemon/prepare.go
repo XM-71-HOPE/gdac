@@ -99,13 +99,13 @@ func (s *server) verifier(inputs map[string]control.Input, paths map[string]stri
 	return func() error {
 		for alias, path := range paths {
 			i := inputs[alias]
-			err := packages.Verify(path, i.Digest)
+			integrity, err := packages.Check(path, i.Digest)
 			if err == nil {
 				continue
 			}
 			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 			defer cancel()
-			bad := invalidReplica{Input: i, Previous: copies[alias], Reason: err.Error()}
+			bad := invalidReplica{Integrity: integrity, Input: i, Previous: copies[alias], Reason: err.Error()}
 			if s.worker != nil {
 				_ = s.worker.Call(ctx, "", "/v1/worker/invalid", bad, new(bool))
 			} else {

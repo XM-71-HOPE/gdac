@@ -273,7 +273,7 @@ func (d *dashboard) nodeDetail(id string) (nodeDetail, error) {
 			n.Plan = &plan
 		}
 		for key, j := range d.view.Jobs {
-			if a := j.Latest(); a != nil && a.Node == id && (j.Allocation != nil || !a.Released) {
+			if a := j.Latest(); a != nil && a.Node == id && (j.Allocation != nil || !a.Settled()) {
 				n.Jobs = append(n.Jobs, key)
 			}
 		}

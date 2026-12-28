@@ -103,7 +103,7 @@ func (d *dashboard) disabled(j *control.Job, option actionKey) string {
 	}
 	if option == forceStop {
 		switch {
-		case a == nil || a.Released || a.AllDone():
+		case a == nil || a.Settled() || a.AllDone():
 			return "No active execution"
 		case a.Kill:
 			return "Stop already requested"

@@ -162,7 +162,7 @@ func (s *State) Build(f Fleet) (scheduler.Snapshot, map[string]string) {
 	keys := s.keys()
 	keep := map[string]bool{}
 	for _, j := range s.Jobs {
-		if a := j.Latest(); !j.Started && a != nil && a.Main.Pending() {
+		if a := j.Latest(); j.Result == "" && !j.Started && a != nil && a.Main.Pending() {
 			for _, rule := range j.Spec.When {
 				id, _ := domain.Dependency(rule)
 				keep[id] = true
@@ -330,7 +330,7 @@ func (s *State) Reconcile(f Fleet) error {
 	for _, id := range s.keys() {
 		j := s.Jobs[id]
 		a := j.Latest()
-		if a == nil || a.Released {
+		if a == nil || a.Settled() {
 			continue
 		}
 		for _, op := range a.Commands() {

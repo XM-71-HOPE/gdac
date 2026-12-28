@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -48,7 +49,7 @@ func (s *server) network(w http.ResponseWriter, r *http.Request) {
 		if !readJSON(w, r, &claim) {
 			return
 		}
-	case "/v1/remove":
+	case "/v1/remove", "/v1/forget":
 		if !readJSON(w, r, &remove) {
 			return
 		}
@@ -117,12 +118,28 @@ func (s *server) network(w http.ResponseWriter, r *http.Request) {
 			err = retire(st, n, s.cfg.ID)
 		case "/v1/remove":
 			err = retire(st, n, remove)
+		case "/v1/forget":
+			if n.Nodes[remove].ForgottenAt != 0 {
+				respond(w, n.Nodes)
+				return
+			}
+			err = forget(st, &v, remove)
 		}
 		if err != nil {
 			writeAPIError(w, err, 409)
 			return
 		}
-		if err = s.session.UpdateNetwork(r.Context(), v); errors.Is(err, cluster.ErrConflict) {
+		if r.URL.Path == "/v1/forget" {
+			data, e := json.Marshal(st)
+			if e != nil {
+				writeAPIError(w, e, 500)
+				return
+			}
+			err = s.session.Forget(r.Context(), v, remove, data)
+		} else {
+			err = s.session.UpdateNetwork(r.Context(), v)
+		}
+		if errors.Is(err, cluster.ErrConflict) {
 			continue
 		}
 		if err != nil {
@@ -253,7 +270,37 @@ func redeem(n *cluster.Network, c config.Claim, fingerprint string, signer func(
 	}
 }
 
+func forget(st *control.State, v *cluster.View, id string) error {
+	if v.Network.Nodes[id].Phase != cluster.Active {
+		return errors.New("only active members can be forgotten")
+	}
+	if _, registered := v.Active[id]; registered {
+		return errors.New("node must be offline, wait for registration to expire")
+	}
+	if v.Network.Nodes[id].Access == cluster.Admin {
+		another := false
+		for other, p := range v.Network.Nodes {
+			if other != id && p.Phase == cluster.Active && p.Access == cluster.Admin {
+				another = true
+				break
+			}
+		}
+		if !another {
+			return errors.New("cannot forget the last admin")
+		}
+	}
+	if err := retireMember(st, &v.Network, id, true); err != nil {
+		return err
+	}
+	st.ForgetNode(id)
+	return nil
+}
+
 func retire(st *control.State, n *cluster.Network, id string) error {
+	return retireMember(st, n, id, false)
+}
+
+func retireMember(st *control.State, n *cluster.Network, id string, abandon bool) error {
 	p, ok := n.Nodes[id]
 	if !ok {
 		return errors.New("unknown node")
@@ -267,26 +314,30 @@ func retire(st *control.State, n *cluster.Network, id string) error {
 	if p.Compute != nil && p.Phase == cluster.Active && len(n.Voters()) <= 1 {
 		return errors.New("cannot remove the last voter")
 	}
-	if op := st.Storage[id]; op != nil && op.Result == nil {
-		return errors.New("worker storage operation in progress")
-	}
-	if st.Handoffs[id] != nil {
-		return errors.New("handoff in progress")
-	}
-	for _, j := range st.Jobs {
-		if a := j.Latest(); a != nil && a.Node == id && (!a.Released || j.Allocation != nil || j.Started && j.Result == "") {
-			return fmt.Errorf("node still owns job %s", j.ID)
+	if !abandon {
+		if op := st.Storage[id]; op != nil && op.Result == nil {
+			return errors.New("worker storage operation in progress")
 		}
-	}
-	for _, t := range st.Catalog.Transfers {
-		if !t.Done && (t.Source == id || t.Target == id) {
-			return errors.New("transfer in progress")
+		if st.Handoffs[id] != nil {
+			return errors.New("handoff in progress")
 		}
-	}
-	for _, p := range st.Catalog.Pruning {
-		if p.Target == id || p.Keep == id || p.Verifier == id {
-			return errors.New("cleanup in progress")
+		for _, j := range st.Jobs {
+			if a := j.Latest(); a != nil && a.Node == id && (!a.Released || j.Allocation != nil || j.Started && j.Result == "") {
+				return fmt.Errorf("node still owns job %s", j.ID)
+			}
 		}
+		for _, t := range st.Catalog.Transfers {
+			if !t.Done && (t.Source == id || t.Target == id) {
+				return errors.New("transfer in progress")
+			}
+		}
+		for _, p := range st.Catalog.Pruning {
+			if p.Target == id || p.Keep == id || p.Verifier == id {
+				return errors.New("cleanup in progress")
+			}
+		}
+	} else {
+		p.ForgottenAt = time.Now().UnixMilli()
 	}
 	if p.Phase == cluster.Active && p.Access == cluster.Admin {
 		if err := changeAccess(n, config.ChangeAccess{Node: id, Access: cluster.None}); err != nil {

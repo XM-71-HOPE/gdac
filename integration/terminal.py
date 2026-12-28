@@ -517,6 +517,27 @@ path.write_text(text)
                 assert dashboard.wait(timeout=5) == 0
             cli("package", "verify", ref, "--node", "rent")
         print("Passed worker CLI default refusal and TUI digest confirmation")
+        deadline = time.monotonic() + 25
+        while "rent" not in cli("nodes", "--presence", "offline", "-s").split():
+            if time.monotonic() > deadline:
+                raise RuntimeError("Worker registration never expired")
+            time.sleep(0.2)
+        with process([BIN / "gdac", "tui"], stdin=slave, stdout=slave,
+                     stderr=slave, env=env) as dashboard:
+            expect(master, b"Scheduler  local")
+            os.write(master, b":network forget rent --yes\r")
+            expect(master, b"Type forget")
+            os.write(master, b"yes\r")
+            expect(master, b"Confirmation did not match")
+            assert ref in cli("package", "list", "--node", "rent")
+            os.write(master, b"forget\r")
+            expect(master, b"Forgot rent (removed)")
+            os.write(master, b"\rq")
+            assert dashboard.wait(timeout=5) == 0
+        assert ref not in cli("package", "list", "--node", "rent")
+        assert json.loads(cli("--json", "package", "inspect", ref))["versions"][ref]["digest"]
+        assert (source / "sample").read_text() == "demo"
+        print("Passed offline Worker forget confirmation and retained package identity")
         print("Passed PTY, editor handoff, job descriptions, templates, dry run, private venv, outputs and live access changes")
 
 

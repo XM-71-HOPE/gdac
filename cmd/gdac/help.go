@@ -78,6 +78,7 @@ var subcommands = map[string][]helpTopic{
 		{"invite [--dir ROOT] --id NODE [--out FILE] [options]", "Create a private invitation (Admin only)", "Defaults to NODE.invite. The joining device supplies its host at redemption.\nKeep the signing voter available until redemption. Options: --port PORT, --ttl 30m, --virtual 16GiB,\n--role entry (default), worker, voter or compute. --entry-only selects entry.\n--access none (default), viewer, operator or admin.\nConfirm trusted voters interactively or with --trust-voter.\nFor compute and voter invitations, the TUI requires --trust-voter and a separate trust confirmation.\nIf delivery fails, retry with the same client and options before expiry.\nUse a new output path if necessary."},
 		{"join [--dir ROOT] INVITATION [--my-host HOST] [--try-connect HOST]", "Join a network using an invitation file", "Set --my-host to a reachable hostname or IP unless already configured.\n--try-connect tries that host first, keeping the invited voter identities and ports.\nRun gdac start after enrollment."},
 		{"leave [--dir NODE_DIR]", "Retire the local node", nodeDir},
+		{"forget NODE [--yes]", "Abandon an offline member and its unresolved jobs (Admin only)", "Irreversible. Old processes may keep running. Unresolved jobs fail with node_forgotten,\nclosed dependencies may run and replica records are discarded. No files are erased.\nRequires a voting majority and an expired registration. Type forget or use --yes."},
 		{"remove NODE", "Retire a member without deleting its files (Admin only)", ""},
 		{"access NODE LEVEL", "Set a device's client access (Admin only)", "Levels: none, viewer, operator, admin. This does not change voting rights."},
 		{"recover --out NEW_FILE [--file CODE_FILE]", "Use a recovery code to become an Admin", "Run outside the TUI without --via. Read the current code from a private file or stdin. Save the replacement before submitting. Never pass a code on the command line."},
@@ -94,6 +95,7 @@ var subcommands = map[string][]helpTopic{
 		{"pin NAME@VERSION [--node NODE]", "Protect a replica from cleanup", replicaTarget},
 		{"unpin NAME@VERSION [--node NODE]", "Allow normal cleanup of a replica", replicaTarget},
 		{"allow-auto NAME@VERSION true|false", "Set the automatic transfer policy for all versions of a package", ""},
+		{"forget (NAME@VERSION | --broken) --node NODE [--dry-run | --apply]", "Forget missing or corrupted managed replicas without deleting files", "Select one voting host or worker with --node.\n" + replicaRoute + "\nA named request applies unless you supply --dry-run. A --broken sweep previews\nunless you supply --apply. Pinned, busy, external and inaccessible replicas are\nprotected. Damaged files stay on disk. Version digests are retained."},
 		{"rm NAME@VERSION --node NODE", "Remove one eligible managed replica", "Requires a protected surviving copy. In-use, external and pinned copies are never deleted.\nPreview with gdac package prune NAME@VERSION --node NODE."},
 		{"prune [NAME@VERSION | --auto] [--node NODE] [--unused-for 7d] [--dry-run | --apply]", "Preview or apply replica cleanup", replicaTarget + "\nPreview by default. Applying requires a selection."},
 	},
@@ -108,7 +110,8 @@ var subcommands = map[string][]helpTopic{
 	},
 }
 
-const replicaTarget = "Select a voting host or worker with --node. Defaults to the configured voting host.\nFor a voting target, --via must match. For a worker, --via selects the serving voter."
+const replicaRoute = "For a voting target, --via must match. For a worker, --via selects the serving voter."
+const replicaTarget = "Select a voting host or worker with --node. Defaults to the configured voting host.\n" + replicaRoute
 const publicationHelp = replicaTarget + "\nFor a new version on a worker, confirm the manifest interactively or supply\n--expected-digest with all 64 lowercase hex digits. Existing versions must match."
 
 func helpFlag(arg string) bool { return arg == "--help" || arg == "-h" }

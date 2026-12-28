@@ -79,7 +79,7 @@ func (e *Executor) Step(s *control.State) error {
 	for _, id := range slices.Sorted(maps.Keys(s.Jobs)) {
 		j := s.Jobs[id]
 		a := j.Latest()
-		if a == nil || a.Node != e.Backend.Node || a.Released {
+		if a == nil || a.Node != e.Backend.Node || a.Settled() {
 			continue
 		}
 		if err := e.stepJob(j); err != nil {

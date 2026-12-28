@@ -77,9 +77,13 @@ type Attempt struct {
 	StopFailed  bool             `json:"stop_failed,omitempty"` // failed while main was still alive
 	Interrupted string           `json:"interrupted,omitempty"`
 	Kill        bool             `json:"kill,omitempty"`
-	Released    bool             `json:"released,omitempty"` // local resource verification
+	Forgotten   bool             `json:"forgotten,omitempty"` // Administrative abandonment, without inferring process exit.
+	Released    bool             `json:"released,omitempty"`  // local resource verification
 	Uncertain   string           `json:"uncertain,omitempty"`
 }
+
+// Settled means GDAC no longer owes reconciliation for this attempt.
+func (a *Attempt) Settled() bool { return a.Released || a.Forgotten }
 
 func (a *Attempt) Stop() *Command {
 	if len(a.Stops) == 0 {
@@ -279,7 +283,7 @@ func (j *Job) change(a Action) error {
 		return nil
 	}
 	if a.Kind == "kill" {
-		if t == nil || t.Released || t.AllDone() {
+		if t == nil || t.Settled() || t.AllDone() {
 			return errors.New("no active execution to kill")
 		}
 		t.Kill = true

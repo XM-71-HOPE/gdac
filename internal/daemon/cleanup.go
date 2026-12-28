@@ -103,7 +103,7 @@ func (s *server) recoverCleanup(st *control.State) {
 			} else {
 				// Recheck on the operator's next verify. Avoid a long scan
 				// on the scheduling loop.
-				r.Invalid = "interrupted cleanup, run verify"
+				r.RecordCheck(packages.Unknown, "interrupted cleanup, run verify")
 				v.Replicas[p.Target] = r
 			}
 		}

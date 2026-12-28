@@ -360,3 +360,33 @@ func recoverClient(ctx context.Context, c *api.Client, o commonOptions, args []s
 	fmt.Fprintln(out, "Admin access granted. Previous code invalidated. Store the replacement separately.")
 	return nil
 }
+
+func (o commonOptions) confirmForget(args []string, in io.Reader, out io.Writer) (string, error) {
+	var node string
+	yes := false
+	for _, arg := range args {
+		switch {
+		case arg == "--yes" && !yes:
+			yes = true
+		case node == "" && identity.ValidName(arg):
+			node = arg
+		default:
+			return "", errors.New("usage: gdac network forget NODE [--yes]")
+		}
+	}
+	if node == "" {
+		return "", errors.New("usage: gdac network forget NODE [--yes]")
+	}
+	if !yes {
+		input, isFile := in.(*os.File)
+		if in == nil || o.json || isFile && !term.IsTerminal(int(input.Fd())) {
+			return "", errors.New("network forget requires --yes in scripts. Old commands may still run and closed dependencies may start")
+		}
+		fmt.Fprintf(out, "Forget %s permanently? Unresolved jobs will fail, closed dependencies may start, and replica records will be removed. Old processes may keep running.\nType forget to confirm > ", node)
+		answer, err := bufio.NewReader(io.LimitReader(in, 64)).ReadString('\n')
+		if err != nil || strings.TrimSpace(answer) != "forget" {
+			return "", errors.New("forget cancelled")
+		}
+	}
+	return node, nil
+}

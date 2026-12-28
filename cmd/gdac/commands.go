@@ -133,6 +133,8 @@ func (o *commonOptions) parseCommand(args []string) ([]string, error) {
 			action = "network"
 		case "create":
 			action = "init"
+		case "forget":
+			action = "forget-node"
 		}
 	case "package":
 		if action == "list" {
@@ -304,7 +306,9 @@ func publicName(op string) string {
 	switch op {
 	case "network":
 		return "network list"
-	case "inspect", "rm", "unpin":
+	case "forget-node":
+		return "network forget"
+	case "inspect", "rm", "unpin", "forget":
 		return "package " + op
 	}
 	if name := moved[op]; name != "" {

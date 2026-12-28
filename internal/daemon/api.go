@@ -64,6 +64,7 @@ func (s *server) routes() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /v1/network", s.require(cluster.Viewer, s.network))
 	mux.HandleFunc("POST /v1/invite", s.require(cluster.Admin, s.network))
+	mux.HandleFunc("POST /v1/forget", s.require(cluster.Admin, s.network))
 	mux.HandleFunc("POST /v1/remove", s.require(cluster.Admin, s.network))
 	mux.HandleFunc("POST /v1/access", s.require(cluster.Admin, s.network))
 	mux.HandleFunc("POST /v1/recover", s.require(cluster.None, s.network))

@@ -61,6 +61,7 @@ func TestDeviceAccessT71T72(t *testing.T) {
 		denied(via, "/v1/actions", control.Action{Kind: "submit"})
 		denied(via, "/v1/access", config.ChangeAccess{Node: "book", Access: cluster.Admin})
 		denied(via, "/v1/remove", "n0")
+		denied(via, "/v1/forget", "n0")
 	}
 	// A new CLI process should reach the entry even after direct voter
 	// connectivity is lost. Only the test client's dial port is changed.
@@ -101,6 +102,7 @@ func TestDeviceAccessT71T72(t *testing.T) {
 	}
 	denied("", "/v1/invite", config.InviteRequest{})
 	denied("", "/v1/storage", api.StorageAction{Kind: "gc", Apply: true})
+	denied("", "/v1/storage", api.StorageAction{Kind: "forget", Target: "n0", Broken: true, Apply: true})
 	denied("", "/v1/storage", api.StorageAction{Kind: "link", Target: "rent", Path: "/inbox/data", Ref: "data@1.0.0"})
 	denied("", "/v1/logs/test?offset=0", nil)
 	denied("", "/v1/outputs/test", nil)
@@ -120,6 +122,7 @@ func TestDeviceAccessT71T72(t *testing.T) {
 	denied("", "/v1/access", config.ChangeAccess{Node: "book", Access: cluster.Admin})
 	denied("", "/v1/invite", config.InviteRequest{})
 	denied("", "/v1/remove", "n0")
+	denied("", "/v1/forget", "n0")
 	r.reject("--dir", dir+"/client", "network", "invite", "--id", "unapproved", "--host", "127.0.0.1", "--port", fmt.Sprint(ps[1]), "--out", r.dir+"/unapproved.invite")
 	if got := r.reject("package", "transfer", "dataset@1.0.0", "--to", "book"); !strings.Contains(got, "entry nodes cannot receive") {
 		t.Fatal(got)

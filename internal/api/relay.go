@@ -26,7 +26,7 @@ func (c *Client) relay(ctx context.Context, entry, endpoint, path string, in, ou
 		if !ok || a.Kind != "storage" {
 			return errors.New("select a voting endpoint for this operation")
 		}
-	case "/v1/status", "/v1/network", "/v1/snapshot", "/v1/check", CheckDetails, "/v1/actions", "/v1/remove", "/v1/access", "/v1/invite":
+	case "/v1/status", "/v1/network", "/v1/snapshot", "/v1/check", CheckDetails, "/v1/actions", "/v1/remove", "/v1/forget", "/v1/access", "/v1/invite":
 	default:
 		return errors.New("select a voting endpoint for this operation")
 	}

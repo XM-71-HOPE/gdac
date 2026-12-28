@@ -179,12 +179,29 @@ func (s *Store) Register(ctx context.Context, ttl int, info []byte) (*Session, e
 	if ttl < 2 {
 		return nil, errors.New("node lease must be at least two seconds")
 	}
+	// A forgotten voter must not re-register between the administrative
+	// decision and removal of its underlying voting member.
+	network, err := s.kv.Get(ctx, networkKey)
+	if err != nil {
+		return nil, err
+	}
+	var revision int64
+	if len(network.Kvs) > 0 {
+		var n Network
+		if err := json.Unmarshal(network.Kvs[0].Value, &n); err != nil {
+			return nil, err
+		}
+		if n.Nodes[s.id].ForgottenAt != 0 {
+			return nil, ErrRetired
+		}
+		revision = network.Kvs[0].ModRevision
+	}
 	lease, err := concurrency.NewSession(s.kv, concurrency.WithTTL(ttl), concurrency.WithContext(ctx))
 	if err != nil {
 		return nil, err
 	}
 	k := activePrefix + s.id
-	res, err := s.kv.Txn(ctx).If(client.Compare(client.Version(k), "=", 0)).
+	res, err := s.kv.Txn(ctx).If(client.Compare(client.ModRevision(networkKey), "=", revision), client.Compare(client.Version(k), "=", 0)).
 		Then(client.OpPut(k, string(info), client.WithLease(lease.Lease()))).Commit()
 	if err != nil || !res.Succeeded {
 		lease.Orphan()

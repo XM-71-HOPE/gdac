@@ -12,12 +12,15 @@ CLI 和 TUI 命令栏共用命令目录与解析规则。参见[使用说明](..
 | --- | --- |
 | 本机服务和全局视图 | `init`、`start`、`stop`、`status`、`tui`、`plan --live` |
 | 任务 | `check FILE`、`submit FILE`、`jobs`、`job JOB`、`pause JOB`、`resume JOB`、`cancel JOB`、`logs JOB` |
-| 包和副本 | `package list`、`package transfer REF --to NODE`、`package rm REF --node NODE`、`package prune --node NODE --auto` |
-| 网络成员 | `network invite`、`network join`、`network leave`、`network remove NODE` |
+| 包和副本 | `package list`、`package transfer REF --to NODE`、`package rm REF --node NODE`、`package prune --node NODE --auto`、`package forget --broken --node NODE` |
+| 网络成员 | `network invite`、`network join`、`network leave`、`network remove NODE`、`network forget NODE` |
 | 设备详情与设置 | `node inspect NODE`、`node sharing NODE on` |
 | 本地模板 | `template list`、`template show NAME`、`template edit NAME` |
 
 `package rm` 指定某台机器上的一份副本，`package prune` 按保护规则筛选可清理的副本，`network remove` 让成员退出网络。三者不互为别名。命令分组本身不授予远程删除、绕过副本保护或强制退网的能力。
+
+- [`network forget NODE`](DESIGN.md#主动遗忘失联节点) 在 CLI 中要求键入 `forget`，脚本用 `--yes` 明确确认。TUI 即使带 `--yes` 也要再次键入 `forget`。提示旧命令可能继续执行。
+- [`package forget REF --node NODE`](FILES_AND_ENVIRONMENT.md#遗忘损坏副本) 仅解除损坏副本登记，`package forget --broken --node NODE` 默认预览，`--apply` 执行。执行结果不得表示已释放空间。
 
 ### 入口和目标
 

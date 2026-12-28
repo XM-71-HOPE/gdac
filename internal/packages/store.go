@@ -26,19 +26,53 @@ func (s *Store) Path(digest string) string {
 	return filepath.Join(s.Root, "objects", digest)
 }
 
-func Verify(path, digest string) error {
+type Integrity string
+
+const (
+	Healthy   Integrity = "healthy"
+	Missing   Integrity = "missing"
+	Corrupted Integrity = "corrupted"
+	Unknown   Integrity = "unknown"
+)
+
+func (i Integrity) Broken() bool { return i == Missing || i == Corrupted }
+
+// Check distinguishes a missing object from an inaccessible store. Errors
+// during traversal (including ENOENT in a changing tree) are inconclusive.
+func Check(path, digest string) (Integrity, error) {
+	if !DigestOK(digest) {
+		return Unknown, errors.New("invalid package digest")
+	}
+	parent, err := openRoot(filepath.Dir(path))
+	if err != nil {
+		return Unknown, err
+	}
+	var info unix.Stat_t
+	err = unix.Fstatat(int(parent.Fd()), filepath.Base(path), &info, unix.AT_SYMLINK_NOFOLLOW)
+	parent.Close()
+	if errors.Is(err, unix.ENOENT) {
+		return Missing, errors.New("package directory missing")
+	}
+	if err != nil {
+		return Unknown, err
+	}
 	m, err := Scan(path)
 	if err != nil {
-		return err
+		return Unknown, err
 	}
 	got, _, err := m.Identify()
 	if err != nil {
-		return err
+		return Unknown, err
 	}
 	if got != digest {
-		return fmt.Errorf("manifest mismatch: expected %s, found %s", digest, got)
+		return Corrupted, fmt.Errorf("manifest mismatch: expected %s, found %s", digest, got)
 	}
-	return nil
+	return Healthy, nil
+}
+
+func Verify(path, digest string) error {
+	_, err := Check(path, digest)
+	return err
 }
 
 type Fetch func(index int, e Entry) (io.ReadCloser, error)

@@ -81,6 +81,8 @@ sequenceDiagram
 
 ### 任务关闭和资源释放分别记录
 
+节点失联本身不会关闭任务。管理员[主动遗忘该节点](DESIGN.md#主动遗忘失联节点)后，仍由它负责的未关闭任务以 `node_forgotten` 失败关闭。依赖 `closed` 的任务可以继续。保留已有的 `start` 记录，不补发 `start`、`success` 或 `on_failure`。
+
 控制面首次确认 Job 成功、失败或取消时，在同一次状态提交中保存 `result` 和 `closed_at`。从未启动就取消也有关闭时间。若节点离线期间进程退出，记录的是控制面收到证据并确认关闭的时间。等待 `finalize` 时仍未关闭，失败后执行 `on_failure`、核实资源释放、重放请求和重启对账都不改写关闭时间。
 
 `GET /v1/status` 的 `jobs[任务 ID].closed_at` 与 `sampled_at` 一样使用 Unix 毫秒整数。未关闭的任务和缺少时间的旧记录均省略该字段，Go 客户端读到的 `Job.ClosedAt` 为 `0`。判断 `closed` 事件只看 `result`，旧记录的关闭时间保持未知。

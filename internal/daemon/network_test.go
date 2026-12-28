@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"strings"
 	"testing"
@@ -154,5 +155,64 @@ func TestDeferredHostClaimT76(t *testing.T) {
 	claim.Proof = config.ID()
 	if _, err := retry(); err == nil {
 		t.Fatal("second installation received credentials")
+	}
+}
+
+func TestForgetMembershipT78(t *testing.T) {
+	st, _ := control.Decode(nil)
+	v := cluster.View{Network: cluster.Network{Nodes: map[string]cluster.Participant{
+		"a": {Phase: cluster.Active, Role: cluster.Voter, Compute: &cluster.Member{ID: "a"}},
+		"b": {Phase: cluster.Active, Role: cluster.Entry, Access: cluster.Admin},
+		"c": {Phase: cluster.Invited},
+	}}, Active: map[string]cluster.Presence{}}
+	for _, id := range []string{"a", "b", "c", "absent"} {
+		if forget(st, &v, id) == nil {
+			t.Errorf("allowed protected node %q", id)
+		}
+	}
+	p := v.Network.Nodes["a"]
+	p.Access = cluster.Admin
+	v.Network.Nodes["a"] = p
+	v.Active["b"] = cluster.Presence{}
+	if forget(st, &v, "b") == nil {
+		t.Fatal("forgot unconfirmed entry")
+	}
+	delete(v.Active, "b")
+	if err := forget(st, &v, "b"); err != nil {
+		t.Fatal(err)
+	}
+	if m := v.Network.Nodes["b"]; m.Phase != cluster.Removed || m.ForgottenAt == 0 || m.Access != cluster.None {
+		t.Fatal(m)
+	}
+	v.Network.Nodes["d"] = cluster.Participant{Phase: cluster.Active, Role: cluster.Voter, Compute: &cluster.Member{ID: "d"}}
+	if err := forget(st, &v, "d"); err != nil || v.Network.Nodes["d"].Phase != cluster.Removing {
+		t.Fatal(err, v.Network)
+	}
+}
+
+func TestForgottenSourceDrainsCopyT78(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	s := &server{copying: "old", cancelCopy: cancel, copies: make(chan copyResult, 1)}
+	st, _ := control.Decode(nil)
+	st.Catalog.Transfers = map[string]*control.Transfer{
+		"old":  {ID: "old", Source: "lost", Target: "here"},
+		"next": {ID: "next", Source: "other", Target: "here"},
+	}
+	st.ForgetNode("lost")
+	s.copyTick(t.Context(), st)
+	if ctx.Err() == nil || s.copying != "old" {
+		t.Fatal("old writer not cancelled or not drained")
+	}
+	s.copies <- copyResult{id: "old"}
+	s.copyTick(t.Context(), st)
+	if s.copying != "" || s.finished != nil || len(s.copies) != 0 || st.Catalog.Transfers["next"].Done {
+		t.Fatal("late result reused")
+	}
+	s.copying = "next"
+	s.copies <- copyResult{id: "old"}
+	s.copyTick(t.Context(), st)
+	if s.finished != nil || st.Catalog.Transfers["next"].Done {
+		t.Fatal("accepted another transfer's result")
 	}
 }

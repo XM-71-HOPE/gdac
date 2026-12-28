@@ -138,6 +138,10 @@ func (s *server) storageAction(w http.ResponseWriter, r *http.Request) {
 	}
 	node := s.cfg.ID
 	worker := ""
+	if a.Broken && a.Kind != "forget" {
+		http.Error(w, "--broken requires package forget", 400)
+		return
+	}
 	if a.ExpectedDigest != "" && ((a.Kind != "link" && a.Kind != "import") || !packages.DigestOK(a.ExpectedDigest)) {
 		http.Error(w, "invalid expected digest", 400)
 		return
@@ -186,6 +190,15 @@ func (s *server) storageAction(w http.ResponseWriter, r *http.Request) {
 		respond(w, rows)
 		return
 	}
+	if a.Kind == "forget" {
+		rows, err := s.forgetReplicas(ctx, a, worker)
+		if err != nil {
+			writeAPIError(w, err, 409)
+			return
+		}
+		respond(w, rows)
+		return
+	}
 	if a.Kind == "prune" {
 		if a.Apply && !a.Auto && a.Ref == "" {
 			http.Error(w, "explicit cleanup selection required", 400)
@@ -204,7 +217,7 @@ func (s *server) storageAction(w http.ResponseWriter, r *http.Request) {
 	var size int64
 	var reg control.Replica
 	var checked *control.Version
-	var invalid string
+	var verified control.Replica
 	var op *control.StorageOperation
 	switch a.Kind {
 	case "link", "import":
@@ -265,31 +278,14 @@ func (s *server) storageAction(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "unknown version", 404)
 			return
 		}
-		if worker != "" {
-			rep, ok := checked.Replicas[worker]
-			if !ok || st.Catalog.Pruning[checked.Digest].ID != "" {
-				http.Error(w, "missing replica or cleanup pending", 409)
-				return
-			}
-			op = &control.StorageOperation{Kind: "verify", Ref: a.Ref, Digest: checked.Digest}
-			if rep.Origin == "link" {
-				op.Path = rep.Path
-			}
-			report, err := s.workerOperation(ctx, worker, op)
-			if err != nil {
-				writeAPIError(w, err, 409)
-				return
-			}
-			invalid = report.Invalid
-			break
+		if st.Catalog.Pruning[checked.Digest].ID != "" {
+			http.Error(w, "cleanup pending", 409)
+			return
 		}
-		dir, err := s.replicaPath(checked)
+		verified, op, err = s.checkReplica(ctx, worker, "", checked)
 		if err != nil {
 			writeAPIError(w, err, 409)
 			return
-		}
-		if err := packages.Verify(dir, checked.Digest); err != nil {
-			invalid = err.Error()
 		}
 	case "storage":
 		st, view, err := s.state(ctx)
@@ -305,7 +301,8 @@ func (s *server) storageAction(w http.ResponseWriter, r *http.Request) {
 						delete(v.Replicas, id)
 					}
 				}
-				if len(v.Replicas) == 0 || a.Ref != "" && a.Ref != ref {
+				filtered := a.Target != "" || a.Auto || a.UnusedSeconds != 0
+				if filtered && len(v.Replicas) == 0 || a.Ref != "" && a.Ref != ref {
 					delete(st.Catalog.Versions, ref)
 				}
 			}
@@ -315,12 +312,22 @@ func (s *server) storageAction(w http.ResponseWriter, r *http.Request) {
 				}
 			}
 		}
-		if view.Network.Nodes[caller(ctx)].Access == cluster.Viewer {
-			for _, v := range st.Catalog.Versions {
-				for id, r := range v.Replicas {
+		viewer := view.Network.Nodes[caller(ctx)].Access == cluster.Viewer
+		now := time.Now().UnixMilli()
+		for _, v := range st.Catalog.Versions {
+			for id, r := range v.Replicas {
+				if viewer {
 					r.Path = ""
-					v.Replicas[id] = r
 				}
+				if r.Integrity == "" {
+					r.Integrity = packages.Unknown
+				}
+				if !view.Confirmed(id, now) {
+					r.Availability = "unavailable"
+				} else if r.Availability == "" {
+					r.Availability = "unknown"
+				}
+				v.Replicas[id] = r
 			}
 		}
 		respond(w, st.Catalog)
@@ -328,12 +335,8 @@ func (s *server) storageAction(w http.ResponseWriter, r *http.Request) {
 	}
 	err := s.recordFor(ctx, worker, func(st *control.State, f control.Fleet) error {
 		c := &st.Catalog
-		if op != nil {
-			slot := st.Storage[worker]
-			if f[worker].Session != op.Session || slot == nil || slot.ID != op.ID || slot.Result == nil || slot.Result.Error != "" {
-				return errors.New("worker operation superseded, retry")
-			}
-			delete(st.Storage, worker)
+		if err := checkReceipt(st, f, worker, op); err != nil {
+			return err
 		}
 		switch a.Kind {
 		case "link", "import":
@@ -374,7 +377,7 @@ func (s *server) storageAction(w http.ResponseWriter, r *http.Request) {
 				if checked.Replicas[node] != rep {
 					return errors.New("replica changed, verify again")
 				}
-				rep.Invalid = invalid
+				rep = verified
 			case "unlink":
 				if rep.Origin != "link" {
 					return errors.New("unlink only applies to external directories")
@@ -402,7 +405,7 @@ func (s *server) storageAction(w http.ResponseWriter, r *http.Request) {
 
 func inUse(st *control.State, v *control.Version, node string) bool {
 	for _, j := range st.Jobs {
-		if j.Result != "" && (j.Latest() == nil || j.Latest().Released) {
+		if j.Result != "" && (j.Latest() == nil || j.Latest().Settled()) {
 			continue
 		}
 		for _, r := range j.Requirements() {

@@ -162,7 +162,7 @@ func (c *Client) Call(ctx context.Context, node, path string, in, out any) error
 	// the exact same request ID across attempts.
 	err := c.call(ctx, c.cfg.Default, path, in, out)
 	switch path {
-	case "/v1/snapshot", "/v1/status", "/v1/actions", "/v1/check", CheckDetails, "/v1/network", "/v1/invite", "/v1/join", "/v1/remove", "/v1/access", "/v1/recover":
+	case "/v1/snapshot", "/v1/status", "/v1/actions", "/v1/check", CheckDetails, "/v1/network", "/v1/invite", "/v1/join", "/v1/remove", "/v1/forget", "/v1/access", "/v1/recover":
 	default:
 		return err
 	}
@@ -311,12 +311,13 @@ func mutating(path string, in any) bool {
 		return false
 	}
 	if a, ok := in.(StorageAction); ok {
-		return a.Kind != "storage" && ((a.Kind != "gc" && a.Kind != "prune") || a.Apply)
+		return a.Kind != "storage" && ((a.Kind != "gc" && a.Kind != "prune" && a.Kind != "forget") || a.Apply)
 	}
 	return true
 }
 
 type StorageAction struct {
+	Broken         bool   `json:"broken,omitempty"`
 	ExpectedDigest string `json:"expected_digest,omitempty"`
 	Kind           string `json:"kind"`
 	Path           string `json:"path,omitempty"`
