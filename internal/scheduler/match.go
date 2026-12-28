@@ -48,10 +48,15 @@ func preference(n Node, cards []domain.GPU, p domain.Preference) int {
 }
 
 // visitSets checks the idle hardware, without current load. It never silently
-// shrinks an "all" or named request. Cards are sorted by UUID by the caller.
+// shrinks an "all" or named request. A nil visitor only tests existence.
 func (n Node) visitSets(r domain.Requirements, visit func([]domain.GPU)) error {
-	if (r.Node.ID != "" && n.ID != r.Node.ID) || !allLabels(n.Labels, r.Node.Labels) {
-		return fmt.Errorf("node requirements do not match")
+	if r.Node.ID != "" && n.ID != r.Node.ID {
+		return fmt.Errorf("requires node %q", r.Node.ID)
+	}
+	for _, label := range r.Node.Labels {
+		if !slices.Contains(n.Labels, label) {
+			return fmt.Errorf("missing node label %q", label)
+		}
 	}
 	if r.RAM > n.RAM {
 		return fmt.Errorf("requires %s RAM, node has %s", r.RAM, n.RAM)
@@ -67,8 +72,10 @@ func (n Node) visitSets(r domain.Requirements, visit func([]domain.GPU)) error {
 		count = 1
 	}
 	var eligible []domain.GPU
+	var largest domain.Bytes
 	unknown := false
 	for _, c := range n.GPUs {
+		largest = max(largest, c.VRAM)
 		if len(g.Cards) > 0 && !slices.Contains(g.Cards, c.Name) {
 			continue
 		}
@@ -89,7 +96,9 @@ func (n Node) visitSets(r domain.Requirements, visit func([]domain.GPU)) error {
 	choose = func(start int, set []domain.GPU) {
 		if len(set) == count {
 			found = true
-			visit(set)
+			if visit != nil {
+				visit(set)
+			}
 			return
 		}
 		for i := start; i <= len(eligible)-(count-len(set)); i++ {
@@ -99,12 +108,21 @@ func (n Node) visitSets(r domain.Requirements, visit func([]domain.GPU)) error {
 				continue
 			}
 			choose(i+1, append(set, c))
+			if found && visit == nil {
+				return
+			}
 		}
 	}
 	choose(0, nil)
 	if !found {
+		if largest < g.VRAM {
+			return fmt.Errorf("requires %s VRAM per GPU, largest GPU has %s", g.VRAM, largest)
+		}
 		if unknown {
 			return fmt.Errorf("required GPU properties are unverified")
+		}
+		if count == 1 {
+			return fmt.Errorf("no matching GPU")
 		}
 		return fmt.Errorf("no matching set of %d GPUs", count)
 	}
@@ -120,5 +138,5 @@ func (n Node) MatchesIdle(r domain.Requirements) error {
 	if len(n.GPUs) == 0 {
 		return fmt.Errorf("no managed GPUs")
 	}
-	return n.visitSets(r, func([]domain.GPU) {})
+	return n.visitSets(r, nil)
 }

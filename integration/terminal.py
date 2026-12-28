@@ -65,8 +65,8 @@ def smoke(work):
     def cli(*args):
         return subprocess.check_output([BIN / "gdac", *args], env=env, timeout=20, text=True)
 
-    def terminal_output(*args, color=False, term="xterm-256color"):
-        # Only stdout is a terminal. Keep stdin closed so help cannot prompt.
+    def terminal_output(*args, color=False, term="xterm-256color", exit_code=0):
+        # Keep stdin closed so help cannot prompt. Capture expected errors too.
         settings = dict(env, TERM=term)
         if color:
             settings.pop("NO_COLOR")
@@ -75,11 +75,13 @@ def smoke(work):
             streams.callback(os.close, master)
             streams.callback(os.close, slave)
             fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 24, 120, 0, 0))
-            subprocess.run([BIN / "gdac", *args], stdin=subprocess.DEVNULL,
-                           stdout=slave, env=settings, timeout=10, check=True)
+            result = subprocess.run([BIN / "gdac", *args], stdin=subprocess.DEVNULL,
+                                    stdout=slave, stderr=slave if exit_code else None,
+                                    env=settings, timeout=10)
             data = b""
             while select.select([master], [], [], 0.05)[0]:
                 data += os.read(master, 8192)
+            assert result.returncode == exit_code, (args, result.returncode, data)
             return data.decode().replace("\r\n", "\n")
 
     assert "gdacd in the background" in terminal_output("start", "--help")
@@ -253,6 +255,14 @@ start = "python -c 'import sys; assert sys.prefix != sys.base_prefix' && echo ve
         assert "VRAM/GPU" in terminal_output("templates")
         assert "1 member · 1 active" in terminal_output("network", "--shortstat")
         assert "envs/python@1.0.0" in terminal_output("storage")
+        source = node / "inbox/sample"
+        source.mkdir()
+        (source / "data").write_text("original")
+        cli("link", source, "sample@1.0.0")
+        assert "Verified sample@1.0.0" in terminal_output("verify", "sample@1.0.0")
+        (source / "data").write_text("changed")
+        failure = terminal_output("verify", "sample@1.0.0", exit_code=1)
+        assert failure.count("Verification failed") == 1 and "manifest mismatch" in failure, failure
         assert "Instance cleanup preview" in terminal_output("gc")
         assert "dry run only" in terminal_output("check", "@smoke")
         assert "No jobs will run" in terminal_output("plan", "--live")
@@ -268,6 +278,9 @@ start = "python -c 'import sys; assert sys.prefix != sys.base_prefix' && echo ve
         waiting, = json.loads(cli("--json", "jobs", "--state", "queued"))
         assert waiting["spec"]["name"] == "waiting" and waiting["state"] == "queued" and "node" not in waiting
         assert waiting["spec"]["description"] == "Run 17"
+        assert "requires 32 GiB VRAM per GPU, largest GPU has 16 GiB" in waiting["reason"]
+        assert waiting["reason"] in terminal_output("job", "waiting")
+        assert waiting["reason"] in terminal_output("plan", "--live")
         assert "Template note" in cli("template", "show", "waiting")
         assert "Run 17" in cli("job", "waiting")
         cli("describe", "waiting", "")

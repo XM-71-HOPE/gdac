@@ -169,7 +169,9 @@ func (w *workingNode) reserveRecoveries(p *Plan) {
 			p.Waiting[id] = w.blocked
 			continue
 		case a.Held:
-			p.Waiting[id] = "recovery not ready"
+			if p.Waiting[id] == "" {
+				p.Waiting[id] = "recovery not ready"
+			}
 			continue
 		}
 		// Releasing only some outgoing edges cannot qualify a job to run.

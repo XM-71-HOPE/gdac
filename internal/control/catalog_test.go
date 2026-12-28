@@ -79,6 +79,10 @@ func TestRepairOwnAllocationT61(t *testing.T) {
 	if len(s.Catalog.Transfers) != 0 {
 		t.Fatal("ignored node policy")
 	}
+	p, err := s.Preview(f)
+	if err != nil || p.Waiting[a.ID] != "A: missing datasets/train 1.4.0" || p.Nodes["A"].Peak.VRAM["card"] != 12*domain.GiB {
+		t.Fatalf("lost the locked input reason or recovery commitment: %+v, %v", p, err)
+	}
 	info.DeclineAuto = false
 	f["A"] = info
 	round(t, s, f)

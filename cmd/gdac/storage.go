@@ -95,8 +95,28 @@ func storage(ctx context.Context, c *api.Client, node string, args []string, out
 		}
 		a.Target = node
 	}
-	var result any
 	v := terminalReport(out)
+	if a.Kind == "verify" {
+		// A successful request records the result even for a bad replica.
+		// Keep that JSON on stdout so scripts can inspect the failure.
+		var replica control.Replica
+		if err := c.Call(ctx, node, "/v1/storage", a, &replica); err != nil {
+			return err
+		}
+		if v == nil || asJSON {
+			if err := printJSON(out, replica); err != nil {
+				return err
+			}
+		}
+		if replica.Invalid != "" {
+			return fmt.Errorf("Verification failed for %s · %s", clean(a.Ref), clean(replica.Invalid))
+		}
+		if v != nil && !asJSON {
+			v.line(0, "32", "Verified "+a.Ref)
+		}
+		return nil
+	}
+	var result any
 	if v != nil && !asJSON {
 		switch a.Kind {
 		case "storage":
@@ -107,7 +127,7 @@ func storage(ctx context.Context, c *api.Client, node string, args []string, out
 			result = new(control.Transfer)
 		case "import", "link", "unlink":
 			result = new(control.Version)
-		case "verify", "pin":
+		case "pin":
 			result = new(control.Replica)
 		case "allow-auto":
 			result = new(bool)

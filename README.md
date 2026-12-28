@@ -123,6 +123,24 @@ A snapshot contains scheduler inputs and waiting reasons from one cluster
 read. It omits command definitions and grants. It can include private hardware
 details, job IDs and preparation errors. Treat it as private.
 
+### Diagnose a queued job
+
+Before submitting, run `gdac check FILE`. It checks each node's hardware
+as if idle and shows the local package candidates for each input alias.
+Candidates can change before dispatch. A completed check exits 0 even if
+no node matches. It does not prepare an environment, transfer files or
+reserve resources.
+
+After submitting, use `gdac job JOB` for one job or `gdac plan --live` for
+the whole queue. When no placement is possible, look for the reason next
+to each node. For example, a job requesting 32 GiB per GPU might see
+`desk: requires 32 GiB VRAM per GPU, largest GPU has 16 GiB` and
+`rental: missing data/tiles >=1.1.0, <2.0.0`. Waiting for other jobs to
+finish would not resolve either constraint. If the static checks pass,
+`waiting for preparation report` means the node has yet to report an
+environment instance or a more specific problem. Once prepared, the
+planner checks current commitments, queue order and preemption rules.
+
 ## Run a private development node
 
 Use Linux with `openat2`, unprivileged user namespaces, Bubblewrap (`bwrap`)
@@ -225,6 +243,12 @@ gdac link "$GDAC_ROOT/nodes/local/inbox/books" datasets/books@1.4.0
 gdac verify datasets/books@1.4.0
 gdac storage
 ```
+
+`gdac verify` exits 0 on success and 1 on failure. A failed content check
+marks the replica invalid. With `--json` or redirected stdout, the replica
+record still includes the `invalid` reason. Diagnostics go to stderr. A
+request error such as an unknown version can fail without a replica record.
+After restoring the original contents, rerun `verify` to clear the flag.
 
 Add a package requirement to a job and refer to `inputs/books` in its commands.
 

@@ -98,13 +98,7 @@ func (r *report) storageResult(a api.StorageAction, value any) {
 		r.heading(verb + " " + a.Ref)
 		r.fields([2]string{"Path", a.Path}, [2]string{"Size", domain.Bytes(result.Size).String()})
 	case *control.Replica:
-		if a.Kind == "pin" {
-			r.line(0, "", a.Ref+"  Pinned "+onOff(result.Pinned))
-		} else if result.Invalid != "" {
-			r.line(0, "31", "Verification failed for "+a.Ref+" · "+result.Invalid)
-		} else {
-			r.line(0, "32", "Verified "+a.Ref)
-		}
+		r.line(0, "", a.Ref+"  Pinned "+onOff(result.Pinned))
 	case *bool:
 		name, _, _ := strings.Cut(a.Ref, "@")
 		r.line(0, "", name+"  Auto-transfer "+onOff(*result))

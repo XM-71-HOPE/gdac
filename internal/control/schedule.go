@@ -32,15 +32,41 @@ type Preparation struct {
 	Failed     bool             `json:"failed,omitempty"`
 }
 
-func (s *State) prepared(j *Job, node string, p Preparation) string {
-	if p.Generation != j.Generation && !j.Started {
-		return "waiting for a new preparation"
+func (j *Job) placementRequirements() domain.Requirements {
+	r := j.Spec.Requires.Requirements
+	if j.Started {
+		r.Node.ID = j.Latest().Node
 	}
-	if p.Problem != "" {
+	return r
+}
+
+// CheckNode explains static eligibility from the snapshot alone. It doesn't
+// check contention, prepare an environment or initiate a transfer.
+func (s *State) CheckNode(j *Job, n scheduler.Node) (map[string]Input, error) {
+	if err := n.MatchesIdle(j.placementRequirements()); err != nil {
+		return nil, err
+	}
+	inputs, _, err := s.Catalog.Resolve(j, n.ID, false, nil)
+	return inputs, err
+}
+
+func (s *State) prepared(j *Job, node string, info Facts) string {
+	p := info.Prepared[j.ID]
+	stale := !j.Started && p.Generation != j.Generation
+	if !stale && p.Problem != "" {
 		return p.Problem
 	}
-	if p.Instance == "" {
-		return "environment or inputs not ready"
+	if stale || p.Instance == "" {
+		// Ineligible nodes skip preparation. Workers also never receive a
+		// candidate with missing inputs. Explain that absence on the voter.
+		info.Hardware.ID = node
+		if _, err := s.CheckNode(j, info.Hardware); err != nil {
+			return err.Error()
+		}
+		if stale {
+			return "waiting for a new preparation"
+		}
+		return "waiting for preparation report"
 	}
 	if j.Started && j.Instance != p.Instance {
 		return "original instance unavailable"
@@ -154,11 +180,9 @@ func (s *State) Build(f Fleet) (scheduler.Snapshot, map[string]string) {
 			waiting[id] = why
 			continue
 		}
-		r := scheduler.Request{ID: id, Rank: j.Rank, Requires: j.Spec.Requires.Requirements, Prefers: j.Spec.Prefers,
+		r := scheduler.Request{ID: id, Rank: j.Rank, Requires: j.placementRequirements(), Prefers: j.Spec.Prefers,
 			CanPreempt: domain.Enabled(j.Spec.CanPreempt), Unavailable: map[string]string{}}
-		if j.Started {
-			r.Requires.Node.ID = j.Latest().Node
-		} else {
+		if !j.Started {
 			for _, rule := range j.Spec.When {
 				upstream, _ := domain.Dependency(rule)
 				r.KeepRunning = append(r.KeepRunning, upstream)
@@ -166,11 +190,10 @@ func (s *State) Build(f Fleet) (scheduler.Snapshot, map[string]string) {
 		}
 		r.VendorByNode = map[string]string{}
 		for node, n := range f {
-			p := n.Prepared[id]
-			r.VendorByNode[node] = p.Vendor
+			r.VendorByNode[node] = n.Prepared[id].Vendor
 			if j.Rejected[node] != "" {
 				r.Unavailable[node] = j.Rejected[node]
-			} else if why := s.prepared(j, node, p); why != "" {
+			} else if why := s.prepared(j, node, n); why != "" {
 				r.Unavailable[node] = why
 			}
 		}
@@ -204,9 +227,12 @@ func (s *State) Build(f Fleet) (scheduler.Snapshot, map[string]string) {
 			}
 			claim.Rank = j.Rank
 			suspended := a.Released && j.Suspended() && j.Intent != Pause
-			ready := info.Prepared[id]
 			if suspended {
-				claim.Held = s.prepared(j, node, ready) != ""
+				why := s.prepared(j, node, info)
+				claim.Held = why != ""
+				if claim.Held {
+					waiting[id] = node + ": " + why
+				}
 			} else {
 				claim.Held = keep[id] || j.Status() != "running" || a.StopFailed || j.Intent != Run
 			}
@@ -236,7 +262,7 @@ func (s *State) Preview(f Fleet) (scheduler.Plan, error) { return scheduler.Sche
 func (s *State) valid(h *Handoff, f Fleet) bool {
 	for _, d := range h.Plan {
 		j := s.Jobs[d.Job]
-		if j.Result != "" || j.Intent == Pause || s.WaitingFor(j, f.Live) != "" || !f.Live(d.Node) || s.prepared(j, d.Node, f[d.Node].Prepared[d.Job]) != "" {
+		if j.Result != "" || j.Intent == Pause || s.WaitingFor(j, f.Live) != "" || !f.Live(d.Node) || s.prepared(j, d.Node, f[d.Node]) != "" {
 			return false
 		}
 		for _, id := range d.NewWaits {

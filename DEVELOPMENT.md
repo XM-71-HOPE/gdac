@@ -13,6 +13,29 @@ the release criteria. This page records what has actually been tested.
 | Package transfer, cleanup and isolated environments | T07 staging, T22 and T30 automatic transfers, T61 repair and T68 retention checks tested. Two-daemon TLS transfer, job input read, deduplication and protected cleanup exercised with a small local package. |
 | Terminal client and operations guide | English CLI and TUI, interactive selection, submission and controls. A separate pseudo-terminal smoke test reached a live daemon, switched views and verified terminal restoration on exit. |
 
+## Waiting reasons and package verification
+
+Run `go test ./internal/control ./integration -run 'TestWaitingReasons|TestMissingPreparation|TestRepairOwnAllocation|TestWorkerWaitReasons|TestVerifyExitStatus'`.
+
+- T08 and T14 use a compute voter and a Worker on loopback. A job pinned
+  to the Worker lacks a package there. The CLI tests compare the node and
+  version constraints from `check`, `job` and `plan --live`. Synthetic
+  control snapshots also cover preparation errors, retry generations and
+  an eligible GPU with too little remaining VRAM.
+- T61 checks that a suspended job waiting for its locked input reports the
+  exact version and retains its original 12 GiB recovery commitment.
+- A temporary linked package exercises alias selection, invalidation and
+  repair. The CLI tests check nonzero status and JSON output on mismatch,
+  and verify that pinning an invalid replica still succeeds. The PTY test
+  checks the diagnostic appears once and compares a 32 GiB request against
+  a 16 GiB virtual GPU in `jobs`, `job` and `plan --live`.
+
+A separate replay with two compute voters (16 and 24 GiB) and one Worker
+(40 GiB) reproduced the overnight scenarios. The 32 GiB request reported
+two capacity limits and a missing package on the Worker. A job pinned to
+the 24 GiB node showed the combined 28 GiB demand, then started when the
+20 GiB job exited. These checks used loopback and virtual GPU budgets.
+
 ## Replicated state
 
 Each `compute` and `voter` daemon hosts one embedded etcd voter. The

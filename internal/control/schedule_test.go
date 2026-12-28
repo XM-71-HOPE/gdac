@@ -2,6 +2,7 @@ package control
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 
 	"gdac/internal/domain"
@@ -21,6 +22,61 @@ func round(t *testing.T, s *State, f Fleet) {
 	t.Helper()
 	if err := s.Reconcile(f); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestWaitingReasonsT08(t *testing.T) {
+	s, j := newState(t)
+	j.Spec.Requires.GPU.VRAM = 8 * domain.GiB
+	j.Spec.Requires.Node.ID = "train"
+	f := Fleet{"desk": fixture("desk"), "train": fixture("train")}
+	check := func(want ...string) {
+		t.Helper()
+		p, err := s.Preview(f)
+		if err != nil || len(p.Dispatches) != 0 {
+			t.Fatalf("unexpected plan: %+v, %v", p, err)
+		}
+		for _, part := range want {
+			if !strings.Contains(p.Waiting[j.ID], part) {
+				t.Fatalf("missing %q in %q", part, p.Waiting[j.ID])
+			}
+		}
+	}
+	check(`desk: requires node "train"`, "train: waiting for preparation report")
+	f["train"].Prepared[j.ID] = Preparation{Problem: "preparing environment"}
+	check("train: preparing environment")
+	f["train"].Prepared[j.ID] = Preparation{Problem: "invalid environment definition", Failed: true}
+	check("train: invalid environment definition")
+	j.Generation++
+	check(`desk: requires node "train"`, "train: waiting for a new preparation")
+	// Once prepared, the same job is blocked by actual contention.
+	n := fixture("train")
+	n.Hardware.GPUs[0].VRAM = 24 * domain.GiB
+	n.Hardware.External.VRAM = map[string]domain.Bytes{"card": 20 * domain.GiB}
+	n.Prepared[j.ID] = Preparation{Generation: j.Generation, Instance: "ready"}
+	f["train"] = n
+	check(`desk: requires node "train"`, "train: GPU card needs 8 GiB, available 4 GiB")
+}
+
+func TestMissingPreparationT08T14(t *testing.T) {
+	s, f, j := catalogSetup(t)
+	j.Spec.Requires.Node.ID = ""
+	j.Spec.Requires.GPU.VRAM = 32 * domain.GiB
+	f["B"].Hardware.GPUs[0].VRAM = 40 * domain.GiB
+	// A worker never gets a preparation request for a package it lacks,
+	// even with automatic transfer enabled.
+	worker := fixture("rental")
+	worker.Ephemeral = true
+	worker.Hardware.GPUs[0].VRAM = 40 * domain.GiB
+	f["rental"] = worker
+	p, err := s.Preview(f)
+	if err != nil || len(p.Dispatches) != 0 || len(s.Catalog.Transfers) != 0 {
+		t.Fatalf("unexpected preview: %+v, %v", p, err)
+	}
+	for _, part := range []string{"A: requires 32 GiB VRAM per GPU", "16 GiB", "B: waiting for preparation report", "rental: missing datasets/train >=1.2.0, <2.0.0"} {
+		if !strings.Contains(p.Waiting[j.ID], part) {
+			t.Errorf("missing %q in %q", part, p.Waiting[j.ID])
+		}
 	}
 }
 

@@ -259,7 +259,7 @@ func (s *server) updateFacts(ctx context.Context, st *control.State, fleet contr
 		}
 		inputs, _, err := st.Catalog.Resolve(j, s.cfg.ID, false, nil)
 		if err != nil {
-			out[id] = control.Preparation{Problem: err.Error()}
+			out[id] = control.Preparation{Generation: j.Generation, Problem: err.Error()}
 			continue
 		}
 		if j.Started {
@@ -272,7 +272,7 @@ func (s *server) updateFacts(ctx context.Context, st *control.State, fleet contr
 		}
 		paths, err := s.resolved(st.Catalog, inputs)
 		if err != nil {
-			out[id] = control.Preparation{Problem: err.Error()}
+			out[id] = control.Preparation{Generation: j.Generation, Problem: err.Error()}
 			continue
 		}
 		data, _ := json.Marshal([]any{inputs, paths})
@@ -283,7 +283,7 @@ func (s *server) updateFacts(ctx context.Context, st *control.State, fleet contr
 			continue
 		}
 		verify := s.verifier(inputs, paths)
-		s.preparing[instance] = control.Preparation{Problem: "preparing environment"}
+		s.preparing[instance] = control.Preparation{Generation: j.Generation, Problem: "preparing environment"}
 		out[id] = s.preparing[instance]
 		i := runtime.Instance{ID: instance, Job: id, Env: j.Spec.Environment, Inputs: paths}
 		generation := j.Generation

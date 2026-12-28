@@ -8,7 +8,9 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"maps"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -209,11 +211,7 @@ func (s *server) action(w http.ResponseWriter, r *http.Request) {
 					report[id] = n.Hardware.Unavailable
 					continue
 				}
-				if err := n.Hardware.MatchesIdle(j.Spec.Requires.Requirements); err != nil {
-					report[id] = err.Error()
-					continue
-				}
-				inputs, _, err := st.Catalog.Resolve(j, id, false, f)
+				inputs, err := st.CheckNode(j, n.Hardware)
 				if err != nil {
 					report[id] = err.Error()
 					continue
@@ -225,7 +223,15 @@ func (s *server) action(w http.ResponseWriter, r *http.Request) {
 				if j.Spec.Environment.Package != "" {
 					kind = j.Spec.Environment.Package
 				}
-				report[id] = fmt.Sprintf("hardware matches, %d catalog inputs available. Files and %s environment unverified", len(inputs), kind)
+				message := "hardware matches"
+				if len(inputs) != 0 {
+					var candidates []string
+					for _, alias := range slices.Sorted(maps.Keys(inputs)) {
+						candidates = append(candidates, alias+"="+inputs[alias].Ref())
+					}
+					message += ". Catalog candidates: " + strings.Join(candidates, ", ")
+				}
+				report[id] = fmt.Sprintf("%s. Files and %s environment unverified", message, kind)
 			}
 			respond(w, report)
 			return
