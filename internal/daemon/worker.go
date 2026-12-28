@@ -20,10 +20,9 @@ import (
 // A worker never reads the replicated record or writes a replacement job.
 // Only observations are returned. The gateway derives the node from mTLS.
 type workerPoll struct {
-	Storage                 *control.StorageReport `json:",omitempty"`
-	Facts                   control.Facts
-	Evidence                []attemptEvidence
-	Transfer, TransferError string
+	storageReports
+	Facts    control.Facts
+	Evidence []attemptEvidence
 }
 type attemptEvidence struct {
 	Job, Attempt string
@@ -32,7 +31,7 @@ type attemptEvidence struct {
 	Uncertain    string
 	Released     bool
 }
-type workerView struct {
+type remoteView struct {
 	Storage  *control.StorageOperation `json:",omitempty"`
 	State    control.State
 	Labels   []string
@@ -87,7 +86,7 @@ func (s *server) workerRequest(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if p.Phase == cluster.Removed && r.URL.Path == "/v1/worker/poll" {
-			respond(w, workerView{Retired: true})
+			respond(w, remoteView{Retired: true})
 			return
 		}
 		if p.Phase != cluster.Active {
@@ -201,17 +200,13 @@ func candidate(st *control.State, j *control.Job, id string, f control.Fleet) bo
 	return f.Live(id) && st.WaitingFor(j, f.Live) == "" && f[id].Hardware.MatchesIdle(j.Spec.Requires.Requirements) == nil
 }
 
-// Omit unrelated jobs, request receipts, secrets in other commands, remote
-// filesystem paths, and membership tickets. A preparation needs no script.
-func scopedView(st *control.State, v cluster.View, id string, f control.Fleet, poll bool) workerView {
-	out := workerView{Gateways: v.Network.Gateways(), Peers: map[string]cluster.Participant{}}
-	if poll {
-		out.Labels = f[id].Hardware.Labels
-		if op := st.Storage[id]; op != nil && op.Result == nil && op.Session == f[id].Session {
-			out.Storage = op
-		}
+// Only transfers involving this node and its own replicas can be disclosed.
+// A peer lookup may authorize reads, but must never deliver a new operation.
+func storageView(st *control.State, v cluster.View, id, session string) remoteView {
+	out := remoteView{Gateways: v.Network.Gateways(), Peers: map[string]cluster.Participant{}}
+	if op := st.Storage[id]; session != "" && op != nil && op.Result == nil && op.Session == session {
+		out.Storage = op
 	}
-	out.State.Jobs = map[string]*control.Job{}
 	c := &out.State.Catalog
 	c.Versions = map[string]*control.Version{}
 	c.Transfers = map[string]*control.Transfer{}
@@ -231,8 +226,27 @@ func scopedView(st *control.State, v cluster.View, id string, f control.Fleet, p
 		c.Transfers[key] = &copy
 		ver := *st.Catalog.Versions[t.Ref]
 		ver.Replicas = nil
+		if rep, ok := st.Catalog.Versions[t.Ref].Replicas[id]; ok {
+			ver.Replicas = map[string]control.Replica{id: rep}
+		}
 		c.Versions[t.Ref] = &ver
 	}
+	return out
+}
+
+// Omit unrelated jobs, request receipts, secrets in other commands, remote
+// filesystem paths, and membership tickets. A preparation needs no script.
+func scopedView(st *control.State, v cluster.View, id string, f control.Fleet, poll bool) remoteView {
+	var session string
+	if poll {
+		session = f[id].Session
+	}
+	out := storageView(st, v, id, session)
+	if poll {
+		out.Labels = f[id].Hardware.Labels
+	}
+	// Only workers need their complete local inventory for preparation.
+	c := &out.State.Catalog
 	for k, ver := range st.Catalog.Versions {
 		if rep, ok := ver.Replicas[id]; ok {
 			copy := *ver
@@ -240,6 +254,7 @@ func scopedView(st *control.State, v cluster.View, id string, f control.Fleet, p
 			c.Versions[k] = &copy
 		}
 	}
+	out.State.Jobs = map[string]*control.Job{}
 	for key, j := range st.Jobs {
 		a := j.Latest()
 		own := a != nil && a.Node == id
@@ -309,7 +324,7 @@ func applyPoll(st *control.State, id string, f control.Fleet, p workerPoll) erro
 	}
 	st.NodePolicies[id].ApplyTo(&n)
 	f[id] = n
-	observeStorage(st, id, n.Session, p.Storage)
+	p.storageReports.apply(st, id, n.Session)
 	for key, ready := range n.Prepared {
 		j := st.Jobs[key]
 		if !candidate(st, j, id, f) {
@@ -328,13 +343,6 @@ func applyPoll(st *control.State, id string, f control.Fleet, p workerPoll) erro
 		if err := recordEvidence(st, id, n.Session, r); err != nil {
 			return err
 		}
-	}
-	if t := st.Catalog.Transfers[p.Transfer]; t != nil && !t.Done && t.Target == id {
-		var err error
-		if p.TransferError != "" {
-			err = errors.New(p.TransferError)
-		}
-		finishCopy(st, t, err)
 	}
 	return nil
 }
@@ -383,7 +391,7 @@ func recordEvidence(st *control.State, id, session string, e attemptEvidence) er
 // Keep one unacknowledged batch. Re-reading local execution records after a
 // conflict or restart is safe; losing a response never grants permission.
 func (s *server) workerTick(parent, ctx context.Context) error {
-	var reply workerView
+	var reply remoteView
 	s.pending.Facts = s.facts
 	s.pending.Facts.StorageOps = true
 	if err := s.worker.Call(ctx, "", "/v1/worker/poll", s.pending, &reply); err != nil {
@@ -394,15 +402,7 @@ func (s *server) workerTick(parent, ctx context.Context) error {
 	}
 	s.worker.RememberGateways(reply.Gateways)
 	st := &reply.State
-	s.pending = workerPoll{}
-	s.storageTick(parent, reply.Storage)
-	s.copyTick(parent, st)
-	if s.finished != nil {
-		s.pending.Transfer = s.finished.id
-		if s.finished.err != nil {
-			s.pending.TransferError = s.finished.err.Error()
-		}
-	}
+	s.remoteStorageTick(parent, reply)
 	// Prepare against the same labels the gateway used to select candidates.
 	// Do not feed overrides back into the worker's own hardware sample.
 	effective := s.facts

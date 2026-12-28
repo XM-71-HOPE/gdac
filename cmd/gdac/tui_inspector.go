@@ -206,7 +206,7 @@ func (s *detailSheet) node(id string) {
 		return
 	}
 	if role == "entry" {
-		s.section("API access")
+		s.section("Relay and packages")
 		s.line("", "Non-voting entry node")
 		s.line("", "No compute resources assigned")
 		return

@@ -316,7 +316,7 @@ func retireMember(st *control.State, n *cluster.Network, id string, abandon bool
 	}
 	if !abandon {
 		if op := st.Storage[id]; op != nil && op.Result == nil {
-			return errors.New("worker storage operation in progress")
+			return errors.New("remote storage operation in progress")
 		}
 		if st.Handoffs[id] != nil {
 			return errors.New("handoff in progress")

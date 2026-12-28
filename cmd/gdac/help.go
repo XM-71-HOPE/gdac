@@ -91,13 +91,13 @@ var subcommands = map[string][]helpTopic{
 		{"import /node/path NAME@VERSION [--node NODE] [--expected-digest HEX]", "Copy a package into managed storage", publicationHelp},
 		{"verify NAME@VERSION [--node NODE]", "Check the contents of a replica", replicaTarget + "\nOn a mismatch, exit 1 and keep the invalid replica record on JSON stdout."},
 		{"unlink NAME@VERSION [--node NODE]", "Unregister a link without deleting external files", replicaTarget},
-		{"transfer NAME@VERSION --to NODE", "Request a copy on another node", "Check error and done before polling gdac package list by ID. An existing copy can finish immediately with an empty ID."},
+		{"transfer NAME@VERSION --to NODE", "Request a copy on another node", "Any online storage node, including an entry, can send or receive packages.\nCheck error and done before polling gdac package list by ID. An existing copy can finish immediately with an empty ID."},
 		{"pin NAME@VERSION [--node NODE]", "Protect a replica from cleanup", replicaTarget},
 		{"unpin NAME@VERSION [--node NODE]", "Allow normal cleanup of a replica", replicaTarget},
 		{"allow-auto NAME@VERSION true|false", "Set the automatic transfer policy for all versions of a package", ""},
-		{"forget (NAME@VERSION | --broken) --node NODE [--dry-run | --apply]", "Forget missing or corrupted managed replicas without deleting files", "Select one voting host or worker with --node.\n" + replicaRoute + "\nA named request applies unless you supply --dry-run. A --broken sweep previews\nunless you supply --apply. Pinned, busy, external and inaccessible replicas are\nprotected. Damaged files stay on disk. Version digests are retained."},
-		{"rm NAME@VERSION --node NODE", "Remove one eligible managed replica", "Requires a protected surviving copy. In-use, external and pinned copies are never deleted.\nPreview with gdac package prune NAME@VERSION --node NODE."},
-		{"prune [NAME@VERSION | --auto] [--node NODE] [--unused-for 7d] [--dry-run | --apply]", "Preview or apply replica cleanup", replicaTarget + "\nPreview by default. Applying requires a selection."},
+		{"forget (NAME@VERSION | --broken) --node NODE [--dry-run | --apply]", "Forget missing or corrupted managed replicas without deleting files", "Select one voting host, worker or entry with --node.\n" + replicaRoute + "\nA named request applies unless you supply --dry-run. A --broken sweep previews\nunless you supply --apply. Pinned, busy, external and inaccessible replicas are\nprotected. Damaged files stay on disk. Version digests are retained."},
+		{"rm NAME@VERSION --node NODE", "Remove one eligible managed replica", "Requires a protected surviving copy on a voting node. In-use, external and pinned copies are never deleted.\nPreview with gdac package prune NAME@VERSION --node NODE."},
+		{"prune [NAME@VERSION | --auto] [--node NODE] [--unused-for 7d] [--dry-run | --apply]", "Preview or apply replica cleanup", replicaTarget + "\nPreview by default. Applying requires a selection and a protected copy on a voting node."},
 	},
 	"template": {
 		{"list [--short | --shortstat]", "List saved templates and their requirements", summaries},
@@ -110,9 +110,9 @@ var subcommands = map[string][]helpTopic{
 	},
 }
 
-const replicaRoute = "For a voting target, --via must match. For a worker, --via selects the serving voter."
-const replicaTarget = "Select a voting host or worker with --node. Defaults to the configured voting host.\n" + replicaRoute
-const publicationHelp = replicaTarget + "\nFor a new version on a worker, confirm the manifest interactively or supply\n--expected-digest with all 64 lowercase hex digits. Existing versions must match."
+const replicaRoute = "For a voting target, --via must match. For a worker or entry, --via selects the serving voter."
+const replicaTarget = "Select a voting host, worker or entry with --node. Defaults to the configured voting host.\n" + replicaRoute
+const publicationHelp = replicaTarget + "\nFor a new version on a worker or entry, confirm the manifest interactively or supply\n--expected-digest with all 64 lowercase hex digits. Existing versions must match."
 
 func helpFlag(arg string) bool { return arg == "--help" || arg == "-h" }
 

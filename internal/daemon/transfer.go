@@ -207,8 +207,8 @@ func (s *server) copyTick(ctx context.Context, st *control.State) {
 			s.finished = nil
 			return
 		}
-		// Workers report the outcome and wait for the gateway to register it.
-		if s.worker == nil {
+		// Non-voters report the outcome and wait for the gateway to register it.
+		if s.cfg.Kind().Votes() {
 			finishCopy(st, t, s.finished.err)
 		}
 		return
@@ -240,7 +240,7 @@ func (s *server) removeReplica(ctx context.Context, target, ref string, before t
 		if remote {
 			n := f[target]
 			if !n.Ephemeral || !n.StorageOps || n.Session == "" {
-				return errors.New("worker offline or missing storage support")
+				return errors.New("node offline or missing storage support")
 			}
 			lock.Verifier = s.cfg.ID
 			session = n.Session
@@ -297,7 +297,7 @@ func (s *server) removeReplica(ctx context.Context, target, ref string, before t
 	}
 	if !shared && remote {
 		op := &control.StorageOperation{ID: lock.ID, Kind: "delete", Ref: ref, Digest: digest, Session: session}
-		if _, err := s.workerOperation(ctx, target, op); err != nil {
+		if _, err := s.remoteOperation(ctx, target, op); err != nil {
 			return "", err
 		}
 		return api.RemovedReplica, nil

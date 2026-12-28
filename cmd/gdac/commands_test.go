@@ -139,6 +139,13 @@ func TestJSONDiagnosticCodes(t *testing.T) {
 }
 
 func TestStorageEndpointAndDigest(t *testing.T) {
+	entry := cluster.Participant{Role: cluster.Entry, Phase: cluster.Active}
+	if got, err := storageEndpoint("desk", "book", entry); err != nil || got != "desk" {
+		t.Fatal(got, err)
+	}
+	if _, err := storageEndpoint("book", "book", entry); diagnostic.Code(err, "") != "unsupported_operation" {
+		t.Fatal(err)
+	}
 	voter := cluster.Participant{Role: cluster.Compute, Phase: cluster.Active}
 	worker := cluster.Participant{Role: cluster.Worker, Phase: cluster.Active}
 	if _, err := storageEndpoint("book", "desk", voter); diagnostic.Code(err, "") != "target_mismatch" {

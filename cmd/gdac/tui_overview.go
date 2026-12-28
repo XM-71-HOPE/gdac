@@ -287,7 +287,7 @@ func (d *dashboard) compactResources(w int, f fleetSummary) ([]string, []string)
 		if n.state == "ready" {
 			addMemory("RAM", n.host)
 		} else if n.role == "entry" {
-			line(dim, " Entry · API only")
+			line(dim, " Entry · Relay + packages")
 		}
 		if n.reason != "" {
 			line(amber, " "+n.reason)

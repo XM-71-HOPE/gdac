@@ -81,12 +81,12 @@ func (s *server) routes() http.Handler {
 			http.Error(w, "client certificate required", 403)
 			return
 		}
-		if s.cfg.Kind() == cluster.Entry {
-			s.relay(w, r)
-			return
-		}
 		if r.Method == "GET" && strings.HasPrefix(r.URL.Path, "/v1/peer/") {
 			s.peer(w, r)
+			return
+		}
+		if s.cfg.Kind() == cluster.Entry {
+			s.relay(w, r)
 			return
 		}
 		if s.worker != nil {

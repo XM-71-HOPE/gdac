@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
 
@@ -107,6 +108,67 @@ func TestForgetRequiresConclusiveWorkerReportT79(t *testing.T) {
 		observeStorage(st, "rent", "s", &r)
 		if op.Result == nil || op.Result.Integrity != packages.Unknown || op.Result.Invalid == "" {
 			t.Fatalf("accepted inconclusive evidence %+v", r)
+		}
+	}
+}
+
+func TestEntryStorageScopeAndReceipts(t *testing.T) {
+	const ref = "books@1.0.0"
+	c := control.Catalog{}
+	digest := strings.Repeat("a", 64)
+	for _, node := range []string{"book", "other"} {
+		if err := c.Register(node, ref, digest, 123, control.Replica{Origin: "link", Path: "/" + node}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := c.Register("book", "unrelated@1.0.0", digest, 123, control.Replica{Origin: "manual"}); err != nil {
+		t.Fatal(err)
+	}
+	toDesk := &control.Transfer{ID: "send", Ref: ref, Digest: digest, Source: "book", Target: "desk", Job: "private"}
+	c.Transfers = map[string]*control.Transfer{"send": toDesk, "other": {ID: "other", Ref: ref, Source: "desk", Target: "other"}}
+	op := &control.StorageOperation{ID: "verify", Kind: "verify", Session: "current"}
+	st := &control.State{Catalog: c, Jobs: map[string]*control.Job{"private": {ID: "private"}}, Storage: map[string]*control.StorageOperation{"book": op}}
+	v := cluster.View{Active: map[string]cluster.Presence{"desk": {}, "other": {}}, Network: cluster.Network{Nodes: map[string]cluster.Participant{"desk": {Phase: cluster.Active, Role: cluster.Compute}}}}
+	view := storageView(st, v, "book", "current")
+	cat := view.State.Catalog
+	if len(view.State.Jobs) != 0 || len(cat.Transfers) != 1 || cat.Transfers["send"].Job != "" || len(cat.Versions) != 1 || len(view.Peers) != 1 || len(cat.Versions[ref].Replicas) != 1 || cat.Versions[ref].Replicas["book"].Path != "/book" {
+		t.Fatal("storage view included unrelated state or omitted the local source", view)
+	}
+	if view.Storage != op || storageView(st, v, "book", "").Storage != nil || storageView(st, v, "book", "stale").Storage != nil {
+		t.Fatal("storage operation outside current poll")
+	}
+	if (storageReports{Transfer: "send"}).apply(st, "book", "current") || toDesk.Done || toDesk.Job != "private" {
+		t.Fatal("source acknowledged its own transfer or changed unrelated state")
+	}
+	if !(storageReports{}).apply(st, "book", "next") || op.Result == nil || op.Result.Error == "" {
+		t.Fatal("restart did not reconcile stale operation")
+	}
+}
+
+func TestEntryCannotTransferWithUnconfirmedRegistration(t *testing.T) {
+	// Model a restored registration with no heartbeat in the new term.
+	for _, capable := range []bool{true, false} {
+		n := control.Facts{StorageOps: capable, Session: "s"}
+		n.Hardware.ID = "book"
+		data, err := json.Marshal(n)
+		if err != nil {
+			t.Fatal(err)
+		}
+		v := cluster.View{Active: map[string]cluster.Presence{"book": {Data: data}}, Network: cluster.Network{Nodes: map[string]cluster.Participant{"book": {Phase: cluster.Active, Role: cluster.Entry}}}}
+		st := &control.State{}
+		f, err := fleet(v, st)
+		if err != nil || !f["book"].Ephemeral || f.Live("book") {
+			t.Fatal("unexpected entry registration", f, err)
+		}
+		f["desk"] = control.Facts{Session: "desk"}
+		const ref = "books@1.0.0"
+		if err := st.Catalog.Register("book", ref, strings.Repeat("a", 64), 123, control.Replica{Origin: "import"}); err != nil {
+			t.Fatal(err)
+		}
+		for _, node := range []string{"book", "desk"} {
+			if _, err := st.Catalog.Request(ref, node, "", f); err == nil {
+				t.Fatal("unconfirmed entry used in a transfer", node)
+			}
 		}
 	}
 }

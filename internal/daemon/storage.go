@@ -20,9 +20,15 @@ import (
 )
 
 func (s *server) state(ctx context.Context) (*control.State, cluster.View, error) {
-	if s.worker != nil {
-		var reply workerView
-		if err := s.worker.Call(ctx, "", "/v1/worker/view", struct{}{}, &reply); err != nil {
+	if s.worker != nil || s.entry != nil {
+		var reply remoteView
+		var err error
+		if s.entry != nil {
+			err = s.entry.Call(ctx, "", "/v1/entry/view", s.facts.Session, &reply)
+		} else {
+			err = s.worker.Call(ctx, "", "/v1/worker/view", struct{}{}, &reply)
+		}
+		if err != nil {
 			return nil, cluster.View{}, err
 		}
 		v := cluster.View{Network: cluster.Network{Nodes: reply.Peers}, Active: map[string]cluster.Presence{}}
@@ -43,7 +49,7 @@ func (s *server) record(ctx context.Context, update func(*control.State, control
 	return s.recordFor(ctx, "", update)
 }
 
-func (s *server) recordFor(ctx context.Context, worker string, update func(*control.State, control.Fleet) error) error {
+func (s *server) recordFor(ctx context.Context, remote string, update func(*control.State, control.Fleet) error) error {
 	for {
 		st, v, err := s.state(ctx)
 		if err != nil {
@@ -53,10 +59,10 @@ func (s *server) recordFor(ctx context.Context, worker string, update func(*cont
 		if err != nil {
 			return err
 		}
-		if worker != "" {
-			member := v.Network.Nodes[worker]
-			if member.Phase != cluster.Active || member.Kind() != cluster.Worker || f[worker].Session == "" {
-				return errors.New("worker offline or inactive")
+		if remote != "" {
+			member := v.Network.Nodes[remote]
+			if member.Phase != cluster.Active || member.Kind().Votes() || f[remote].Session == "" {
+				return errors.New("storage node offline or inactive")
 			}
 		}
 		if err := update(st, f); err != nil {
@@ -66,8 +72,8 @@ func (s *server) recordFor(ctx context.Context, worker string, update func(*cont
 		if err != nil {
 			return err
 		}
-		if worker != "" {
-			err = s.session.RecordNodeEdit(ctx, v, data, worker)
+		if remote != "" {
+			err = s.session.RecordNodeEdit(ctx, v, data, remote)
 		} else {
 			err = s.session.Record(ctx, v, data)
 		}
@@ -137,7 +143,7 @@ func (s *server) storageAction(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	node := s.cfg.ID
-	worker := ""
+	remote := ""
 	if a.Broken && a.Kind != "forget" {
 		http.Error(w, "--broken requires package forget", 400)
 		return
@@ -158,25 +164,23 @@ func (s *server) storageAction(w http.ResponseWriter, r *http.Request) {
 		}
 		if a.Kind != "transfer" && a.Target != "" && a.Target != node {
 			member := v.Network.Nodes[a.Target]
-			if member.Phase != cluster.Active || member.Kind() != cluster.Worker || a.Kind == "allow-auto" {
-				http.Error(w, "storage target must match the serving node or an active worker", 400)
+			if member.Phase != cluster.Active || member.Kind().Votes() || a.Kind == "allow-auto" {
+				http.Error(w, "storage target must match the serving node or an active worker or entry", 400)
 				return
 			}
-			node, worker = a.Target, a.Target
-		}
-		if a.Kind == "transfer" {
-			if target, ok := v.Network.Nodes[a.Target]; ok && target.Kind() == cluster.Entry {
-				http.Error(w, "entry nodes cannot receive packages", http.StatusConflict)
+			if a.Kind == "gc" && member.Kind() == cluster.Entry {
+				http.Error(w, "entry nodes have no job environments to collect", 400)
 				return
 			}
+			node, remote = a.Target, a.Target
 		}
 	}
 	if a.Kind == "gc" {
 		var rows []api.Cleanup
 		var err error
-		if worker != "" {
+		if remote != "" {
 			var report *control.StorageReport
-			report, err = s.workerOperation(ctx, worker, &control.StorageOperation{Kind: "gc", Apply: a.Apply})
+			report, err = s.remoteOperation(ctx, remote, &control.StorageOperation{Kind: "gc", Apply: a.Apply})
 			if err == nil {
 				rows = report.Rows
 			}
@@ -191,7 +195,7 @@ func (s *server) storageAction(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if a.Kind == "forget" {
-		rows, err := s.forgetReplicas(ctx, a, worker)
+		rows, err := s.forgetReplicas(ctx, a, remote)
 		if err != nil {
 			writeAPIError(w, err, 409)
 			return
@@ -225,7 +229,7 @@ func (s *server) storageAction(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "expected name@version and an absolute path under the node inbox or an approved link root", 400)
 			return
 		}
-		if worker != "" {
+		if remote != "" {
 			st, _, err := s.state(ctx)
 			if err != nil {
 				readError(w, err)
@@ -242,7 +246,7 @@ func (s *server) storageAction(w http.ResponseWriter, r *http.Request) {
 			if op.Digest == "" {
 				op.Kind = "scan"
 			}
-			report, err := s.workerOperation(ctx, worker, op)
+			report, err := s.remoteOperation(ctx, remote, op)
 			if err != nil {
 				writeAPIError(w, err, 409)
 				return
@@ -252,7 +256,7 @@ func (s *server) storageAction(w http.ResponseWriter, r *http.Request) {
 				w.Header().Set(api.ErrorCodeHeader, api.ConfirmationRequired)
 				w.Header().Set("Content-Type", "application/json")
 				w.WriteHeader(http.StatusConflict)
-				respond(w, api.Publication{Node: worker, Ref: a.Ref, Size: size, Digest: digest})
+				respond(w, api.Publication{Node: remote, Ref: a.Ref, Size: size, Digest: digest})
 				return
 			}
 		} else {
@@ -282,7 +286,7 @@ func (s *server) storageAction(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "cleanup pending", 409)
 			return
 		}
-		verified, op, err = s.checkReplica(ctx, worker, "", checked)
+		verified, op, err = s.checkReplica(ctx, remote, "", checked)
 		if err != nil {
 			writeAPIError(w, err, 409)
 			return
@@ -333,9 +337,9 @@ func (s *server) storageAction(w http.ResponseWriter, r *http.Request) {
 		respond(w, st.Catalog)
 		return
 	}
-	err := s.recordFor(ctx, worker, func(st *control.State, f control.Fleet) error {
+	err := s.recordFor(ctx, remote, func(st *control.State, f control.Fleet) error {
 		c := &st.Catalog
-		if err := checkReceipt(st, f, worker, op); err != nil {
+		if err := checkReceipt(st, f, remote, op); err != nil {
 			return err
 		}
 		switch a.Kind {

@@ -306,11 +306,11 @@ func publicationText(p *api.Publication) string {
 	return fmt.Sprintf("Node      %s\nPackage   %s\nSize      %d bytes\nDigest    %s", p.Node, p.Ref, p.Size, p.Digest)
 }
 
-// Only an explicit worker target permits a different serving voter.
+// Workers and entries receive package operations through a serving voter.
 func storageEndpoint(via, target string, member cluster.Participant) (string, error) {
-	if member.Kind() == cluster.Worker && member.Phase == cluster.Active {
+	if !member.Kind().Votes() && member.Phase == cluster.Active {
 		if via == target {
-			return "", diagnostic.Errorf("unsupported_operation", "select a voter with --via and the worker with --node")
+			return "", diagnostic.Errorf("unsupported_operation", "select a voter with --via and the storage node with --node")
 		}
 		return via, nil
 	}

@@ -389,8 +389,8 @@ func (s *Session) RecordRemote(ctx context.Context, v View, id string, facts, st
 		}
 	}
 	var ops []client.Op
-	// The gateway, never the remote host, timestamps validated polls. An
-	// entry can replace its relay session without waiting for lease expiry.
+	// The gateway, never the remote host, timestamps validated polls.
+	// Refresh presence when the entry registration changes.
 	now := time.Now().UnixMilli()
 	if !live || v.heartbeatDue(id, now) || (p.Kind() == Entry && !bytes.Equal(old.Data, facts)) {
 		ops = append(ops, v.heartbeatOp(id, lease, now))

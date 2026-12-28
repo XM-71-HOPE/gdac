@@ -13,8 +13,16 @@ import (
 )
 
 func TestWorkerStorageT07T14T22T30T68(t *testing.T) {
+	testRemoteStorage(t, "worker")
+}
+
+func TestEntryStorageT07T14T22T30T68(t *testing.T) {
+	testRemoteStorage(t, "entry")
+}
+
+func testRemoteStorage(t *testing.T, role string) {
 	r := newRig(t, 1)
-	dir := r.enrollRole("rent", "worker", ports(t, 1)[0])
+	dir := r.enrollRole("rent", role, ports(t, 1)[0])
 	r.wait("n0", func(s api.Status) bool { return s.Fleet["rent"].StorageOps })
 	const ref = "books@1.0.0"
 	path := dir + "/inbox/source"
@@ -74,7 +82,7 @@ func TestWorkerStorageT07T14T22T30T68(t *testing.T) {
 	deadline := time.Now().Add(15 * time.Second)
 	for c := catalog(); !c.Available(ref, "n0"); c = catalog() {
 		if time.Now().After(deadline) {
-			t.Fatal("copy from worker failed")
+			t.Fatal("copy from remote node failed")
 		}
 		time.Sleep(150 * time.Millisecond)
 	}
@@ -111,11 +119,11 @@ func TestWorkerStorageT07T14T22T30T68(t *testing.T) {
 	deadline = time.Now().Add(15 * time.Second)
 	for c := catalog(); !c.Available(ref, "rent"); c = catalog() {
 		if time.Now().After(deadline) {
-			t.Fatal("copy back to worker failed")
+			t.Fatal("copy back to remote node failed")
 		}
 		time.Sleep(150 * time.Millisecond)
 	}
-	if err := os.WriteFile(obj+"/value", []byte("worker drift"), 0600); err != nil {
+	if err := os.WriteFile(obj+"/value", []byte("remote drift"), 0600); err != nil {
 		t.Fatal(err)
 	}
 	r.reject("package", "verify", ref, "--node", "rent")
@@ -126,8 +134,12 @@ func TestWorkerStorageT07T14T22T30T68(t *testing.T) {
 	if c := catalog(); len(c.Versions[ref].Replicas) != 1 || !c.Available(ref, "n0") {
 		t.Fatal(c)
 	}
-	if b, err := os.ReadFile(obj + "/value"); err != nil || string(b) != "worker drift" {
+	if b, err := os.ReadFile(obj + "/value"); err != nil || string(b) != "remote drift" {
 		t.Fatal(err, string(b))
+	}
+	if role == "entry" {
+		r.reject("node", "gc", "rent", "--apply")
+		return
 	}
 	r.cli("node", "gc", "rent")
 	r.cli("--via", "n0", "node", "gc", "rent", "--apply")

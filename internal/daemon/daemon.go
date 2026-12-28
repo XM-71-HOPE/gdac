@@ -181,7 +181,8 @@ func (s *server) loop(ctx context.Context, cert *tls.Config) error {
 	if s.session != nil {
 		done = s.session.Done()
 	}
-	rate := 180 * time.Millisecond
+	const activeRate = 180 * time.Millisecond
+	rate := activeRate
 	if s.entry != nil {
 		rate = time.Second
 	}
@@ -202,12 +203,25 @@ func (s *server) loop(ctx context.Context, cert *tls.Config) error {
 				}
 				log.Printf("node %s: %v", s.cfg.ID, err)
 			}
+			// Keep idle relay traffic low without adding a second of latency
+			// to each step of an active storage request.
+			if s.entry != nil {
+				next := time.Second
+				if s.copying != "" || s.storageDone != nil || s.pending.Storage != nil {
+					next = activeRate
+				}
+				if next != rate {
+					rate = next
+					ticker.Reset(rate)
+				}
+			}
 		}
 	}
 }
 
 func fleet(v cluster.View, st *control.State) (control.Fleet, error) {
 	f := control.Fleet{}
+	now := time.Now().UnixMilli()
 	for id, p := range v.Active {
 		var n control.Facts
 		if err := json.Unmarshal(p.Data, &n); err != nil {
@@ -218,11 +232,13 @@ func fleet(v cluster.View, st *control.State) (control.Fleet, error) {
 		}
 		member := v.Network.Nodes[id]
 		n.Policy = nil
-		n.Ephemeral = member.Kind() == cluster.Worker
+		n.Ephemeral = !member.Kind().Votes()
+		// A restored lease alone does not prove a portable Entry is back.
+		n.TransferUnavailable = member.Kind() == cluster.Entry && (!n.StorageOps || !v.Confirmed(id, now))
 		if member.Phase == cluster.Active && !member.Kind().Executes() {
 			n.Hardware = scheduler.Node{ID: id, Unavailable: "no compute role"}
 			n.Prepared = nil
-		} else if age := time.Now().UnixMilli() - n.SampledAt; age > 6000 || age < -6000 {
+		} else if age := now - n.SampledAt; age > 6000 || age < -6000 {
 			n.Hardware.Unavailable = "stale resource sample"
 		}
 		// Join local samples with the durable overrides from the same read.
@@ -239,7 +255,7 @@ func (s *server) tick(parent context.Context) error {
 	ctx, cancel := context.WithTimeout(parent, 4*time.Second)
 	defer cancel()
 	if s.entry != nil {
-		return s.entryTick(ctx)
+		return s.entryTick(parent, ctx)
 	}
 	if s.worker != nil {
 		return s.workerTick(parent, ctx)

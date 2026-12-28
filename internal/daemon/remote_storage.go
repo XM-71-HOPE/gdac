@@ -8,29 +8,65 @@ import (
 	"time"
 	"unicode"
 
+	"gdac/internal/cluster"
 	"gdac/internal/config"
 	"gdac/internal/control"
 	"gdac/internal/diagnostic"
 	"gdac/internal/packages"
 )
 
-// One slot per worker. The session fence and the operation ID make a lost
-// poll response safe: the worker reports the same result until acknowledged.
+// A non-voter can report results only for its own granted work. A transfer
+// is acknowledged by its destination, never by its source.
+type storageReports struct {
+	Storage                 *control.StorageReport `json:",omitempty"`
+	Transfer, TransferError string
+}
+
+func (p storageReports) apply(st *control.State, id, session string) bool {
+	op := st.Storage[id]
+	pending := op != nil && op.Result == nil
+	observeStorage(st, id, session, p.Storage)
+	if t := st.Catalog.Transfers[p.Transfer]; t != nil && !t.Done && t.Target == id {
+		var err error
+		if p.TransferError != "" {
+			err = errors.New(safeStorageText(p.TransferError))
+		}
+		finishCopy(st, t, err)
+		return true
+	}
+	return pending && op.Result != nil
+}
+
+// Only advance the pending batch after the voter acknowledged the last one.
+func (s *server) remoteStorageTick(parent context.Context, reply remoteView) {
+	s.pending = workerPoll{}
+	s.storageTick(parent, reply.Storage)
+	s.copyTick(parent, &reply.State)
+	if s.finished != nil {
+		s.pending.Transfer = s.finished.id
+		if s.finished.err != nil {
+			s.pending.TransferError = safeStorageText(s.finished.err.Error())
+		}
+	}
+}
+
+// One slot per non-voting node. The session fence and the operation ID make a lost
+// poll response safe: the node reports the same result until acknowledged.
 // A subsequent request can replace a completed receipt, never an active grant.
-func (s *server) workerOperation(ctx context.Context, node string, op *control.StorageOperation) (*control.StorageReport, error) {
+func (s *server) remoteOperation(ctx context.Context, node string, op *control.StorageOperation) (*control.StorageReport, error) {
 	if op.ID == "" {
 		op.ID = config.ID()
 	}
 	err := s.recordFor(ctx, node, func(st *control.State, f control.Fleet) error {
 		n := f[node]
 		if op.Session != "" && op.Session != n.Session {
-			return errors.New("worker offline or session changed")
+			return errors.New("remote node offline or session changed")
 		}
 		if !n.StorageOps {
-			return errors.New("update the worker to support storage operations")
+			return errors.New("update the node to support storage operations")
 		}
 		if old := st.Storage[node]; old != nil && old.Result == nil {
-			return diagnostic.Errorf("storage_busy", "worker storage operation in progress")
+			return diagnostic.Errorf("storage_busy", "remote storage operation in progress")
 		}
 		if op.Kind == "delete" && !ownsCleanup(st, node, op) {
 			return errors.New("cleanup ownership changed")
@@ -59,16 +95,20 @@ func (s *server) workerOperation(ctx context.Context, node string, op *control.S
 		}
 		slot := st.Storage[node]
 		if slot == nil || slot.ID != op.ID {
-			return nil, diagnostic.Errorf("result_unknown", "worker receipt replaced, check state before retrying")
+			return nil, diagnostic.Errorf("result_unknown", "remote node receipt replaced, check state before retrying")
 		}
 		if r := slot.Result; r != nil {
 			if r.Error != "" {
-				return nil, diagnostic.Errorf("worker_storage_failed", "worker %s: %s", node, r.Error)
+				code := "worker_storage_failed"
+				if v.Network.Nodes[node].Kind() == cluster.Entry {
+					code = "entry_storage_failed"
+				}
+				return nil, diagnostic.Errorf(code, "node %s: %s", node, r.Error)
 			}
 			return r, nil
 		}
 		if _, ok := v.Active[node]; !ok {
-			return nil, diagnostic.Errorf("result_unknown", "worker disconnected, reconciliation pending")
+			return nil, diagnostic.Errorf("result_unknown", "remote node disconnected, reconciliation pending")
 		}
 	}
 }
@@ -80,7 +120,7 @@ func ownsCleanup(st *control.State, node string, op *control.StorageOperation) b
 
 func safeStorageText(s string) string {
 	if len(s) > 1024 {
-		return "worker diagnostic too long"
+		return "remote node diagnostic too long"
 	}
 	return strings.Map(func(r rune) rune {
 		if unicode.IsControl(r) || unicode.Is(unicode.Cf, r) {
@@ -90,7 +130,7 @@ func safeStorageText(s string) string {
 	}, s)
 }
 
-// No worker response can publish a version. Registration and verification
+// No remote response can publish a version. Registration and verification
 // require another authorized CAS by the requesting voter. Only a previously
 // authorized delete can settle a cleanup lock during reconciliation.
 func observeStorage(st *control.State, node, session string, r *control.StorageReport) {
@@ -101,7 +141,7 @@ func observeStorage(st *control.State, node, session string, r *control.StorageR
 	result := &control.StorageReport{ID: op.ID}
 	switch {
 	case op.Session != session:
-		result.Error = "worker restarted, previous storage result unknown"
+		result.Error = "remote node restarted, previous storage result unknown"
 	case r == nil || r.ID != op.ID:
 		return
 	case r.Error != "":
@@ -127,7 +167,7 @@ func observeStorage(st *control.State, node, session string, r *control.StorageR
 		}
 	case op.Kind == "gc":
 		if data, _ := json.Marshal(r.Rows); len(data) > maxStorageRowsBytes {
-			result.Error = "worker cleanup report too large"
+			result.Error = "remote node cleanup report too large"
 		} else {
 			result.Rows = []control.Cleanup{}
 			for _, row := range r.Rows {
@@ -160,6 +200,7 @@ const maxStorageRowsBytes = 64 << 10
 // heartbeat path, including directory scans and calls back to the gateway.
 func (s *server) storageTick(ctx context.Context, op *control.StorageOperation) {
 	if op == nil || op.Session != s.facts.Session {
+		s.storageDone = nil
 		return
 	}
 	if op.ID != s.storageID {
@@ -169,6 +210,7 @@ func (s *server) storageTick(ctx context.Context, op *control.StorageOperation) 
 	}
 	select {
 	case r := <-s.storageDone:
+		s.storageDone = nil
 		s.pending.Storage = &r
 	default:
 	}
@@ -199,7 +241,7 @@ func (s *server) runStorage(ctx context.Context, op control.StorageOperation) co
 		r.Rows, err = s.collect(ctx, op.Apply)
 		if data, _ := json.Marshal(r.Rows); len(data) > maxStorageRowsBytes {
 			r.Rows = nil
-			err = errors.New("cleanup report too large, inspect the worker before retrying")
+			err = errors.New("cleanup report too large, inspect the node before retrying")
 		}
 	default:
 		err = errors.New("unknown storage operation")

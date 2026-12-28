@@ -53,7 +53,7 @@ func (opts *inviteOptions) parse(args []string, out io.Writer) error {
 	role := f.String("role", "", "node role: entry (default), worker, voter or compute")
 	access := f.String("access", "none", "client access: none, viewer, operator or admin")
 	f.BoolVar(&opts.TrustVoter, "trust-voter", false, "confirm trust in this voting member")
-	f.BoolVar(&m.EntryOnly, "entry-only", false, "non-voting API node")
+	f.BoolVar(&m.EntryOnly, "entry-only", false, "non-voting relay and package storage node")
 	f.DurationVar(&opts.Lifetime, "ttl", 30*time.Minute, "time to redeem")
 	virtual := f.String("virtual", "", "simulated GPU capacity")
 	f.StringVar(&opts.dest, "out", "", "new private invitation file (default NODE.invite)")

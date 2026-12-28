@@ -142,7 +142,7 @@ func (c *Catalog) source(ref, target string, f Fleet) string {
 		return ""
 	}
 	for _, node := range slices.Sorted(maps.Keys(v.Replicas)) {
-		if node != target && f[node].Session != "" && c.Available(ref, node) {
+		if node != target && f[node].Session != "" && !f[node].TransferUnavailable && c.Available(ref, node) {
 			return node
 		}
 	}
@@ -206,6 +206,9 @@ func (c *Catalog) Request(ref, node, job string, f Fleet) (*Transfer, error) {
 	}
 	if _, ok := f[node]; !ok {
 		return nil, fmt.Errorf("target %s is offline", node)
+	}
+	if f[node].TransferUnavailable {
+		return nil, fmt.Errorf("target %s is not ready for package transfers", node)
 	}
 	if job != "" && (c.NoAuto[v.Name] || f[node].DeclineAuto) {
 		return nil, errors.New("automatic transfer disabled")
@@ -299,7 +302,7 @@ func (s *State) PruneCandidate(ref, node string, f Fleet, auto bool, before time
 	}
 	c := s.Catalog
 	v := c.Versions[ref]
-	why := "no other complete online replica"
+	why := "no other complete online replica on a voting node"
 	for _, other := range slices.Sorted(maps.Keys(v.Replicas)) {
 		if other == node || f[other].Ephemeral || f[other].Session == "" || !c.Available(ref, other) {
 			continue

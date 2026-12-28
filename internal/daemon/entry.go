@@ -18,32 +18,38 @@ import (
 	"gdac/internal/scheduler"
 )
 
-type entryView struct {
-	Gateways map[string]string
-	Retired  bool
+// The voter constructs Entry registrations. Unlike a worker poll, this
+// request cannot advertise hardware, preparations or execution evidence.
+type entryPoll struct {
+	Session string
+	storageReports
 }
 
-// Only the heartbeat session comes from the device. Build its non-compute
-// registration here, so a relay cannot advertise hardware or job results.
 func (s *server) entryRequest(w http.ResponseWriter, r *http.Request) {
 	id, ok := strings.CutPrefix(r.TLS.PeerCertificates[0].Subject.CommonName, "node-")
 	if !ok || !identity.ValidName(id) {
 		http.Error(w, "entry certificate required", 403)
 		return
 	}
-	var session string
-	switch r.URL.Path {
-	case "/v1/entry/poll":
-		if !readJSON(w, r, &session) {
+	var poll entryPoll
+	path := r.URL.Path
+	switch path {
+	case "/v1/entry/sync":
+		if !readJSON(w, r, &poll) {
 			return
 		}
-		if !identity.ValidName(session) {
-			http.Error(w, "invalid session", 400)
+	case "/v1/entry/poll", "/v1/entry/view":
+		// Older relay-only daemons send a bare session on /poll.
+		if !readJSON(w, r, &poll.Session) {
 			return
 		}
 	case "/v1/entry/leave":
 	default:
 		http.NotFound(w, r)
+		return
+	}
+	if path != "/v1/entry/leave" && !identity.ValidName(poll.Session) {
+		http.Error(w, "invalid session", 400)
 		return
 	}
 	ctx := r.Context()
@@ -59,7 +65,7 @@ func (s *server) entryRequest(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if p.Phase == cluster.Removed {
-			respond(w, entryView{Retired: true})
+			respond(w, remoteView{Retired: true})
 			return
 		}
 		if p.Phase != cluster.Active {
@@ -67,8 +73,8 @@ func (s *server) entryRequest(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		_, pending := v.Network.Tickets[id]
-		leave := r.URL.Path == "/v1/entry/leave"
-		if leave || pending {
+		leave := path == "/v1/entry/leave"
+		if leave || (pending && path != "/v1/entry/view") {
 			if leave {
 				st, e := control.Decode(v.State)
 				if e != nil {
@@ -81,18 +87,59 @@ func (s *server) entryRequest(w http.ResponseWriter, r *http.Request) {
 				}
 			}
 			delete(v.Network.Tickets, id)
-			err = s.session.UpdateNetwork(ctx, v)
-			if err == nil {
-				if leave {
-					respond(w, true)
-					return
-				}
+			if err = s.session.UpdateNetwork(ctx, v); errors.Is(err, cluster.ErrConflict) {
 				continue
 			}
-		} else {
-			info, _ := json.Marshal(control.Facts{Session: session, Hardware: scheduler.Node{ID: id, Unavailable: "no compute role"}})
-			err = s.session.RecordRemote(ctx, v, id, info, v.State)
+			if err != nil {
+				readError(w, err)
+				return
+			}
+			if leave {
+				respond(w, true)
+				return
+			}
+			continue
 		}
+
+		var current control.Facts
+		if active, ok := v.Active[id]; ok {
+			if err := json.Unmarshal(active.Data, &current); err != nil || current.Session != poll.Session {
+				http.Error(w, "entry session still active", 409)
+				return
+			}
+		}
+		var reply remoteView
+		data := v.State
+		if path == "/v1/entry/poll" {
+			reply.Gateways = v.Network.Gateways()
+		} else {
+			st, e := control.Decode(v.State)
+			if e != nil {
+				readError(w, e)
+				return
+			}
+			if path == "/v1/entry/view" {
+				if !current.StorageOps || pending {
+					http.Error(w, "inactive entry storage session", 403)
+					return
+				}
+				respond(w, storageView(st, v, id, ""))
+				return
+			}
+			// Do not rewrite the control record for idle relay heartbeats.
+			if poll.storageReports.apply(st, id, poll.Session) {
+				if data, err = json.Marshal(st); err != nil {
+					readError(w, err)
+					return
+				}
+			}
+			reply = storageView(st, v, id, poll.Session)
+		}
+		info, _ := json.Marshal(control.Facts{
+			Session: poll.Session, Ephemeral: true, StorageOps: path == "/v1/entry/sync",
+			Hardware: scheduler.Node{ID: id, Unavailable: "no compute role"},
+		})
+		err = s.session.RecordRemote(ctx, v, id, info, data)
 		if errors.Is(err, cluster.ErrConflict) {
 			continue
 		}
@@ -100,20 +147,22 @@ func (s *server) entryRequest(w http.ResponseWriter, r *http.Request) {
 			readError(w, err)
 			return
 		}
-		respond(w, entryView{Gateways: v.Network.Gateways()})
+		respond(w, reply)
 		return
 	}
 }
 
-func (s *server) entryTick(ctx context.Context) error {
-	var reply entryView
-	if err := s.entry.Call(ctx, "", "/v1/entry/poll", s.boot, &reply); err != nil {
+func (s *server) entryTick(parent, ctx context.Context) error {
+	var reply remoteView
+	poll := entryPoll{Session: s.facts.Session, storageReports: s.pending.storageReports}
+	if err := s.entry.Call(ctx, "", "/v1/entry/sync", poll, &reply); err != nil {
 		return err
 	}
 	if reply.Retired {
 		return cluster.ErrRetired
 	}
 	s.entry.RememberGateways(reply.Gateways)
+	s.remoteStorageTick(parent, reply)
 	return nil
 }
 

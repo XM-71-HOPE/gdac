@@ -12,9 +12,11 @@ import (
 // Facts are published with an expiring lease. The executor can only pick up
 // fresh grants bearing its current process identity.
 type Facts struct {
-	StorageOps bool        `json:"storage_ops,omitempty"`
-	Policy     *NodePolicy `json:"node_policy,omitempty"`
-	// Ephemeral workers are not trusted to protect a last managed copy.
+	// Derived from membership and presence by the voter, never supplied by a peer.
+	TransferUnavailable bool        `json:"-"`
+	StorageOps          bool        `json:"storage_ops,omitempty"`
+	Policy              *NodePolicy `json:"node_policy,omitempty"`
+	// Non-voters (workers and entries) cannot protect a last managed copy.
 	Ephemeral   bool                   `json:"ephemeral,omitempty"`
 	Progress    map[string]string      `json:"progress,omitempty"`
 	DeclineAuto bool                   `json:"decline_auto,omitempty"`

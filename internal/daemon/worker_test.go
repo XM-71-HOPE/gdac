@@ -25,7 +25,7 @@ func TestWorkerViewRedaction(t *testing.T) {
 	st := &control.State{Jobs: map[string]*control.Job{"test": j, "unrelated": &other}}
 	st.Catalog.Versions = map[string]*control.Version{"a@1.0.0": {Replicas: map[string]control.Replica{"rented": {Origin: "auto"}, "home": {Path: "private-link"}}}}
 	v := cluster.View{Network: cluster.Network{Nodes: map[string]cluster.Participant{"rented": {Phase: cluster.Active, Role: cluster.Worker}, "home": {Phase: cluster.Active, Role: cluster.Compute}}}}
-	view := func() workerView { return scopedView(st, v, "rented", f, true) }
+	view := func() remoteView { return scopedView(st, v, "rented", f, true) }
 	redacted := func() {
 		got := view()
 		b, err := json.Marshal(got)

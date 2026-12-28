@@ -102,6 +102,8 @@ func TestDeviceAccessT71T72(t *testing.T) {
 	}
 	denied("", "/v1/invite", config.InviteRequest{})
 	denied("", "/v1/storage", api.StorageAction{Kind: "gc", Apply: true})
+	denied("", "/v1/storage", api.StorageAction{Kind: "transfer", Target: "book", Ref: "data@1.0.0"})
+	denied("", "/v1/storage", api.StorageAction{Kind: "import", Target: "book", Path: "/inbox/data", Ref: "data@1.0.0"})
 	denied("", "/v1/storage", api.StorageAction{Kind: "forget", Target: "n0", Broken: true, Apply: true})
 	denied("", "/v1/storage", api.StorageAction{Kind: "link", Target: "rent", Path: "/inbox/data", Ref: "data@1.0.0"})
 	denied("", "/v1/logs/test?offset=0", nil)
@@ -124,7 +126,7 @@ func TestDeviceAccessT71T72(t *testing.T) {
 	denied("", "/v1/remove", "n0")
 	denied("", "/v1/forget", "n0")
 	r.reject("--dir", dir+"/client", "network", "invite", "--id", "unapproved", "--host", "127.0.0.1", "--port", fmt.Sprint(ps[1]), "--out", r.dir+"/unapproved.invite")
-	if got := r.reject("package", "transfer", "dataset@1.0.0", "--to", "book"); !strings.Contains(got, "entry nodes cannot receive") {
+	if got := r.reject("node", "gc", "book"); !strings.Contains(got, "entry nodes have no job environments") {
 		t.Fatal(got)
 	}
 	file := r.file("job.toml", "name='training'\n[requires]\nram='1GiB'\n[requires.gpu]\nvram='1GiB'\n[commands]\nstart='echo ok'\n")
