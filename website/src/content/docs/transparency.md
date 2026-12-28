@@ -1,0 +1,56 @@
+---
+title: Transparency
+description: How the maintainer and AI assistants develop GDAC, verify examples and handle corrections.
+prev: false
+next: false
+---
+
+GDAC is a human-led project developed with AI assistance. The maintainer
+defines the goals, decides how the scheduler should behave and takes
+responsibility for what ships.
+
+## Where AI contributes
+
+AI assistants have proposed designs and technology choices, written and
+reviewed code, run tests and drafted documentation. Some implementation
+details originated in those proposals. The maintainer uses the results to
+evaluate trade-offs and decide what to keep.
+
+This disclosure applies across the documentation. Review varies by change.
+A published page carries no guarantee of line-by-line human review.
+
+## What the examples establish
+
+- **Offline plans** use saved scenarios. You can check the scheduling
+  decision without contacting a cluster or launching a process.
+- **The first job** uses a real local daemon and shell with a simulated
+  GPU budget. It checks that a small job can produce a file and that
+  you can retrieve it. It tells you nothing about GPU throughput or
+  whether a particular training program can resume correctly.
+- **The package and worker exercises** use temporary directories
+  and local daemons with virtual GPU budgets. Real commands read and
+  write small files. The worker exercise runs both nodes on one host.
+- **The [handoff exercise](/gdac/guides/test-preemption/)** runs a real
+  counter and a second job against one simulated card. It checks the
+  interrupt reason, the saved step and the finalization count.
+
+Before relying on automatic recovery, test your own interrupt and resume
+commands on disposable work. Verify that the resumed program reads the
+checkpoint and continues at the expected step.
+
+## When a page and the CLI disagree
+
+The exercises work with both alpha releases. [Storing packages
+on an Entry](/gdac/book/packages-and-replicas/#can-you-close-the-laptop)
+requires `v0.1.0-alpha.2` or later. Compare `gdac --version` with
+the [release revisions](/gdac/installation/#check-the-revision).
+For a grouped command, use its full path, such as `gdac help package verify`.
+
+We tested both builds on loopback with simulated GPU capacity. Real
+multi-GPU training, rented machines, a live Docker engine and rolling
+upgrades still need validation.
+
+When reporting a discrepancy, include the revision, a minimal example,
+what you expected and what happened. Remove private paths, credentials,
+invitations and sensitive job output. The repository's `DEVELOPMENT.md`
+records which scenarios have been tested and the limits of those checks.

@@ -1,0 +1,4 @@
+interface:
+  display_name: "GDAC"
+  short_description: "Diagnose and manage jobs on GDAC networks"
+  default_prompt: "Use $gdac to explain why my training job is waiting without changing the queue."

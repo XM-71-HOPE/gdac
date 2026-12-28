@@ -1,0 +1,314 @@
+---
+title: Packages and Replicas
+description: Choose which editions of a dataset a job can read, see when GDAC copies one and check which edition a run actually used.
+---
+
+import { Code } from '@astrojs/starlight/components';
+import books from '../../../../../examples/books.toml?raw';
+
+You fixed a mistake in the training set last week. The corrected
+edition is on `desk`. The server still has the old one, and it's
+the server that has a free GPU.
+
+For a quick test of the data loader, either edition will do. To
+measure the effect of the correction, you need to know exactly
+which one the trainer reads. You can use the same command for both
+runs.
+
+```sh
+python inputs/code/train.py --data inputs/books
+```
+
+The difference belongs in the [job file](/gdac/reference/job-file/).
+
+## Give the data a name
+
+Here is the input for the quick test. The code package is omitted
+so we can concentrate on the books.
+
+```toml
+[requires.package]
+books = { name = "datasets/books", version = ">=1.2.0, <2.0.0" }
+```
+
+There are three names worth keeping straight.
+
+| Name | Where it matters |
+| --- | --- |
+| `datasets/books` | The name of a **package** in your GDAC network. |
+| `datasets/books@1.4.0` | A particular version of that package, in this case the corrected edition. |
+| `books` | The **alias** this job uses. The command reads the directory `inputs/books`. |
+
+A **replica** is a copy of one version on one node. If both machines
+have `datasets/books@1.4.0`, there are two replicas of the corrected
+edition. They can live in different directories. The trainer sees the
+same read-only path on either machine.
+
+For the measurement, replace the range with `version = "1.4.0"`.
+You can still leave the choice of machine to GDAC.
+
+## Which version will run?
+
+Suppose the catalog looks like this. Both nodes meet the hardware
+requirements and already have the code.
+
+| Node | Local versions | Quick test | Measurement |
+| --- | --- | --- | --- |
+| `desk` | 1.3.0, 1.4.0 | 1.4.0 | 1.4.0 |
+| `server` | 1.2.0, 1.3.0 | 1.3.0 | Missing |
+
+Even with automatic transfers enabled, the quick test on `server`
+uses **1.3.0**. The new edition on `desk` gives the scheduler no
+reason to wait for that machine or to copy the data.
+
+For each candidate node, GDAC resolves each input independently.
+
+1. Choose the highest compatible version available **on this node**.
+   Skip replicas marked invalid or being removed from the node.
+2. If none qualifies, check whether the job allows automatic transfers,
+   the destination accepts them and the package permits them. If so,
+   look for the highest compatible version with an available online
+   source. For equal versions the first eligible source in node ID
+   order wins.
+3. If any input is still missing, that node can't run the job. If
+   copies are needed, they must arrive before the job can start there.
+   The same rules apply to a packaged [environment](/gdac/book/environments/),
+   which always requests an exact version.
+
+Versions are three numbers, compared numerically. You can use a bare
+version or `==` for equality, or combine `>`, `>=`, `<` and `<=`
+with commas. **Every condition must hold.** The range above includes
+1.10.0 and excludes 2.0.0. GDAC takes your word for compatibility.
+
+The choice can change while a job is waiting to start. Once it
+starts, GDAC records the exact versions and manifest digests. A
+resume needs those same inputs on the original node. If a copy
+goes missing, a newer compatible edition won't do.
+
+## Who moves the files?
+
+If you want the corrected edition on `server` regardless of where
+the job runs, request the copy yourself. This can use disk space and
+bandwidth immediately, even if every card is busy.
+
+```sh
+gdac package transfer datasets/books@1.4.0 --to server
+gdac package inspect datasets/books@1.4.0
+```
+
+An existing usable replica satisfies the request immediately. If
+a copy of this version is already on its way to `server`, you get
+the existing transfer. Otherwise, follow its ID in `gdac package list`.
+After a successful transfer `server` can read its copy even if `desk`
+goes offline.
+
+Now go back to the original catalog, **before** the manual copy.
+If either machine will do, you can leave the transfer to GDAC.
+For a job file named `train.toml`, inspect the options first.
+
+```sh
+gdac --json check train.toml --auto-transfer --details
+```
+
+For the measurement, look for `transfer` under
+`nodes.server.inputs.books.code`. If `server` refuses automatic
+copies you'll see `destination_disabled`. An operator can also
+disable them for all versions of a package (`package_disabled`).
+The check uses the catalog and idle hardware capacity. It copies
+nothing. To queue the job and permit a transfer, run
+`gdac submit train.toml --auto-transfer`.
+You can also set `auto_transfer = true` at the top of the job file.
+
+### When does an automatic transfer start?
+
+GDAC plans work it can dispatch first. If it can start the measurement
+on `desk` this round, it won't order a copy for that job on `server`.
+If it assigns other work to `server`, that node skips automatic
+transfer selection for the round too.
+
+On a ready destination with no dispatch or handoff in progress, GDAC
+considers jobs in [queue order](/gdac/book/priorities-and-queues/).
+
+- Skip paused or closed jobs, unmet dependencies, jobs already selected
+  elsewhere or awaiting an automatic copy, and jobs whose preparation
+  was rejected here.
+- The job must need at least one copy and have a source for **every**
+  missing input. All three permissions above must hold.
+- The job must fit now without displacing anyone. A job waiting to
+  recover can count its own reservation if it could return in full.
+  A spare GPU on a busy node can qualify when sharing is allowed.
+
+GDAC requests the missing copies for the first job that qualifies.
+**A transfer reserves no GPU.** Other work may start during the copy.
+If the job starts elsewhere in the meantime, the copy can still
+finish and serve a later job.
+
+## What happens if you edit a file?
+
+When you register a directory, GDAC builds a **manifest** listing
+paths, file sizes, content hashes and executable flags. The catalog
+records the digest of that manifest for the version. Publishing
+different contents under the same version would conflict with it.
+
+What happens to the files depends on how you register them.
+
+| Operation | Where the replica lives | If you edit the original |
+| --- | --- | --- |
+| `gdac package import PATH REF` | A separate copy in managed storage | The replica stays the same. |
+| `gdac package link PATH REF` | The original directory | A changed manifest fails verification. |
+
+Use `link` for a directory you can keep unchanged. A job sees a
+read-only input, but someone on the host can still edit the files.
+Verification is a check at a point in time. After restoring the
+original contents, run `gdac package verify REF` again. To use the
+edited contents, publish a new version.
+
+Both commands take an absolute path on the **target node**, under
+its `inbox` or an approved `link_roots` directory. Keep credentials
+out of these directories. GDAC rejects symbolic links. See
+[package commands](/gdac/reference/commands/#manage-packages)
+for selecting the target.
+
+## Can you close the laptop?
+
+Suppose you made the correction on your laptop, `book`. This time
+it's the only machine with the new edition. You'd like to queue
+the measurement on `desk` and take the laptop home. As before, the
+job asks for exactly `1.4.0`.
+
+Starting with `v0.1.0-alpha.2`, an [Entry](/gdac/book/nodes-and-networks/#who-runs-jobs-who-votes)
+can store, send and receive packages. In Alpha 1 it can relay
+requests but has no package storage. For this example, use the
+newer build across the network. Let `desk` be a voting workstation
+and `book` an Entry.
+
+From an Operator or Admin client, ask `desk` to register a directory
+on `book`. Here `/approved/books` is under one of the laptop's
+allowed roots.
+
+```sh
+gdac --via desk package import /approved/books datasets/books@1.4.0 --node book
+```
+
+For a new version, check the node, version, byte count and manifest
+digest against what you expect before pressing `y`. GDAC scans the
+files again to check that the contents still match.
+
+Where are the files now? The import made a managed copy **on the
+laptop**. You can see the version in the catalog from `desk`, but
+closing the lid now could leave the measurement waiting.
+
+Try `gdac --json check train.toml --details --auto-transfer`.
+If `desk` qualifies and automatic copies are allowed, look for `book`
+in `nodes.desk.inputs.books.source`. The laptop appears as a source.
+It can't run the job, so it never appears as an execution candidate
+or a destination for an automatic transfer.
+
+The check hasn't copied a byte. Even after you submit the job with
+`--auto-transfer`, the laptop needs to stay online until the copy
+finishes. If it goes offline first, GDAC keeps the registration and
+the job may have to wait for the laptop to come back.
+
+To take the laptop home without depending on when the job starts,
+copy the edition to the workstation yourself.
+
+```sh
+gdac package transfer datasets/books@1.4.0 --to desk
+gdac package inspect datasets/books@1.4.0
+```
+
+Wait for the transfer to finish and check that `desk` has a usable
+replica. Now you can close the laptop. GDAC won't maintain a second
+copy for you if you later remove one.
+
+## Try changing the original
+
+Use a fresh Bash terminal with [GDAC and Bubblewrap ready](/gdac/installation/).
+This starts a private node on loopback ports 31870–31872 and runs
+a real shell command with a simulated GPU budget. Keep the printed
+temporary directory private. It contains the node's credentials.
+
+```sh
+unset GDAC_HOME GDAC_NODE_DIR
+demo=$(mktemp -d)
+export GDAC_ROOT="${demo:?}/network"
+echo "$demo"
+gdac init --virtual 16GiB --port 31870
+gdac start
+gdac nodes
+```
+
+Wait until `local` is online and ready. In the same terminal, create
+a tiny dataset, import it, then change the original.
+
+```sh
+books="$GDAC_ROOT/nodes/local/inbox/books"
+mkdir -p "$books"
+echo 'first edition' > "$books/edition.txt"
+gdac package import "$books" datasets/books@1.3.0
+echo 'second edition' > "$books/edition.txt"
+gdac package verify datasets/books@1.3.0
+```
+
+Verification should pass. Which edition will this job copy?
+
+<Code code={`cat > "$demo/books.toml" <<'TOML'
+${books.trimEnd()}
+TOML`} lang="sh" />
+
+```sh
+gdac --json check "$demo/books.toml" --details
+gdac submit "$demo/books.toml"
+```
+
+The check should show `1.3.0` under `nodes.local.inputs.books.version`.
+Replace `JOB_ID` with the full ID from the receipt. Wait
+for `succeeded` in the job report and `released` set to `true`
+on the last attempt in `gdac --json job JOB_ID`. Then fetch the output.
+
+```sh
+gdac job JOB_ID
+gdac fetch JOB_ID "$demo/result"
+cat "$demo/result/edition.txt"
+cat "$books/edition.txt"
+```
+
+The first file says `first edition`. The original says `second edition`.
+Now give the edit its own version and check the same job file again.
+
+```sh
+gdac package import "$books" datasets/books@1.4.0
+gdac --json check "$demo/books.toml" --details
+gdac --json job JOB_ID
+```
+
+The check proposes **1.4.0** for a new run. The finished job still
+lists **1.3.0** under `inputs.books.version`. You can use that
+record to reproduce the run with an exact requirement.
+
+Stop the private node with `gdac stop`. Keep any results you want,
+then discard only the temporary directory printed at the start and
+close the terminal.
+
+## When can a replica go?
+
+On a shared network, preview cleanup before making space. For example,
+to see automatic copies on `server` unused for at least a week, run
+
+```sh
+gdac package prune --node server --auto --unused-for 7d
+```
+
+Adding `--apply` rechecks the selection and removes eligible replicas.
+GDAC protects pinned copies, possible inputs for pending work and
+copies in use or involved in a transfer. For ordinary removal it also
+needs a verified managed copy protected on another online voting host.
+A copy on a Worker or Entry can supply a job, but it can't justify
+removing the last copy on a voting host. Neither can a writable link.
+
+Use `package unlink` for an external directory. Its files stay put.
+For missing or damaged managed copies, see
+[`package forget`](/gdac/reference/commands/#manage-packages)
+before proceeding. A named `forget` applies immediately unless you
+add `--dry-run`. Even when the last replica is gone, GDAC remembers
+which manifest belongs to that version.

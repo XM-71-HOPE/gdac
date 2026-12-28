@@ -13,10 +13,45 @@ the release criteria. This page records what has actually been tested.
 | Package transfer, cleanup and isolated environments | T07 staging, T22 and T30 automatic transfers, T61 repair and T68 retention checks tested. Two-daemon TLS transfer, job input read, deduplication and protected cleanup exercised with a small local package. |
 | Terminal client and operations guide | English CLI and TUI, interactive selection, submission and controls. A separate pseudo-terminal smoke test reached a live daemon, switched views and verified terminal restoration on exit. |
 
+## Entry package storage
+
+`v0.1.0-alpha.2` (`26df1f4`) adds [package storage on an Entry](OPERATIONS.md#manage-packages-on-a-worker-or-entry).
+The implementation tests used isolated loopback networks, temporary
+directories and virtual GPU budgets.
+
+- The shared Worker and Entry tests (T07, T14, T22, T30, T68) exercised
+  publication confirmation, digest mismatch, verification, pinning,
+  transfer in both directions, unlinking, forgetting and protected
+  removal. Access tests covered refusals for a Viewer.
+- The laptop test (T10, T22, T30, T68) checked that a dry run identified
+  the Entry as a source without scheduling a transfer. When the only
+  source went offline the registration survived and the job waited.
+  On reconnection the compute voter fetched the input and ran the job.
+  The Entry's local client had `none` access. Automatic cleanup retained
+  the voter's last trusted copy. A separate transfer went directly from
+  the Entry to a Worker. The Entry's storage view contained no jobs.
+- A loopback upgrade from `c6cf9ac` kept the node directories and
+  certificates. With the new voter the old Entry could relay requests
+  but could not receive a copy. After upgrading the Entry and waiting
+  for the old session to expire, the transferred bytes matched. A
+  duplicate request completed without a new transfer ID. This exercise
+  covered one upgrade path on one host.
+
+`go test ./...`, `go test -race ./...`, `go vet ./...`, `make build` and
+the terminal test with offline dependency resolution passed.
+The integration package took 301.9 s normally and 302.3 s under the race detector. All six
+focused integration tests also passed with race instrumentation in
+both binaries, including restart, outage and client access scenarios.
+
+```sh
+UV_OFFLINE=1 UV_PYTHON_DOWNLOADS=never python3 integration/terminal.py
+GDAC_RACE_DAEMONS=1 go test -race ./integration -run 'TestEntry|TestDeviceAccess|TestWorkerStorage|TestWorkerOutage|TestHeartbeatRestart' -count=1
+```
+
 ## Forgetting a node or a broken replica
 
-See [network forget](README.md#forget-a-permanently-lost-node) and
-[package forget](README.md#forget-a-broken-replica). Upgrade voters,
+See [network forget](OPERATIONS.md#forget-a-permanently-lost-node) and
+[package forget](OPERATIONS.md#forget-a-broken-replica). Upgrade voters,
 Workers and clients together before using these commands. Older binaries
 do not understand the new state fields.
 
@@ -53,8 +88,8 @@ machines or an existing deployment.
 
 ## Worker packages and environment cleanup
 
-See the [operator walkthrough](README.md#manage-a-workers-packages) and
-[Worker authorization rules](docs/design/FILES_AND_ENVIRONMENT.md#worker-的文件管理授权).
+See the [operator walkthrough](OPERATIONS.md#manage-packages-on-a-worker-or-entry) and
+[non-voting node authorization rules](docs/design/FILES_AND_ENVIRONMENT.md#非投票节点的文件管理授权).
 The interface uses the existing package commands and `node gc NODE`.
 Worker paths belong to the named target. The serving voter checks access,
 commits a session-bound operation and receives a scoped report. A report
@@ -96,7 +131,7 @@ The [command tree](docs/design/TERMINAL.md#命令分层与节点选择) is share
 by the CLI and the TUI command bar. Job actions stay at the top level.
 `--via` selects the API endpoint. Command-local `--node` filters results or
 names a storage target. Update scripts with the client. Retired spellings
-fail before dispatch. See [script migration](README.md#updating-cli-scripts).
+fail before dispatch. See [script migration](OPERATIONS.md#updating-cli-scripts).
 
 `go test ./cmd/gdac ./internal/api -run 'TestRetiredSyntax|TestCommand|TestJSONDiagnostic|TestLostWriteResponse|TestHelp'`
 checks migration hints, help paths, completion, confirmation and JSON
@@ -625,6 +660,91 @@ concurrent allocations, selecting a stable minimum set of 16 victims.
   The implementation retains an unresolved claim if it cannot prove whether
   a command ran. Neither a network timeout nor stale utilization releases it.
   Arbitrary external side effects in user scripts require user-level recovery.
+
+## English documentation and runnable examples
+
+The [English site](website/README.md) covers `v0.1.0-alpha.1`
+(`c6cf9ac`) and `v0.1.0-alpha.2` (`26df1f4`). The first local pilot
+tag was renamed from `v0.1.0` to `v0.1.0-alpha.1` at the same commit.
+The original Linux amd64 archive retains its filename and contents.
+Its checksum and extracted manifest passed. The [README](README.md),
+[operator guide](OPERATIONS.md), [license](LICENSE) and site were
+integrated after both snapshots.
+
+After the [Entry storage change](#entry-package-storage), the Book,
+command reference and operator guide identify the newer build where
+required. The 22 offline documentation tests passed again with both
+`c6cf9ac` and `26df1f4`. The site build, link and download checks and
+four-width browser review also passed. The integration tests above
+cover the transfer itself.
+
+- The Starlight build generated 27 content pages, including 11 Book
+  chapters, a separate 404 page and the Pagefind index under `/gdac/`.
+  Internal links passed validation. Chromium checked all content pages
+  at 360, 390, 888 and 1456 pixels with no page or table overflow. A
+  local static preview verified the search dialog, results for five
+  terms and sidebar group persistence between chapters.
+- The downloadable license, [tldr page](tldr/pages/linux/gdac.md) and
+  [skill](skills/gdac/SKILL.md) matched the repository files in the
+  development preview and static output. Tealdeer rendered all eight
+  examples. The skill passed frontmatter validation. A separate agent
+  used it with the packaged CLI to explain both priorities in the
+  nested snapshot. This trial used no live network or write access.
+- The source build and extracted release each passed 22 offline
+  documentation tests. Local template copies validate the job file
+  reference and Book examples without executing their commands. The
+  lifecycle table covers all 12 states in CLI help. The dependency
+  example checks that a required running job cannot be interrupted
+  to admit its own dependent (T03–05, T09, T57). Focused Go tests for
+  the scheduler, control, domain and runtime packages also passed.
+- The command reference test compares the command tables with the packaged
+  CLI's help index and all four groups. The T14 migration check for
+  `--node desk storage --node rent` verified a nonzero exit, empty stdout,
+  `retired_syntax` on JSON stderr and a hint that preserved the target.
+- The offline planner tests ran with the extracted release. With
+  4 GiB of inference demand, 12 GiB training can resume alongside it. At
+  5 GiB only training resumes. In the nested example, priority 6 permits
+  both waits and priority 5 ties training, preventing interruption.
+- The Book now separates the introductory essay from the training job
+  specification. The tagged Go parser accepted the example specification.
+  Its project-specific Python commands were not executed.
+- Four additional offline planner checks passed with the release and
+  the local build. They cover strict nested recovery, distinct peak
+  groups for RAM and VRAM, early return after an independent job leaves
+  and reuse across a 1 GiB middle allocation. The scheduler tests also
+  passed, including the comparison against 254,253 small weighted graphs.
+- The placement and queue chapters embed [placement.json](examples/placement.json)
+  and [queue.json](examples/queue.json). The CLI in the extracted pilot
+  and a source build both passed these cases. They cover GPU sets, preferences,
+  priority order, host RAM and backfill
+  (T39–40, T44–46, T49, T63). The Go job parser accepted both placement
+  fragments in a minimal job. These are offline tests with fictional GPUs.
+  With two equally good single-card placements, both the pilot CLI and
+  the source build chose `gpu-b` over `gpu-c` even after reversing the
+  inventory. The placement order table fit without horizontal scrolling
+  at viewport widths of 390, 888 and 1456 pixels.
+- The first-job test ran with the release binaries on a private loopback
+  node with a simulated 16 GiB GPU and a real shell. Checking the job left the queue
+  empty. The job succeeded and its fetched greeting matched the log.
+  The page imports the same [job file](examples/hello.toml) as the test.
+  The example is created in the temporary directory, so the release does
+  not need to ship it. No physical GPU or existing deployment was used.
+- All four opt-in loopback exercises passed on both builds. The package
+  test imported 1.3.0, changed the source file and retrieved the original
+  text. A later check selected 1.4.0 without changing the closed job's
+  record. A separate local uv experiment used an isolated environment
+  package and fetched the output after collecting the unused instance.
+- A real counter yielded 12 GiB of simulated capacity to an 8 GiB job.
+  Its two attempts recorded `preempt`, advanced the saved step by one
+  and finalized once. Each fetch waits for closure and verified release.
+  Model checkpoint recovery still needs a workload-specific test.
+- The two-daemon exercise used one voter with an 8 GiB card and a
+  nonvoting worker with a 16 GiB card, both simulated on loopback
+  (T14, T65a, T71–72). The worker client had no ordinary access.
+  A malformed file, a 20 GiB request and a 12 GiB request returned
+  check statuses 2, 1 and 0. The 12 GiB job ran on the worker and
+  returned its greeting. Resending its request ID after closure
+  returned the original job ID with only one job in history.
 
 ## Local validation record
 

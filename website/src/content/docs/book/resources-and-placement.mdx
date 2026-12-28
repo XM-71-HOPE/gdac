@@ -1,0 +1,254 @@
+---
+title: Resources and Placement
+description: Work out which GPUs a job can use, how GDAC chooses among them and what changes when you ask for exclusive access.
+---
+
+import { Code } from '@astrojs/starlight/components';
+import placement from '../../../../../examples/placement.json?raw';
+
+The easiest way to give a job two GPUs is to say how many you want
+and how much memory you need on each one. It gets more interesting
+when you have three GPUs to choose from.
+
+Suppose the workstation in your office is called `desk`.
+Two of its three cards run quietly enough that you're happy to
+leave them working all afternoon. The third has a fan you can hear
+from the next room.
+
+You've given the cards names and put a `quiet` label on the first
+two. Here we'll use short, fictional model names and device IDs.
+All three cards are idle and come from the same vendor.
+
+| Name on `desk` | ID | Model | VRAM | Labels |
+| --- | --- | --- | ---: | --- |
+| `top` | `gpu-a` | X24 | 24 GiB | `quiet` |
+| `middle` | `gpu-b` | Y16 | 16 GiB | `quiet` |
+| `bottom` | `gpu-c` | Y16 | 16 GiB | |
+
+Your training program needs two cards of the same model. You'd
+prefer to use the quiet ones. Which fan are you going to hear?
+
+## Choose a pair
+
+Here are the resource settings you might add to a
+[job file](/gdac/book/from-a-command-to-a-job/). The workstation
+has 64 GiB of host memory, and the program and its inputs are ready.
+
+```toml
+[requires]
+ram = "32 GiB"
+
+[requires.gpu]
+count = 2
+vram = "12 GiB"
+same_model = true
+
+[prefers.gpu]
+labels = ["quiet"]
+```
+
+The program needs 32 GiB of RAM **once**, on the host. It needs
+12 GiB of VRAM **on each card**. A pair with 20 GiB free on one
+card and 8 GiB on the other falls short, even though the total
+is more than 24 GiB.
+
+GDAC calls the choice of a node and a complete set of cards a
+**placement**. To find the possible placements, start with all
+three pairs. Cross out any pair that fails a requirement.
+
+| Pair | At least 12 GiB each? | Same model? | Both quiet? |
+| --- | --- | --- | --- |
+| `top`, `middle` | Yes | No | Yes |
+| `top`, `bottom` | Yes | No | No |
+| `middle`, `bottom` | Yes | Yes | No |
+
+Only the last pair survives. You'll hear the fan.
+
+You might be tempted to move `labels = ["quiet"]` up into
+`[requires.gpu]`. That would rule out the last pair too. Waiting for
+the workstation to become idle wouldn't help. It's already idle.
+
+There's a good reason to make that change if you really do need
+quiet. It tells GDAC you'd rather wait for another suitable machine
+than run the job on this one.
+
+## When a preference makes a difference
+
+Suppose you've tested the trainer with a mixed pair and it works.
+You can now remove `same_model = true`. All three pairs meet the
+requirements, and only `top` and `middle` have the label you prefer
+on **both** cards. The noisy card stays idle.
+
+What if you remove the preference as well? With all three cards free,
+GDAC tries to leave larger cards available for jobs that need them.
+It compares the sum of the memory left on the selected cards.
+
+| Pair | Remaining VRAM on the pair |
+| --- | ---: |
+| `top`, `middle` | (24 − 12) + (16 − 12) = 16 GiB |
+| `top`, `bottom` | (24 − 12) + (16 − 12) = 16 GiB |
+| `middle`, `bottom` | (16 − 12) + (16 − 12) = 8 GiB |
+
+This rule is called **best fit**. The last pair wins again. If a job
+needing 20 GiB on a single card arrives next, the 24 GiB card is
+still available. GDAC didn't have to know that job was coming.
+
+This comparison happens fairly late. GDAC first looks for a placement
+that lets other jobs keep their places. Even if you prefer `desk`,
+a free pair on another node wins over a pair that would require
+[preemption](/gdac/book/preemption-and-recovery/).
+
+## What do you mean by “that GPU”?
+
+In a job file you can express several quite different things about
+a card. Consider the bottom Y16 in the workstation.
+
+- **Model.** `model = "Y16"` lets either Y16 qualify. GDAC ignores
+  capitalization, trims surrounding whitespace and treats a run of
+  spaces as one. `Y16 Pro` is still a different model. With
+  `same_model = true`, the vendor and model must both be known and
+  agree across the set.
+- **Label.** A label like `quiet` records something you know about
+  the installation. Labels match exactly. A label on `desk` applies
+  to the node. It doesn't give any of the three cards that label.
+- **Name.** `bottom` is the name the operator gave this particular
+  card on this workstation. Another machine can have its own
+  `bottom`. Pin the node as well if you mean this physical card.
+
+For instance, to reproduce a fault on the bottom card, replace the
+resource settings above with these.
+
+```toml
+[requires]
+ram = "32 GiB"
+
+[requires.node]
+id = "desk"
+
+[requires.gpu]
+cards = ["bottom"]
+vram = "12 GiB"
+```
+
+GDAC resolves the name to a device UUID. The number your program
+uses has a different scope. Inside a CUDA program, `cuda:0` refers
+to the first device visible to that program. A job given only
+`bottom` can see that card as `cuda:0`.
+
+### Asking for more than one card
+
+A list such as `cards = ["middle", "bottom"]` requests both named
+cards. Use `cards` or `count` in a request. If you omit both,
+GDAC looks for one card.
+
+`count = "all"` means every GPU managed by GDAC on the selected
+node. Try combining it with `same_model = true` on `desk`. The two
+Y16s match each other, but the X24 is part of the request too.
+The node can't supply a suitable set.
+
+A multi-GPU job always runs on a single node. A free Y16 on a
+second machine can't complete a pair on `desk`. GDAC won't take
+one card and hold it while it searches for a second one.
+
+## Which cards can other jobs use?
+
+Go back to the original allocation of `middle` and `bottom`.
+Each has 4 GiB left, and `top` still has 24 GiB. Suppose the node
+allows sharing and another job needs just 2 GiB on one GPU.
+There's enough host RAM for both jobs.
+
+The `exclusive` field in `[requires.gpu]` lets you control which
+cards that second job can use alongside yours.
+
+| Your setting | Where the second job can fit if it allows sharing |
+| --- | --- |
+| `"none"` (default) | Any of the three cards |
+| `"gpu"` | Only `top` |
+| `"node"` | Nowhere on `desk` |
+
+The last setting still gives the trainer just two cards. It keeps
+the workstation to itself. Conversely, a job that asks for all
+three cards can share them if the node, both jobs and the available
+resources allow it.
+
+A shared card can run two jobs that compete for computation. The
+planner uses memory budgets and sharing rules to decide whether to
+admit them. A low utilization reading won't override an exclusive
+request, and the planner can't tell you whether sharing will make
+your training finish sooner.
+
+## Placement order
+
+The [queue](/gdac/book/priorities-and-queues/) determines which job
+gets a turn. GDAC then compares placements **for that one job**,
+using the same rules across nodes and across GPU sets on one node.
+
+First, rule out any node where the job's inputs or environment aren't
+ready. On each remaining node, find complete GPU sets that meet the
+hard requirements. A plan for a set must respect queue protections,
+sharing and exclusivity, and fit both host RAM and each card's VRAM,
+including existing commitments. If it needs other jobs to give way,
+the [preemption rules](/gdac/book/preemption-and-recovery/#who-can-make-a-job-wait-longer)
+must allow every new wait. If no plan qualifies, the job waits.
+
+Compare the remaining plans from the top of the table down.
+**The first difference decides.** Use the next row only to break a tie.
+
+| Compare | Which plan wins? |
+| --- | --- |
+| 1. New waits | Prefer a plan that adds no new waits. |
+| 2. Priority | If both plans add waits, compare the highest priority among the jobs each would newly delay. Lower wins. |
+| 3. Interruptions | Stop fewer running attempts. |
+| 4. Preferences | Match more fields under `prefers`. |
+| 5. Best fit | Leave less VRAM in total on the selected cards after accounting for the plan's peak commitments. |
+| 6. Node ID | Take the earlier ID in lexicographic order. |
+| 7. GPU UUIDs | Sort each set of UUIDs and take the lexicographically earlier list. |
+| 8. Jobs affected | Prefer fewer jobs with new waits. |
+| 9. Job IDs | Sort the IDs of those jobs and take the lexicographically earlier list. |
+
+A **new wait** includes an indirect delay. A job that's already
+stopped can have its return postponed without another interruption.
+For example, a plan that delays a priority 2 job beats one that
+delays a priority 5 job, even if the latter needs no interrupt.
+Row 2 settles the choice before row 3.
+
+Each matching preference field earns one point. The five possible
+fields are `node.id`, `node.labels`, `gpu.vendor`, `gpu.model` and
+`gpu.labels`. A label list earns one point only if every listed label
+matches. A GPU field must match every selected card.
+
+On `desk`, once you allow mixed models, the quiet pair wins at row 4.
+The two Y16s would leave less memory unused, but row 5 only gets a
+say if the preference scores tie.
+
+## Try the three pairs
+
+With [GDAC on your path](/gdac/installation/), paste this block into
+Bash. It gives the offline planner the same three cards and one
+queued request. The JSON describes a snapshot of the scheduler's
+inputs. It contains no training command. You need neither a GPU nor
+a running GDAC network.
+
+<Code code={`gdac plan - <<'JSON'
+${placement.trimEnd()}
+JSON`} lang="sh" />
+
+Look for the placement in the output.
+
+```text
+Start train on desk [gpu-b, gpu-c]
+```
+
+Copy the block again and change `"same_model": true` to
+`"same_model": false`. This time the plan uses `gpu-a` and `gpu-b`.
+For the third case, keep `false` and replace the value of `"prefers"`
+with an empty object (`{}`). Best fit brings back `gpu-b` and `gpu-c`.
+
+For a tie, keep those changes and set `"count": 1`. Both Y16s
+would have 4 GiB left. They share a node, so row 7 decides.
+`gpu-b` wins even if you reverse the order of the cards in the JSON.
+
+With just one job in the snapshot you can work out the choice by
+looking at the cards. Add a second job and it matters which one gets
+to choose first. That's where [priorities and queues](/gdac/book/priorities-and-queues/)
+come in.

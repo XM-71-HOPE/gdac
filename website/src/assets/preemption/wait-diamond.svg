@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="1 1 496.75 137" width="497" height="137" role="img">
+  <title>A waits for B and C. Both wait for D. B and C can run together.</title>
+  <metadata>Mermaid 11.10.1
+flowchart LR
+  A["A · 12 GiB"] --&gt; B["B · 8 GiB"]
+  A --&gt; C["C · 8 GiB"]
+  B --&gt; D["D · 14 GiB"]
+  C --&gt; D
+  </metadata>
+  <defs><marker id="arrow" refX="8" refY="4" markerWidth="8" markerHeight="8" orient="auto"><path d="M0 0 8 4 0 8Z" fill="#74859d"/></marker></defs>
+  <style>rect { fill: #f5f7fa; stroke: #8996a9 } text { fill: #213146; font: 17px Arial, sans-serif } @media(prefers-color-scheme: dark) { rect { fill: #252c39 } text { fill: #e0e7f3 } }</style>
+  <path d="M131.854,44.75L161.484,32.75L185.953,32.75" fill="none" stroke="#74859d" stroke-width="1.4" marker-end="url(#arrow)"/>
+  <path d="M131.854,94.25L161.484,106.25L185.484,106.25" fill="none" stroke="#74859d" stroke-width="1.4" marker-end="url(#arrow)"/>
+  <path d="M306.922,32.75L335.391,32.75L361.614,43.262" fill="none" stroke="#74859d" stroke-width="1.4" marker-end="url(#arrow)"/>
+  <path d="M307.391,106.25L335.391,106.25L361.614,95.738" fill="none" stroke="#74859d" stroke-width="1.4" marker-end="url(#arrow)"/>
+  <g transform="translate(70.7421875, 69.5)"><rect x="-62.7421875" y="-24.75" width="125.484375" height="49.5"/><text text-anchor="middle" y="6">A · 12 GiB</text></g>
+  <g transform="translate(248.4375, 32.75)"><rect x="-58.484375" y="-24.75" width="116.96875" height="49.5"/><text text-anchor="middle" y="6">B · 8 GiB</text></g>
+  <g transform="translate(248.4375, 106.25)"><rect x="-58.953125" y="-24.75" width="117.90625" height="49.5"/><text text-anchor="middle" y="6">C · 8 GiB</text></g>
+  <g transform="translate(427.0703125, 69.5)"><rect x="-63.6796875" y="-24.75" width="127.359375" height="49.5"/><text text-anchor="middle" y="6">D · 14 GiB</text></g>
+</svg>

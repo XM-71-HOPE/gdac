@@ -1,6 +1,6 @@
 # GDAC 任务依赖与恢复
 
-本文细化 [GDAC 设计](DESIGN.md#调度与抢占) 中的任务依赖、抢占与生命周期规则。设备匹配和多卡分配见[调度器设计](SCHEDULER.md)。[系统设计评审](DESIGN_REVIEW.md#验收计划)列出相应的验收场景。命令和配置示例用于约定行为，已实现的选项见 [CLI 使用说明](../../README.md#reuse-a-job-and-follow-its-progress)。
+本文细化 [GDAC 设计](DESIGN.md#调度与抢占) 中的任务依赖、抢占与生命周期规则。设备匹配和多卡分配见[调度器设计](SCHEDULER.md)。[系统设计评审](DESIGN_REVIEW.md#验收计划)列出相应的验收场景。命令和配置示例用于约定行为，已实现的选项见 [CLI 使用说明](../../OPERATIONS.md#reuse-a-job-and-follow-its-progress)。
 
 ## 一次提交可以有多次执行
 

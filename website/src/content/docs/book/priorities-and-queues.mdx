@@ -1,0 +1,240 @@
+---
+title: Priorities and Queues
+description: Follow one scheduling round and see how priorities, node preferences, host RAM and backfilling affect the next job.
+---
+
+import { Code } from '@astrojs/starlight/components';
+import queue from '../../../../../examples/queue.json?raw';
+
+One reason to buy a second GPU is to let two projects run at once.
+So it can be quite a surprise to find one job running, another
+waiting and the new GPU sitting idle.
+
+Suppose you have two machines, `desk` and `server`, each with one
+free GPU. Two jobs are ready. Both need a whole card.
+
+| Job | Priority | Where it can run |
+| --- | ---: | --- |
+| `train` | 10 | Either machine, preferably `desk` |
+| `eval` | 5 | Only `desk` |
+
+You can probably see a way to run both jobs. Send `train` to
+`server` and give `eval` the card on `desk`.
+
+GDAC puts `train` on `desk`.
+
+## Who gets to choose first?
+
+GDAC makes a decision for the first job, accounts for it, then
+moves on to the next job. You can follow the entire round with
+two questions.
+
+1. Where would you put `train` if it were the only job in the
+   queue? Both machines are free. Its preference settles the
+   choice in favor of `desk`.
+2. Given that decision, where can `eval` run? The only machine
+   it can use has just given its card to `train`.
+
+The planner won't move `train` to accommodate `eval` later in the
+round. This is what **priority first** buys you. When a
+time-sensitive job is first, you can reason about its placement
+without knowing what everybody behind it will submit.
+
+The cost is the idle card. In this case the scheduler could start
+twice as many jobs by ignoring one preference. How much that would
+help depends on things the scheduler doesn't know. The training
+program might finish in half the time on `desk`. Or the preference
+might just be a habit left over from before you bought `server`.
+
+If starting both jobs matters more to you, give `eval` the higher
+priority before either job starts. It gets the only machine it can
+use. Then `train` gets `server`. Both requirements still hold.
+
+### A preference has limits
+
+Now put `train` back at priority 10 and suppose an older job is
+still using `desk`. Even if `train` could interrupt it, `train`
+can start on `server` without delaying anyone. The free placement
+wins. Changing `prefers.node.id` to `requires.node.id` would take
+`server` out of consideration entirely.
+
+It's worth asking which part of the decision you want to control.
+A requirement limits the set of possible placements. A preference
+helps choose among them. Priority gives a job an earlier turn to
+make that choice.
+
+## What happens in a tie?
+
+Higher numbers go first. The default priority is zero. You can
+also use `min` and `max` for the two ends of the range. Within one
+priority, the job that entered the queue earlier gets the first
+turn. If both values tie in a snapshot, the job ID breaks the tie.
+
+Suppose you submitted A, B and C in that order. All three want
+the same card and have priority zero. While the card is busy, you
+raise C's priority to 10, then set it back to zero.
+
+| Change | Order of consideration |
+| --- | --- |
+| All three submitted | A, B, C |
+| Raise C to 10 | C, A, B |
+| Return C to zero | A, B, C |
+| Pause A before it starts | B, C |
+| Resume A before the card frees up | A, B, C |
+
+The original queue position stays with the job. A paused job
+sits out the round. You can change an open job's priority with
+`gdac priority JOB VALUE`. Changing it doesn't undo work that has
+already started. Interrupting a running job requires a separate
+[set of conditions](/gdac/book/preemption-and-recovery/#who-can-make-a-job-wait-longer).
+
+## When can the next job go ahead?
+
+Let's put two cards in one machine this time. The node allows
+concurrent jobs and has **backfilling** turned off. That means
+GDAC protects the resources an earlier eligible job is waiting
+for. To see what that protects, consider a 24 GiB card and a
+12 GiB card sharing 64 GiB of host RAM.
+
+| Job | Situation | GPU memory | Host RAM |
+| --- | --- | ---: | ---: |
+| `old` | Running on the large card | 24 GiB | 16 GiB |
+| `train` | First in the queue | 20 GiB | 48 GiB |
+| `eval` | Second in the queue | 8 GiB | 32 GiB |
+
+The running job can't be interrupted. The large card is full.
+The small card is empty.
+
+`train` has to wait. Only the large card could ever fit its 20 GiB
+request. That leaves the small card available to `eval`. And the
+host has 48 GiB free right now, more than enough for `eval`.
+
+Yet `eval` waits too. Imagine it starts and is still running when
+`old` finishes.
+
+| Possible moment | Jobs using host RAM | Total |
+| --- | --- | ---: |
+| While the large card is busy | `old` and `eval` | 16 + 32 = 48 GiB |
+| When the large card becomes free | `train` and `eval` | 48 + 32 = 80 GiB |
+
+You could free the large card and still leave `train` 16 GiB short
+of **host memory**. That's why the queue protects RAM even across
+two different GPUs.
+
+Now give `eval` a smaller batch so it needs only 16 GiB of host
+RAM. It can start on the small card. When `old` finishes, `train`
+and `eval` will need exactly 64 GiB together. We can let `eval`
+go ahead **with backfilling still off**.
+
+### How far does that protection extend?
+
+On this machine `train` can only use the large card. If it needed
+just 10 GiB per card, either card would be large enough. Suppose
+it now asks for **two** such cards. It still has to wait for
+`old`, and this time the small card is part of the pair it needs.
+A later job can't take it, even one that needs very little RAM.
+
+The same principle applies to a request for exclusive use of the
+node. And if the node disallows concurrent jobs, the card beside
+a running job isn't available to a second job at all.
+
+These checks apply where the earlier job could otherwise run.
+A queued job waiting for a dependency, a missing input or its
+initial environment setup doesn't hold a free card while it waits.
+A job that needs 40 GiB on one card can't block this
+machine either. Even empty, the node couldn't run it.
+
+## What changes with backfilling?
+
+Restore the first request for one 20 GiB card and the original
+32 GiB evaluation. Turn on backfilling for this node. GDAC still
+tries `train` first. When that fails, `eval` can take the small
+card and 32 GiB of host RAM.
+
+Maybe `eval` will finish before `old` and you'll get a result
+while you wait. Maybe it'll still be there when the large card becomes ready.
+GDAC doesn't ask you to estimate either job's duration. Enabling
+backfill means accepting the possibility of that extra wait.
+
+Two limits are worth keeping in mind.
+
+- Backfill only helps a later job **after** the earlier job fails
+  to get a placement. One runnable 16 GiB job still gets a free
+  16 GiB card ahead of two lower-priority 8 GiB jobs.
+- Every job still has to fit alongside the work already there.
+  Backfill doesn't grant permission to interrupt a running job
+  or delay a recovery.
+
+On a live network, `gdac node inspect desk` lets you check the
+node's settings. An operator can change the policy with
+`gdac node backfill desk on` or `gdac node backfill desk off`.
+That choice affects other users of the node too. You can try both
+policies locally without changing the network.
+
+## One scheduling round
+
+You can now work through a round on paper. Start with the jobs
+that already have a claim, even if some of them have stopped.
+
+1. On each node, consider automatic recoveries on their original
+   cards. Keep unresolved reservations. A proposed recovery can
+   still give way if another job is allowed to delay it.
+2. Take eligible requests in descending priority, then ascending
+   original queue sequence, then job ID. A manually resumed job
+   without a reservation competes in this pass.
+3. For this request, compare all eligible placements in
+   [placement order](/gdac/book/resources-and-placement/#placement-order).
+   If one wins, count the whole request there before moving on.
+   A later job can't take that placement away in the same pass.
+4. If no placement works, record the reason. On each eligible node
+   with backfilling off, protect the cards that could belong to a
+   matching set. Limit later admissions so the earlier request can
+   still fit in host RAM. A request for the whole node protects it
+   all. With backfilling on, skip these extra protections.
+5. After the last request, report the starts and the recoveries
+   that can still go ahead. The order of the printed lines can
+   differ from the order in which claims were considered.
+
+The result is a proposal. Running the planner yourself leaves the
+queue untouched.
+
+## Read the waiting reason
+
+Paste the following block into Bash with
+[GDAC on your path](/gdac/installation/). This is an offline plan.
+The names and memory budgets come entirely from the block. It
+doesn't start a process on `desk` or change any node settings.
+
+<Code code={`gdac plan - <<'JSON'
+${queue.trimEnd()}
+JSON`} lang="sh" />
+
+Look for this line in the output.
+
+```text
+Wait eval: desk: strict queue protects host RAM
+```
+
+The line for `train` may also catch your eye. Where did **44 GiB**
+come from? The planner tried adding the 20 GiB training request to
+the 24 GiB already committed on the large card. The message shows
+what that proposed combination would cost. The trainer still asks
+for 20 GiB.
+
+Copy the original block for each of these changes.
+
+| Change just this value | What to look for |
+| --- | --- |
+| In `eval`, set `ram` to `"16 GiB"` | `eval` starts on `small`. Peak host RAM is 32 GiB. |
+| On `desk`, set `backfill` to `true` | `eval` starts on `small`. Peak host RAM is 48 GiB. |
+
+Why does the first variation report only 32 GiB when we've just spent
+so much time accounting for a 48 GiB training job? That job has
+no allocation yet. The planner has limited what later jobs can
+do this round, but the only jobs in the proposed allocation are
+`old` and `eval`.
+
+Now suppose `train` had already been running and had stopped to
+make room for someone else. Its process could be gone while its
+allocation still counts toward the peak. That's the distinction
+we'll use in [Preemption and Recovery](/gdac/book/preemption-and-recovery/).

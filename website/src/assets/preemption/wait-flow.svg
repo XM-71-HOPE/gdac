@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="1 1 529.234375 157" width="530" height="157" role="img">
+  <title>Flow network for A waiting for B and B waiting for C. A on the left connects to B and C on the right. B on the left also connects to C on the right.</title>
+  <metadata>Mermaid 11.10.1
+flowchart LR
+  S["Source"] --&gt; LA["Left A"]
+  S --&gt; LB["Left B"]
+  LA --&gt; RB["Right B"]
+  LA --&gt; RC["Right C"]
+  LB --&gt; RC
+  RB --&gt; T["End"]
+  RC --&gt; T
+  </metadata>
+  <defs><marker id="arrow" refX="8" refY="4" markerWidth="8" markerHeight="8" orient="auto"><path d="M0 0 8 4 0 8Z" fill="#74859d"/></marker></defs>
+  <style>rect { fill: #f5f7fa; stroke: #8996a9 } text { fill: #213146; font: 17px Arial, sans-serif } @media(prefers-color-scheme: dark) { rect { fill: #252c39 } text { fill: #e0e7f3 } }</style>
+  <path d="M108.732,54.75L132.875,42.75L152.344,42.75" fill="none" stroke="#74859d" stroke-width="1.4" marker-end="url(#arrow)"/>
+  <path d="M98.081,104.25L132.875,126.25L151.875,126.25" fill="none" stroke="#74859d" stroke-width="1.4" marker-end="url(#arrow)"/>
+  <path d="M247.828,36.141L271.297,32.75L290.766,32.75" fill="none" stroke="#74859d" stroke-width="1.4" marker-end="url(#arrow)"/>
+  <path d="M247.828,67.038L271.297,79.5L292.304,89.746" fill="none" stroke="#74859d" stroke-width="1.4" marker-end="url(#arrow)"/>
+  <path d="M248.297,126.25L271.297,126.25L290.332,123.724" fill="none" stroke="#74859d" stroke-width="1.4" marker-end="url(#arrow)"/>
+  <path d="M398.516,32.75L421.984,32.75L448.024,52.345" fill="none" stroke="#74859d" stroke-width="1.4" marker-end="url(#arrow)"/>
+  <path d="M398.984,116.25L421.984,116.25L441.542,104.681" fill="none" stroke="#74859d" stroke-width="1.4" marker-end="url(#arrow)"/>
+  <g transform="translate(58.9375, 79.5)"><rect x="-50.9375" y="-24.75" width="101.875" height="49.5"/><text text-anchor="middle" y="6">Source</text></g>
+  <g transform="translate(202.0859375, 42.75)"><rect x="-45.7421875" y="-24.75" width="91.484375" height="49.5"/><text text-anchor="middle" y="6">Left A</text></g>
+  <g transform="translate(202.0859375, 126.25)"><rect x="-46.2109375" y="-24.75" width="92.421875" height="49.5"/><text text-anchor="middle" y="6">Left B</text></g>
+  <g transform="translate(346.640625, 32.75)"><rect x="-51.875" y="-24.75" width="103.75" height="49.5"/><text text-anchor="middle" y="6">Right B</text></g>
+  <g transform="translate(346.640625, 116.25)"><rect x="-52.34375" y="-24.75" width="104.6875" height="49.5"/><text text-anchor="middle" y="6">Right C</text></g>
+  <g transform="translate(484.109375, 79.5)"><rect x="-39.125" y="-24.75" width="78.25" height="49.5"/><text text-anchor="middle" y="6">End</text></g>
+</svg>

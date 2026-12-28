@@ -1,0 +1,129 @@
+---
+title: Test a handoff
+description: Interrupt a running counter with a higher-priority job, then verify that the same job resumed from its saved step and finalized once.
+prev: false
+next: false
+---
+
+import { Code } from '@astrojs/starlight/components';
+import counter from '../../../../../examples/counter.toml?raw';
+import hello from '../../../../../examples/hello.toml?raw';
+
+A job says `succeeded` after an interruption. How can you tell
+whether your program picked up where it left off?
+
+In this exercise the checkpoint is one number. You'll be able to
+see the value the original process saved and the next value the
+resumed process calculated. The second process can finish so quickly
+you might never see it in the queue.
+
+## Start a private node
+
+Use a fresh Bash terminal with [GDAC and Bubblewrap](/gdac/installation/)
+and loopback ports 33870–33872 available. This runs real shell commands
+on your CPU. The node has one simulated 16 GiB GPU. Keep the temporary
+directory private because it contains credentials.
+
+```sh
+unset GDAC_HOME GDAC_NODE_DIR
+demo=$(mktemp -d)
+export GDAC_ROOT="${demo:?}/network"
+echo "$demo"
+gdac init --virtual 16GiB --port 33870
+gdac start
+gdac nodes
+```
+
+Wait for `local` to show `online` and `ready`.
+
+## Read both jobs before starting either
+
+The counter asks for 12 GiB. It records one step a second for up
+to three minutes. Its interrupt command writes a stop request to
+`tmp/stop` and waits for an acknowledgment from the loop.
+
+<Code code={`cat > "$demo/counter.toml" <<'TOML'
+${counter.trimEnd()}
+TOML`} lang="sh" />
+
+Notice where the files go. The two processes in the first attempt
+share `tmp/`. The next attempt gets an empty `tmp/`. It still has
+`outputs/step`, so it can read the checkpoint. For this test the
+resume command advances exactly one step and finishes.
+
+The second job is the greeting from [Your First Job](/gdac/your-first-job/).
+Give it 8 GiB and priority 1. The counter's default priority is 0.
+
+<Code code={`cat > "$demo/urgent.toml" <<'TOML'
+priority = 1
+${hello.replace('vram = "1 GiB"', 'vram = "8 GiB"').trimEnd()}
+TOML`} lang="sh" />
+
+Each job fits on an idle card. Together they ask for 20 GiB.
+
+## Trigger the interruption
+
+Submit the counter first. Keep its full job ID.
+
+```sh
+gdac submit "$demo/counter.toml"
+gdac job counter
+```
+
+Repeat **only** `gdac job counter` until you see `running`.
+While the counter is running, submit the greeting once.
+
+```sh
+gdac submit "$demo/urgent.toml"
+gdac jobs -a
+```
+
+Give both jobs time to finish. If the counter had already finished
+before you submitted the greeting, there's nothing left to interrupt.
+You can repeat this section with fresh job IDs after both jobs close.
+
+## Verify the return
+
+Replace `COUNTER_ID` with the ID from the first submission. Look
+for `state` set to `succeeded`, two attempts and `released` set to
+`true` on the last one.
+
+```sh
+gdac --json job COUNTER_ID
+```
+
+The first attempt should have an interrupt with reason `preempt`.
+The second attempt's main command should have kind `resume`.
+Fetch the counter's files to an unused directory.
+
+```sh
+gdac fetch COUNTER_ID "$demo/proof"
+cat "$demo/proof/reason"
+cat "$demo/proof/step" "$demo/proof/next"
+cat "$demo/proof/history"
+```
+
+If the counter stopped on step 17, you'll see
+
+```text
+preempt
+17
+18
+complete
+```
+
+Your numbers will vary. **The second number should be one larger,
+and `complete` should appear once.** Two attempts shared a checkpoint
+and only the final one ran the completion command. A second submission
+of the counter would have had a different ID and an empty output directory.
+
+Once both jobs have closed, run `gdac stop`. Save any files you
+want, discard only the temporary directory printed at the start
+and close the shell.
+
+For a real trainer, replace the counter with a short, disposable run.
+Check a piece of state that would be wrong after a restart, such as
+the optimizer step. Make the interrupt wait for your own program's
+confirmation that the checkpoint is usable. The timing and file
+names in this exercise are specific to the counter. See
+[Job Lifecycle](/gdac/book/job-lifecycle/) for the contract.

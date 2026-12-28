@@ -1,0 +1,56 @@
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { setTimeout as sleep } from 'node:timers/promises';
+import { fileURLToPath } from 'node:url';
+
+const root = resolve(process.env.GDAC_TEST_ROOT || fileURLToPath(new URL('../../', import.meta.url)));
+
+// Only the opt-in suites use this. Start each daemon with its own deployment.
+export function network(t, admin = 'local') {
+  const dir = mkdtempSync(join(tmpdir(), 'gdac-docs-'));
+  const started = [];
+  function run(node, args, expected = 0) {
+    const env = { ...process.env, GDAC_ROOT: join(dir, node) };
+    delete env.GDAC_HOME;
+    delete env.GDAC_NODE_DIR;
+    const result = spawnSync(join(root, 'bin/gdac'), args, {
+      env, cwd: dir, encoding: 'utf8', timeout: 20000,
+    });
+    assert.ifError(result.error);
+    assert.equal(result.status, expected, args.join(' ') + '\n' + result.stderr);
+    return result;
+  }
+  const gdac = (...args) => run(admin, args).stdout;
+  const json = (...args) => JSON.parse(gdac('--json', ...args));
+  t.after(() => {
+    const errors = [];
+    for (const node of started.reverse()) {
+      try { run(node, ['stop']); } catch (err) { errors.push(err); }
+    }
+    if (errors.length) throw new AggregateError(errors, 'Could not stop demo in ' + dir);
+    rmSync(dir, { recursive: true, force: true });
+  });
+  async function ready(description, probe) {
+    const until = Date.now() + 30000;
+    while (Date.now() < until) {
+      const value = probe();
+      if (value) return value;
+      await sleep(250);
+    }
+    assert.fail('Timed out waiting for ' + description);
+  }
+  async function start(node = admin) {
+    run(node, ['start']);
+    started.push(node);
+    await ready(node, () => json('status').health[node]?.readiness === 'ready');
+  }
+  const completed = id => ready('success and release for ' + id, () => {
+    const job = json('job', id);
+    assert.ok(!['failed', 'cancelled'].includes(job.state), JSON.stringify(job));
+    return job.state === 'succeeded' && job.attempts.at(-1).released && job;
+  });
+  return { dir, home: join(dir, admin), run, gdac, json, ready, start, completed };
+}

@@ -1,0 +1,34 @@
+import assert from 'node:assert/strict';
+import { readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { test } from 'node:test';
+import { network } from './loopback.mjs';
+
+test('an 8 GiB job interrupts a 12 GiB counter and the next attempt reads its step', async t => {
+  const { dir, gdac, json, start, ready, completed } = network(t);
+  gdac('init', '--virtual', '16GiB', '--port', process.env.GDAC_TEST_PORT || '33870');
+  await start();
+  const counter = new URL('../../examples/counter.toml', import.meta.url);
+  const hello = readFileSync(new URL('../../examples/hello.toml', import.meta.url), 'utf8');
+  const file = join(dir, 'counter.toml');
+  writeFileSync(file, readFileSync(counter));
+  const { id } = json('submit', file);
+  await ready('running', () => json('job', id).state === 'running');
+  const urgent = join(dir, 'urgent.toml');
+  writeFileSync(urgent, 'priority = 1\n' + hello.replace('vram = "1 GiB"', 'vram = "8 GiB"'));
+  const other = json('submit', urgent);
+  assert.equal((await completed(other.id)).attempts.length, 1);
+  const { attempts } = await completed(id);
+  assert.equal(attempts.length, 2);
+  assert.equal(attempts[0].stops[0].reason, 'preempt');
+  assert.equal(attempts[0].finalize, undefined);
+  assert.equal(attempts[1].main.kind, 'resume');
+  assert.equal(attempts[1].finalize.phase, 'exited');
+  const result = join(dir, 'proof');
+  gdac('fetch', id, result);
+  const read = file => readFileSync(join(result, file), 'utf8');
+  assert.equal(read('reason'), 'preempt\n');
+  assert.equal(read('history'), 'complete\n');
+  assert.ok(Number(read('step')) > 0);
+  assert.equal(Number(read('next')), Number(read('step')) + 1);
+});

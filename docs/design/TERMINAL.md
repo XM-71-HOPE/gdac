@@ -1,10 +1,10 @@
 # CLI 与 TUI 设计约定
 
-GDAC 的终端面向两类使用场景。人在工作站或手机 SSH 上查看集群、调整任务，脚本和 agent 在相同的权限下调用 CLI。两种入口共享字段含义、目标解析、校验和操作结果。具体命令和按键见[使用说明](../../README.md#help-and-terminal-reports)，对应测试见[开发记录](../../DEVELOPMENT.md#additional-end-to-end-checks)。
+GDAC 的终端面向两类使用场景。人在工作站或手机 SSH 上查看集群、调整任务，脚本和 agent 在相同的权限下调用 CLI。两种入口共享字段含义、目标解析、校验和操作结果。具体命令和按键见[使用说明](../../OPERATIONS.md#help-and-terminal-reports)，对应测试见[开发记录](../../DEVELOPMENT.md#additional-end-to-end-checks)。
 
 ## 命令分层与节点选择
 
-CLI 和 TUI 命令栏共用命令目录与解析规则。参见[使用说明](../../README.md#updating-cli-scripts)。
+CLI 和 TUI 命令栏共用命令目录与解析规则。参见[使用说明](../../OPERATIONS.md#updating-cli-scripts)。
 
 **Job 是默认操作对象。** 提交、查询和控制任务直接用顶层命令，不要求再写一层 `job`，也不为每个动词维护两套并行语法。默认对象类型不代表默认选中某个任务。`pause JOB` 等操作仍须指定对象。`job JOB` 保留单任务查询的含义，任务名无需避开 `pause`、`cancel` 等动词。
 
@@ -26,7 +26,7 @@ CLI 和 TUI 命令栏共用命令目录与解析规则。参见[使用说明](..
 
 - 全局 `--via NODE` 放在命令前，指定本次请求使用的 API 入口。省略时，客户端按该操作支持的连接规则选择入口。入口不改变调用者身份、任务放置条件或操作对象。
 - 命令内的 `--node NODE` 只表示该操作的节点范围。`jobs --node rent` 筛选最近一次执行位于 rent 的任务，`package list --node rent` 筛选 rent 的副本及相关传输。已有明确对象位置的命令直接使用位置参数或方向选项，如 `node inspect rent` 和 `package transfer REF --to rent`。
-- 显式入口不可用、目标不可达或组合不受支持时，报告错误。不能把目标改成入口，也不能把 Worker 目标当作控制端。省略筛选条件的目录查询仍返回整个可见目录。
+- 显式入口不可用、目标不可达或组合不受支持时，报告错误。不能把目标改成入口，也不能把 Worker 或 Entry 当作投票节点。省略筛选条件的目录查询仍返回整个可见目录。
 
 | 操作 | 旧语法（已拒绝） | 当前语法 |
 | --- | --- | --- |
@@ -112,7 +112,7 @@ Viewer 可以筛选、查看状态和调度计划。当前客户端权限来自�
 - `check` 重定向或用 `--json` 保留原节点到说明文字的映射。`--details` 选择含 `nodes` 的 JSON，节点有 `result`、`code`、`reason`，硬件通过后按输入别名提供 `inputs`。客户端不从旧服务的英文描述推断成功。
 - `--json job JOB`、`--json status JOB` 和 `--json jobs` 共享当前观察到的 `state`、可选的 `node` 和 `reason`，保留历史 `attempts`。完整网络快照保持原格式。`fetch` 的 JSON 回执包含 `job_id` 和 `directory`。`logs` 保持原始字节，拒绝 `--json`。
 - `--request-id` 只用于会记录请求回执的任务变更和节点策略变更。同 ID 不同参数应拒绝。对 `package pin` 等不能去重的命令显式传入该选项时，在操作前拒绝。
-- `package list` 和 `package inspect` 可经 Entry 或投票节点查询。`package rm` 需要明确的 `--node`，受与 `package prune` 相同的保护。目标为投票节点时，显式 `--via` 必须与其一致。目标为 Worker 时，`--via` 指向投票节点，`--node` 或 `node gc NODE` 指向 Worker。未指定可选目标时选择客户端配置的默认节点。`package prune` 和 `node gc` 默认为预览，`--dry-run` 与 `--apply` 互斥。`check` 和 `submit` 的两种独占范围互斥，单一选项仍可覆盖 TOML。
+- `package list` 和 `package inspect` 可经 Entry 或投票节点查询。`package rm` 需要明确的 `--node`，受与 `package prune` 相同的保护。目标为投票节点时，显式 `--via` 必须与其一致。对 Worker 或 Entry 做本地包操作时，`--via` 指向投票节点，`--node` 指向副本所在节点。手动传输以 `--to` 指定目标，自动选择来源。`node gc NODE` 仅支持投票节点和 Worker。未指定可选目标时选择客户端配置的默认节点。`package prune` 和 `node gc` 默认为预览，`--dry-run` 与 `--apply` 互斥。`check` 和 `submit` 的两种独占范围互斥，单一选项仍可覆盖 TOML。
 
 ### 机器可读的命令错误
 
@@ -124,7 +124,8 @@ GDAC 报告能确认的事实，由用户、脚本或 Agent 决定下一步。�
 
 - 只要求 `error.code` 和 `error.message`。程序按稳定的 `code` 分支，英文 `message` 供人阅读，措辞可以调整。按实际需要增加错误码。有额外事实时可提供 `error.details`，遵守调用者的可见范围。
 - 请求已有去重 ID 时，用 `error.request_id` 原样返回。若写请求可能已经生效，但因断联无法确认，错误码应明确表示结果未知。不能仅凭超时断言提交失败或换新 ID 重发。
-- [从 Worker 发布新版本](FILES_AND_ENVIRONMENT.md#worker-的文件管理授权)时，`package link` 和 `package import` 先展示节点、版本、字节数和完整清单摘要。CLI 和 TUI 均默认取消，按 `y` 才确认该摘要。脚本用 `--expected-digest HEX` 明确给出 64 位小写十六进制摘要。未确认时 `--json` 返回非零，stderr 的 `error.code` 为 `publication_confirmation_required`，`error.details` 含 `node`、`ref`、`size`、`digest`，stdout 留空。已知版本直接校验目录里锁定的摘要。
+- [从 Worker 或 Entry 发布新版本](FILES_AND_ENVIRONMENT.md#非投票节点的文件管理授权)时，`package link` 和 `package import` 先展示节点、版本、字节数和完整清单摘要。CLI 和 TUI 均默认取消，按 `y` 才确认该摘要。脚本用 `--expected-digest HEX` 明确给出 64 位小写十六进制摘要。未确认时 `--json` 返回非零，stderr 的 `error.code` 为 `publication_confirmation_required`，`error.details` 含 `node`、`ref`、`size`、`digest`，stdout 留空。已知版本直接校验目录里锁定的摘要。
+- 节点明确报告本地文件操作失败时，分别返回 `worker_storage_failed` 或 `entry_storage_failed`。无法确认结果时按 `result_unknown` 处理，先对账再决定是否重试。
 - 保留现有退出码和 stdout 结果，包括 `check` 的无匹配报告和 `package verify` 的无效副本记录。成功查到任务正在排队时，等待原因属于查询结果。
 
 错误码包括 `retired_syntax`、`name_conflict`、`request_id_conflict`、`forbidden`、`no_match`、`check_inconclusive`、`replica_invalid` 和 `result_unknown` 等。投票节点可通过 `X-GDAC-Error-Code` 传递具体原因。旧服务缺少该字段时按 HTTP 状态归类。写请求已发出但响应丢失时，不自动改投另一入口。

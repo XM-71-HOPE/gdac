@@ -1,0 +1,21 @@
+{
+  "nodes": [{
+    "id": "desk", "ram": "64 GiB", "concurrent": true,
+    "gpus": [
+      {"uuid": "gpu-a", "name": "top", "vendor": "Lab",
+       "model": "X24", "vram": "24 GiB", "labels": ["quiet"]},
+      {"uuid": "gpu-b", "name": "middle", "vendor": "Lab",
+       "model": "Y16", "vram": "16 GiB", "labels": ["quiet"]},
+      {"uuid": "gpu-c", "name": "bottom", "vendor": "Lab",
+       "model": "Y16", "vram": "16 GiB"}
+    ]
+  }],
+  "queue": [{
+    "id": "train",
+    "requires": {
+      "ram": "32 GiB",
+      "gpu": {"count": 2, "vram": "12 GiB", "same_model": true}
+    },
+    "prefers": {"gpu": {"labels": ["quiet"]}}
+  }]
+}

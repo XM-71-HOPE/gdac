@@ -1,0 +1,132 @@
+---
+title: Your First Job
+description: Submit a small shell command on a private virtual node, inspect its result and fetch a file.
+---
+
+import { Code } from '@astrojs/starlight/components';
+import hello from '../../../../examples/hello.toml?raw';
+
+By the end of this exercise you'll have a file called `greeting.txt` on your
+machine. The job writes it on a node. You bring it back with `gdac fetch`.
+
+Use a Bash terminal with [GDAC and Bubblewrap ready](/gdac/installation/).
+Keep the terminal where you added `bin/` to your path open through
+the last step. This exercise works with either the archive or a source build.
+The GPU budget is simulated. **The shell command really runs on your CPU.**
+
+## 1. Start a private node
+
+Use a disposable directory so this exercise has its own jobs and credentials.
+The commands below clear client and node overrides in this shell.
+
+```sh
+unset GDAC_HOME GDAC_NODE_DIR
+demo=$(mktemp -d)
+export GDAC_ROOT="${demo:?}/network"
+echo "$demo"
+gdac init --virtual 16GiB
+gdac start
+gdac nodes
+```
+
+Keep the printed directory path. It contains private signing keys and
+administrator credentials. Keep it out of Git and job inputs.
+
+Look for `local` with `online` under **Presence** and `ready` under
+**Resources**. The first heartbeat can take a few seconds. Run `gdac nodes`
+again if necessary.
+
+If startup fails, stop here and check `$GDAC_ROOT/nodes/local/daemon.log`.
+This exercise needs three free loopback ports, 9870 through 9872. To choose
+a different range, start over in a fresh directory with
+`gdac init --virtual 16GiB --port 19870`.
+
+## 2. Read the job
+
+The job asks for 1 GiB of host memory and 1 GiB of GPU memory. Its shell
+command writes a file in `outputs/`, then prints that file to the log.
+
+Run this block in the same terminal to create the job file in the
+temporary directory. The quotes around `TOML` keep `$GDAC_NODE_ID`
+intact until the job runs.
+
+<Code code={`cat > "$demo/hello.toml" <<'TOML'
+${hello.trimEnd()}
+TOML`} lang="sh" />
+
+GDAC supplies `GDAC_NODE_ID` when it runs the command. On this network there
+is only one possible value, `local`.
+
+## 3. Check before submitting
+
+```sh
+gdac check "$demo/hello.toml"
+gdac jobs -a
+```
+
+**How many jobs should you see?** Zero. A successful check tells you that
+a node could fit the job at idle capacity. The queue stays empty until you
+submit. If the check finds no match, read the reason for `local` and check
+that the node is ready.
+
+## 4. Submit once and follow the ID
+
+```sh
+gdac submit "$demo/hello.toml"
+gdac jobs -a
+```
+
+Copy the job ID from the submission receipt. In a terminal, look for the
+`gdac job` command in the hint. Replace `JOB_ID` below with the full ID, even
+if you see the name `hello` in the table.
+
+```sh
+gdac job JOB_ID
+```
+
+Wait for `succeeded`. If you see `queued`, `starting` or `running`, repeat
+`gdac job JOB_ID`. Submitting the file again requests another job.
+For a failed run, inspect the reason in the job report and try
+`gdac logs JOB_ID` if the command started.
+
+:::tip[Did the job disappear?]
+`gdac jobs` shows open jobs. The hello job can finish before you get back
+to the prompt. Use `gdac jobs -a` to include closed jobs, then use the
+ID to look up this run. A later job can reuse the name `hello`.
+:::
+
+## 5. Bring the file back
+
+Use the same ID in both commands. The destination for `fetch` must be new.
+
+```sh
+gdac logs JOB_ID
+gdac fetch JOB_ID "$demo/result"
+cat "$demo/result/greeting.txt"
+```
+
+If `fetch` asks you to wait for resource release, check
+`gdac --json job JOB_ID`. Wait for `released` to be true on the
+last attempt, then try the fetch again with a new destination.
+The job can succeed before the node has finished releasing its resources.
+
+The log and the file should both say `Hello from local`. These are two
+different records. If you removed the `cat` line from the job, the file
+would still be there, but the greeting would disappear from the log.
+
+## 6. Stop the node
+
+Once the job has closed, stop the daemon in this terminal.
+
+```sh
+gdac stop
+echo "$demo"
+```
+
+Stopping GDAC leaves running jobs alone. Confirm this job has closed
+before discarding the demo. Save the greeting elsewhere if you want it,
+then remove only the temporary directory printed above and close this
+terminal. That directory contains both the demo network and your fetched copy.
+
+In [Thinking in GDAC](/gdac/book/thinking-in-gdac/), you'll use the same
+distinction between a request and its result to reason about a busy GPU.

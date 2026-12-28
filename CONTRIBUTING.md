@@ -12,3 +12,9 @@ Start with the [design overview](docs/design/DESIGN.md) and the
 Keep design proposals and reviews in [the design directory](docs/design/README.md)
 and add them to its index.
 Include a regression test when implementing or changing a scheduling rule.
+
+## User documentation
+
+See the [documentation guide](website/README.md) to preview the English
+site, add a page and test the examples. Keep runnable inputs in
+[examples](examples/) so the book and the tests use the same files.
