@@ -1,0 +1,33 @@
+---
+title: Quick reference
+description: Eight GDAC examples for the terminal. Download the same short page for a local tldr client.
+prev: false
+next: false
+---
+
+import page from '../../../../../tldr/pages/linux/gdac.md?raw';
+
+Replace the paths and job ID with your own. Only the first example
+runs offline. `submit` puts a real job in the queue. `fetch` writes
+a local copy of its outputs.
+
+{Array.from(page.matchAll(/^- (.+):\n\n`(.+)`$/gm), ([, task, command]) =>
+  <p><strong>{task}</strong><br />
+    <code>{command.replace('{{[-a|--all]}}', '--all').replace(/[{}]/g, '')}</code>
+  </p>
+)}
+
+## Keep a copy in your terminal
+
+[Save the tldr page](/gdac/downloads/gdac.md) as `gdac.md`.
+If you use tealdeer, you can read the local file with
+
+```sh
+tldr --render gdac.md
+```
+
+The `main` branch includes the same file at `tldr/pages/linux/gdac.md`.
+You can use it without waiting for a community index update.
+
+For the rest of the commands, see the
+[command reference](/gdac/reference/commands/) or try `gdac help`.

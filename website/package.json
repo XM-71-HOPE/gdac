@@ -1,0 +1,23 @@
+{
+  "name": "gdac-docs",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.23.4",
+    "npm": ">=9.6.5"
+  },
+  "scripts": {
+    "dev": "astro dev",
+    "build": "astro build",
+    "preview": "astro preview",
+    "check": "npm run build && node tests/downloads.mjs && npm run test:examples",
+    "test:examples": "make -C .. build && node --test tests/*.test.mjs",
+    "test:first-job": "make -C .. build && node --test tests/first-job.mjs",
+    "test:loopback": "make -C .. build && node --test --test-concurrency=1 tests/first-job.mjs tests/books.mjs tests/network.mjs tests/handoff.mjs"
+  },
+  "dependencies": {
+    "@astrojs/starlight": "^0.43.4",
+    "astro": "^7.5.3",
+    "starlight-links-validator": "^0.27.2"
+  }
+}

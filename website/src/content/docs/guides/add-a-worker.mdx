@@ -1,0 +1,146 @@
+---
+title: Add a worker
+description: Run a two-node network on loopback, schedule a job that only the worker can run and collect the result from the administrator's terminal.
+prev: false
+next: false
+---
+
+import { Code } from '@astrojs/starlight/components';
+import hello from '../../../../../examples/hello.toml?raw';
+
+You'll give `desk` an 8 GiB card, give `lab` a 16 GiB card and
+submit a job that needs 12 GiB. The job will tell you where it ran.
+Only `desk` gets a vote.
+
+Both nodes run on **one Linux machine**. The cards are simulated.
+The two daemons, credentials, job process and file transfers are real.
+Use [GDAC with Bubblewrap](/gdac/installation/) in a fresh Bash
+terminal with loopback ports 32870–32875 free. Stop at any error
+and keep the terminal open for [cleanup](#stop-the-demo).
+
+## Give each daemon its own home
+
+The functions below change `GDAC_ROOT` for a single command.
+The printed directory will hold credentials for both nodes.
+Keep it private.
+
+```sh
+unset GDAC_HOME GDAC_NODE_DIR
+demo=$(mktemp -d)
+echo "${demo:?}"
+gdac_desk() { GDAC_ROOT="$demo/desk" gdac "$@"; }
+gdac_lab()  { GDAC_ROOT="$demo/lab" gdac "$@"; }
+
+gdac_desk init --id desk --virtual 8GiB --port 32870
+gdac_desk start
+gdac_desk nodes
+```
+
+Wait for `desk` to show `online` and `ready`. It has the network's
+only vote and the initial Admin client. It can already schedule work.
+
+## Invite the worker
+
+From the Admin client, issue a private invitation. Whoever claims the
+file first gets this identity. The same shell can read it here.
+
+```sh
+gdac_desk network invite --id lab --role worker --port 32873 \
+  --virtual 16GiB --out "$demo/lab.invite"
+gdac_lab network join "$demo/lab.invite" --my-host 127.0.0.1
+gdac_lab start
+gdac_desk network list
+gdac_desk nodes
+```
+
+Use `gdac_desk nodes` until both nodes report ready. The invitation
+granted `lab` the worker role and left client access at `none`.
+Try `gdac_lab jobs`. A refusal is expected. You can still send work
+to `lab` from `desk`.
+
+## Let the request choose the node
+
+This is the [first job](/gdac/your-first-job/) with one change.
+It asks for 12 GiB of GPU memory.
+
+<Code code={`cat > "$demo/hello.toml" <<'TOML'
+${hello.replace('vram = "1 GiB"', 'vram = "12 GiB"').trimEnd()}
+TOML`} lang="sh" />
+
+```sh
+gdac_desk --json check "$demo/hello.toml" --details
+gdac_desk jobs -a
+```
+
+Look for `blocked` on `desk` and `ready` on `lab`. Even if `desk`
+had nothing else to do, its card would be too small. The queue
+should still be empty.
+
+To run the command once, submit the file. Use the returned ID in
+place of `JOB_ID` and repeat the second command until the job
+succeeds. Check the last attempt in `gdac_desk --json job JOB_ID` for
+`released: true` before fetching.
+
+```sh
+gdac_desk --request-id hello-17 submit "$demo/hello.toml"
+gdac_desk job JOB_ID
+```
+
+```sh
+gdac_desk fetch JOB_ID "$demo/result"
+cat "$demo/result/greeting.txt"
+```
+
+Look for `Hello from lab`. The client that fetched the file is
+on `desk`. The shell that wrote it ran on `lab`.
+
+If you repeat the exact submission with `hello-17` on this network,
+you get the original job ID. Try `gdac_desk jobs -a` to count the jobs.
+See [retrying a submission](/gdac/automation/scripts/#one-request-one-job)
+before automating this.
+
+## Stop the demo
+
+After collecting the result, stop each daemon you started. If you
+stopped partway through setup, skip nodes you didn't start.
+
+```sh
+gdac_lab stop
+gdac_desk stop
+unset -f gdac_desk gdac_lab
+echo "$demo"
+```
+
+Stopping the daemons leaves jobs alone. Confirm that no demo work
+remains before discarding the temporary directory and closing
+the shell. This exercise discards the entire private network.
+
+## Using two physical machines
+
+For an existing network, use its Admin client and keep its current
+deployment. Check that both machines can resolve and reach the
+addresses they will advertise. A workstation initialized for loopback
+alone won't become reachable from a rental by issuing an invitation.
+
+- On a **new** network, set a reachable hostname at creation, for
+  example `gdac init --id desk --my-host desk.lab.example`.
+  Start the daemon. Omit `--virtual` to use real hardware.
+- On the Admin machine, use `gdac network invite --id lab --role worker`.
+  Send only `lab.invite` over a trusted channel. Keep the signing
+  voter and a majority reachable through enrollment.
+- On the new worker, use a fresh root and run
+  `gdac network join lab.invite --my-host worker.lab.example`,
+  then `gdac start`. A separate `gdac init` would create another network.
+  Replace both example hostnames with your own. Remove the private
+  invitation after enrollment.
+
+The default API and transfer port is TCP 9870. Restrict control
+ports 9871 and 9872 to voters. Your client needs a direct path to
+the worker for logs and results. Use matching releases throughout.
+
+Before giving back a worker, finish its jobs and transfers and collect
+your files. From the Admin client use `gdac network remove lab` and
+wait for `removed` in `gdac network list`. Its files remain on the
+machine, and its old ID stays reserved. See
+[Nodes and Networks](/gdac/book/nodes-and-networks/) for the trust
+and availability rules.

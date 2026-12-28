@@ -1,0 +1,13 @@
+name = "hello"
+
+[requires]
+ram = "1 GiB"
+
+[requires.gpu]
+vram = "1 GiB"
+
+[commands]
+start = """
+echo "Hello from $GDAC_NODE_ID" > outputs/greeting.txt
+cat outputs/greeting.txt
+"""

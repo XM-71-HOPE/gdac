@@ -1,0 +1,20 @@
+{
+  "nodes": [{
+    "id": "desk", "ram": "64 GiB", "concurrent": true,
+    "backfill": false,
+    "gpus": [
+      {"uuid": "large", "vram": "24 GiB"},
+      {"uuid": "small", "vram": "12 GiB"}
+    ],
+    "allocations": {
+      "old": {"attempt": "old-1", "ram": "16 GiB",
+              "vram": {"large": "24 GiB"}}
+    }
+  }],
+  "queue": [
+    {"id": "train", "priority": 10,
+     "requires": {"ram": "48 GiB", "gpu": {"vram": "20 GiB"}}},
+    {"id": "eval", "priority": 5,
+     "requires": {"ram": "32 GiB", "gpu": {"vram": "8 GiB"}}}
+  ]
+}

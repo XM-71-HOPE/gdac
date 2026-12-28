@@ -1,0 +1,83 @@
+---
+title: Follow a job in the dashboard
+description: Find a job after it leaves the queue, read logs from a previous attempt and compare reservations with GPU usage.
+prev: false
+next: false
+---
+
+You closed the terminal last night. When you open the dashboard
+this morning, the Jobs view is empty. Where did the job go?
+
+Run `gdac tui` on a client with Viewer access or higher. You can
+use the private node from [Your First Job](/gdac/your-first-job/)
+before you stop it. The dashboard starts with **open** jobs.
+
+## Find last night's run
+
+1. Press `1` for Jobs, then `a` to include closed jobs. If the
+   greeting finished, it should appear now.
+2. Press `/`, type part of a name, ID or description and press Enter.
+   Check the ID if two runs have the same name.
+3. Press `l` to inspect the selected job. Press `v` for JSON if
+   you need the attempt IDs. The report can include command text.
+4. Press Esc to return. Use `/`, Ctrl+U and Enter to clear the search.
+
+To find only failures, open the filter with `f`. Use ↑ and ↓ to move
+and ← and → to change a setting. Choose a closed time window and
+the failed state. Enter applies the filter and Esc discards the
+edit. Reset with `r` in the filter. These choices affect your view
+alone. The 24-hour counts at the top still cover the whole network.
+
+## Read the right log
+
+With Operator or Admin access, select a job and press Enter. Choose
+**View logs**. A resumed trainer opens on the main command of its
+latest attempt. If the question is why the trainer stopped the
+first time, use ← and → to find the earlier interrupt command.
+Use the same controls to inspect an upload or failure hook.
+
+| Key in the log viewer | Effect |
+| --- | --- |
+| ↑, ↓ or PgUp, PgDn | Move within the current chunk. |
+| `[` or `]` | Read the previous or next 64 KiB. |
+| `r` | Refresh the log. |
+| Esc | Return to the menu. |
+
+You can also read a specific command from the shell with
+`gdac logs JOB_ID COMMAND_ID`.
+
+## Compare the card with its reservations
+
+Press `3` for Overview. On a wide terminal, `g` focuses GPUs,
+`n` nodes and `a` allocations. Enter expands the focused panel.
+Press Esc to restore it. On a narrow terminal scroll the stacked
+sections. You can also start directly here with `gdac tui --overview`.
+
+| Reading | Question it answers |
+| --- | --- |
+| Used | What did the hardware report, including activity outside GDAC? |
+| Allocations | Which jobs have claims on this device, including jobs that gave way? |
+| Plan peak | How much could the scheduler need, including proposed starts and recoveries? |
+| Dispatch | Over the observed window of up to 60 seconds, what share of ready card time was assigned to running jobs? |
+
+Two jobs sharing a card still count as one assigned card. A trainer
+can keep its card assigned while reading a file. That time counts
+toward Dispatch even if the GPU is doing no work. Simulated cards
+have no hardware utilization sample.
+
+## Ask the CLI from any view
+
+Press `:`, type `plan --live` and press Enter. The command bar
+understands GDAC commands, quotes and backslash escapes. Use a
+separate shell for pipelines and variable expansion. Esc hides a
+running command. Press `:` to bring it back. Hiding a command
+doesn't cancel it.
+
+The same key can do quite different things in another view.
+In Jobs, `p` and `r` request pause and resume. Pressing Enter on
+a preemption switch in the action menu changes it immediately.
+For inspection, stick with `l` and the read-only commands above.
+
+A disconnected banner marks a previous snapshot. Wait for a fresh
+report before acting. Press `q` from the main dashboard to leave
+the daemon and jobs running.

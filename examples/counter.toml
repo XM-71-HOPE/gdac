@@ -1,0 +1,38 @@
+name = "counter"
+
+[requires]
+ram = "1 GiB"
+
+[requires.gpu]
+vram = "12 GiB"
+
+[commands]
+start = """
+set -e
+for i in $(seq 1 180); do
+  echo "$i" > outputs/step
+  echo "Step $i" > "$GDAC_PROGRESS"
+  if test -f tmp/stop; then
+    touch tmp/saved
+    exit 0
+  fi
+  sleep 1
+done
+"""
+interrupt = """
+set -e
+echo "$GDAC_INTERRUPT_REASON" > outputs/reason
+touch tmp/stop
+for i in $(seq 1 15); do
+  if test -f tmp/saved; then exit 0; fi
+  sleep 1
+done
+exit 1
+"""
+resume = """
+set -e
+test ! -f tmp/stop
+saved=$(cat outputs/step)
+echo "$((saved + 1))" > outputs/next
+"""
+finalize = "echo complete >> outputs/history"

@@ -1,0 +1,34 @@
+---
+import Sidebar from '@astrojs/starlight/components/Sidebar.astro';
+---
+
+<Sidebar />
+<script>
+  const active = document.querySelector('.sidebar-pane [aria-current="page"]');
+  const outline = document.querySelector('.right-sidebar starlight-toc');
+  if (active && outline) {
+    active.after(outline);
+    document.documentElement.setAttribute('data-book', '');
+  }
+
+  // Starlight saves group choices on all screens, but skips restoring them in
+  // the mobile menu. Reapply the same choices on history restores as well.
+  window.addEventListener('pageshow', () => {
+    const sidebar = document.querySelector<HTMLElement>('.sidebar-pane sl-sidebar-state-persist');
+    if (!sidebar) return;
+
+    let state;
+    try {
+      state = JSON.parse(sessionStorage.getItem('sl-sidebar-state') ?? 'null');
+    } catch {
+      return; // Keep the default groups when storage is unavailable.
+    }
+    if (!state || state.hash !== sidebar.dataset.hash || !Array.isArray(state.open)) return;
+
+    for (const marker of sidebar.querySelectorAll<HTMLElement>('sl-sidebar-restore')) {
+      const group = marker.closest('details');
+      const open = state.open[Number(marker.dataset.index)];
+      if (group && typeof open === 'boolean' && group.open !== open) group.open = open;
+    }
+  });
+</script>

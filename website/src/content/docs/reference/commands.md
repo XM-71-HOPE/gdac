@@ -1,0 +1,237 @@
+---
+title: Command reference
+description: Look up GDAC commands, choose a node, check exit codes and update older scripts.
+prev: false
+next: false
+---
+
+In GDAC, job actions come first, as in `gdac pause train`.
+To work with a node, network, package or template, name it before
+the action, as in `gdac package transfer`. Ask for help with the
+full command path.
+
+```sh
+gdac help
+gdac help pause
+gdac help package
+gdac help package transfer
+```
+
+You can also append `--help` to a command. In the dashboard, type
+`:help package transfer`. Use `gdac --version` to check the
+[client revision](/gdac/installation/#check-the-revision).
+
+## Start locally
+
+| Command | Purpose |
+| --- | --- |
+| `gdac init` | Create a private network. For the [first job](/gdac/your-first-job/), use `--virtual 16GiB`. |
+| `gdac start` | Start the local daemon in the background. |
+| `gdac stop` | Stop the local daemon. Running jobs can continue. |
+| `gdac tui` | Open the interactive dashboard. |
+| `gdac help` | List commands or look up a command path. |
+
+## Find a job
+
+| Command | What you get |
+| --- | --- |
+| `gdac status` | Fleet capacity and job counts. |
+| `gdac jobs` | The open queue. Add `-a` for history or `--state failed --since 24h` for recent failures. |
+| `gdac job JOB` | The observed state, attempts and any reason for waiting. |
+| `gdac logs JOB` | Output from the latest main command by default. |
+| `gdac fetch JOB NEW_DIR` | A copy of the job's outputs in a new directory. |
+
+Use the full job ID, a unique ID prefix or an open job's name. To disambiguate,
+use `@train` for a name or `'#8e66'` for an ID prefix. Keep the quotes so the
+shell passes the `#`. Use the ID after the job closes. Reading logs and
+fetching outputs require Operator or Admin access.
+
+## Plan and submit
+
+| Command | Purpose |
+| --- | --- |
+| `gdac new` | Edit and preview a job before submitting. |
+| `gdac check FILE` | Check whether an online node could fit the job at idle capacity. |
+| `gdac submit FILE` | Put a job in the queue. Keep the returned ID. |
+| `gdac plan --live` | Preview a scheduling round. Use `gdac plan FILE` for an offline snapshot. |
+| `gdac snapshot` | Write the current scheduler input as JSON. |
+
+Both `check` and `submit` accept `@TEMPLATE` in place of a file.
+For example, `gdac check train.toml --auto-transfer` considers possible
+package sources. Use the same option on submission to allow the transfer.
+You can also set `auto_transfer = true` in the job file.
+
+To queue an evaluation after a successful run, use
+`gdac submit evaluate.toml --require train:success` while `train` is open.
+Omitting `:success` defaults to `closed`, which includes failure and
+cancellation. A dependency controls ordering. Arrange access to the
+training outputs separately.
+
+## Control a job
+
+| Command | Effect |
+| --- | --- |
+| `gdac describe JOB TEXT` | Update the description. |
+| `gdac rename JOB NAME` | Change the open name. The ID stays the same. |
+| `gdac priority JOB VALUE` | Set an integer priority, `min` or `max`. Higher goes first. |
+| `gdac can-preempt JOB false` | Prevent this job from interrupting others. |
+| `gdac preemptible JOB false` | Protect this job from new interruptions. |
+| `gdac pause JOB` | Request a pause. After a successful pause the job gives up its reservation. |
+| `gdac resume JOB` | Return a paused job to the queue. |
+| `gdac retry JOB` | Retry rejected preparations. |
+| `gdac cancel JOB` | Request cancellation. |
+| `gdac retry-cancel JOB` | Retry a failed cancellation while the original command is still running. |
+| `gdac kill JOB` | Force a running job to stop. Unsaved work may be lost. |
+
+A request can take time. Check `gdac job JOB` to see the result.
+Both preemption flags also take `true`. A job needs interrupt and resume
+commands to give way. See [Preemption and Recovery](/gdac/book/preemption-and-recovery/).
+
+## Choose a node
+
+Suppose your client connects through `desk` and you want to see jobs
+assigned to a rented machine called `rent`.
+
+```sh
+gdac --via desk jobs --node rent
+gdac --via desk node inspect rent
+gdac --via desk package list --node rent
+```
+
+`--via desk` goes **before** the command and selects the API endpoint.
+The arguments **after** the command depend on the task. Here `jobs`
+filters by the latest attempt, `node inspect` takes a node ID, and
+`package list` filters the catalog by replica location.
+
+| Command | Purpose |
+| --- | --- |
+| `gdac nodes` | Check presence, readiness and capacity. A ready node can still be busy. |
+| `gdac node inspect NODE` | Inspect devices, assignments and settings. |
+| `gdac node sharing NODE on` | Allow jobs to share capacity. |
+| `gdac node backfill NODE on` | Allow smaller jobs to pass a waiting job. |
+| `gdac node auto-transfer NODE on` | Allow incoming automatic transfers. |
+| `gdac node labels NODE LIST` | Replace node labels with a comma-separated list. |
+| `gdac node gc NODE` | Preview cleanup of unused environment instances. |
+
+The three switches accept `on` and `off`. If a node ID also names a
+setting, separate it with `--`, as in `gdac node sharing -- labels on`.
+
+## Manage membership
+
+`gdac network list` answers “Who belongs to the network?” Use `gdac nodes`
+to see who is online now.
+
+| Command | Purpose |
+| --- | --- |
+| `gdac network list` | List members, invitations, roles and access. |
+| `gdac network create` | Create a private network with the options supported by `init`. |
+| `gdac network invite --id NODE` | Create an invitation. Keep the file private. |
+| `gdac network join FILE` | Enroll using an invitation. |
+| `gdac network access NODE LEVEL` | Set client access. Voting rights stay unchanged. |
+| `gdac network leave` | Retire the local member. |
+| `gdac network remove NODE` | Retire a member and leave its files in place. |
+| `gdac network forget NODE` | Permanently abandon a lost member and fail its unresolved jobs. |
+| `gdac network recover --out FILE` | Recover Admin access and save the replacement code. |
+| `gdac network revoke NODE` | Update revocation lists on the signing host. |
+
+**Forgetting a node is irreversible.** It requires Admin access, an expired
+registration and a voting majority. Processes on the lost machine may
+still be running. Jobs waiting for closure can become eligible. Read
+`gdac help network forget` before proceeding. Use the standalone CLI
+for recovery and revocation.
+
+## Manage packages
+
+`REF` stands for a version such as `datasets/books@1.3.0`. For local
+file operations, use an absolute `PATH` under the target node's `inbox`
+or an approved link root. Workers support package storage in both
+alpha releases. Entries support it starting with `v0.1.0-alpha.2`.
+
+- `--via desk` chooses the API endpoint. For a voting target it must
+  match that host. For package operations on a Worker or Entry, choose
+  the voter handling the request. An Entry can relay catalog queries.
+- `--node book` selects the storage host for a local file operation.
+  For `package list` it filters the report.
+- `--to book` selects a transfer destination. GDAC chooses the source.
+  An Entry can send and receive manual copies and supply an automatic
+  transfer. Only compute nodes and Workers run jobs and receive
+  automatic copies.
+
+| Command | Purpose |
+| --- | --- |
+| `gdac package list` | List replicas and transfers. |
+| `gdac package inspect REF` | Inspect one version. |
+| `gdac package link PATH REF` | Register an allowed directory in place. |
+| `gdac package import PATH REF` | Copy a directory into managed storage. |
+| `gdac package verify REF` | Check a replica against its manifest. |
+| `gdac package unlink REF` | Unregister a link and leave the files in place. |
+| `gdac package transfer REF --to NODE` | Request a copy on another node. |
+| `gdac package pin REF` | Protect a replica from cleanup. |
+| `gdac package unpin REF` | Allow ordinary cleanup again. |
+| `gdac package allow-auto REF false` | Disable automatic transfer for **all versions** of that package. Use `true` to allow it. |
+| `gdac package prune REF --node NODE` | Preview cleanup. |
+| `gdac package rm REF --node NODE` | Delete one eligible managed replica. |
+| `gdac package forget REF --node NODE --dry-run` | Preview forgetting a missing or damaged managed replica. |
+
+An Operator or Admin publishing a new version with `link` or `import`
+on a Worker or Entry must confirm the manifest or supply a trusted
+[`--expected-digest`](/gdac/automation/scripts/#publish-a-package-from-a-worker-or-entry).
+Existing versions must match the catalog. Both roles support the same
+replica commands. Environment cleanup with `node gc` is available on
+voting hosts and Workers only.
+
+A named `package forget` **applies immediately** without `--dry-run`.
+The `--broken` sweep previews by default. Forgetting removes catalog
+records and leaves damaged files on disk. Ordinary deletion requires
+a verified, protected managed copy on another online voting host.
+A Worker, an Entry or a writable link alone cannot meet that condition.
+
+## Manage local templates
+
+| Command | Purpose |
+| --- | --- |
+| `gdac template list` | List saved templates. |
+| `gdac template new NAME` | Create a template in the editor. |
+| `gdac template edit NAME` | Edit a template. |
+| `gdac template show NAME` | Print its TOML. |
+| `gdac template copy SOURCE NAME` | Copy a template. |
+| `gdac template save JOB NAME` | Make a template from a job. Requires Operator or Admin access. |
+| `gdac template rm NAME` | Delete a local template. |
+
+## Reading results in scripts
+
+See [Scripting the CLI](/gdac/automation/scripts/) for a complete example.
+Put `--json` before a command that supports it. Check the exit code
+and keep stdout and stderr separate. A failed command can write a
+usable report to stdout and an error object to stderr.
+
+| Command | Exit codes |
+| --- | --- |
+| `gdac --json check FILE --details` | `0` match, `1` no match, `2` invalid or inconclusive check. |
+| `gdac --json package verify REF` | `0` verified, `1` failed. A mismatch can return the invalid replica on stdout. |
+
+Read `error.code` on stderr for the cause. For `result_unknown`, inspect
+state before retrying. For requests that support deduplication, keep
+the same `--request-id` and payload. `gdac logs` streams the original
+bytes and rejects `--json`.
+
+## Updating older scripts
+
+The CLI and TUI reject retired spellings. For example, a script that
+used `gdac --node desk storage --node rent` should now use
+`gdac --via desk package list --node rent`. Only the first `--node`
+selected the endpoint. With `--json`, a retired command returns
+`retired_syntax` on stderr and leaves stdout empty.
+
+The table omits the leading `gdac`.
+
+| Previous syntax | Current syntax |
+| --- | --- |
+| `network`, `invite`, `join`, `leave` | `network list`, `network invite`, `network join`, `network leave` |
+| `remove`, `access`, `recover`, `revoke` | Use the same verb after `network`. |
+| `node NODE`, `node NODE SETTING VALUE` | `node inspect NODE`, `node SETTING NODE VALUE` |
+| `--node NODE gc` | `node gc NODE` |
+| `storage` | `package list` |
+| `link`, `import`, `verify`, `unlink`, `transfer`, `prune`, `allow-auto` | Use the same verb after `package`. |
+| `pin REF true`, `pin REF false` | `package pin REF`, `package unpin REF` |
+| `template`, `templates`, `template remove NAME` | `template list`, `template list`, `template rm NAME` |
