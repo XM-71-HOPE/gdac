@@ -18,8 +18,9 @@ the release criteria. This page records what has actually been tested.
 The [command layout and routing decision](docs/design/TERMINAL.md#命令分层与节点选择)
 is design only. Offline help on client `eaac1fd` still shows the global
 `--node` and the separate `storage --node` filter. This build rejects
-`--via` and has no `package` command group. Keep automation on the existing
-syntax until its client supports the new grammar.
+`--via` and has no `package` command group. The [migration decision](docs/design/TERMINAL.md#自动化与迁移)
+calls for a direct cutover. Update scripts together with the client. The
+new client will reject retired syntax with a migration hint before execution.
 
 The [minimal JSON error format](docs/design/TERMINAL.md#机器可读的命令错误)
 is also a design decision. Client `eaac1fd` still writes plain text to
