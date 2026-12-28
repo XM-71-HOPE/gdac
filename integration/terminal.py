@@ -190,9 +190,13 @@ start = "python -c 'import sys; assert sys.prefix != sys.base_prefix' && echo ve
             os.write(master, b":plan --live\r")
             expect(master, b"Simulation only. No jobs will run.")
             os.write(master, b":gdac node local\r")
-            expect(master, b"virtual-0")
-            os.write(master, b"\x1b[F")
             expect(master, b"Backfill       On")
+            # The two-column node report can fit entirely on this screen.
+            # Exercise End with a report guaranteed to require scrolling.
+            os.write(master, b":help\r")
+            expect(master, b"GDAC Dispatches All Compute")
+            os.write(master, b"\x1b[F")
+            expect(master, b"gdac help start")
             os.write(master, b"ho")
             expect(master, b"[1 Jobs")
             os.write(master, b"q")
@@ -282,8 +286,16 @@ start = "python -c 'import sys; assert sys.prefix != sys.base_prefix' && echo ve
         assert waiting["spec"]["name"] == "waiting" and waiting["state"] == "queued" and "node" not in waiting
         assert waiting["spec"]["description"] == "Run 17"
         assert "requires 32 GiB VRAM per GPU, largest GPU has 16 GiB" in waiting["reason"]
-        assert waiting["reason"] in terminal_output("job", "waiting")
-        assert waiting["reason"] in terminal_output("plan", "--live")
+        node_id, why = waiting["reason"].split(": ", 1)
+        assert node_id == "local"
+        expected = [node_id, *why.split()]
+        for query in (("jobs",), ("job", "waiting"), ("plan", "--live")):
+            rendered = terminal_output(*query)
+            assert "Reason" in rendered and any(
+                line.split()[-len(expected):] == expected
+                for line in rendered.splitlines()
+            ), rendered
+            assert waiting["reason"] in cli(*query)
         assert "Template note" in cli("template", "show", "waiting")
         assert "Run 17" in cli("job", "waiting")
         cli("describe", "waiting", "")

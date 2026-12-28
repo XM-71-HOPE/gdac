@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"regexp"
 	"strings"
 
 	"github.com/rivo/uniseg"
@@ -85,12 +86,96 @@ func (r *report) heading(title string) {
 	r.line(0, "1", title)
 }
 
+// Keep short acknowledgements on one line. Never clip an identifier or a path.
+func (r *report) receipt(title string, fields ...[2]string) {
+	line := r.style("1", safeText(title))
+	for _, p := range fields {
+		if p[1] == "" {
+			continue
+		}
+		code := ""
+		if p[0] == "State" {
+			code = stateInk(p[1])
+		}
+		line += r.style("2", "  ·  "+p[0]+" ") + r.style(code, safeText(p[1]))
+	}
+	if r.width > 0 && reportWidth(line) > r.width {
+		r.heading(title)
+		r.fields(fields...)
+		return
+	}
+	fmt.Fprintln(r, line)
+}
+
+var reportSGR = regexp.MustCompile("\x1b\\[[0-9;]*m")
+
+func reportWidth(line string) int {
+	return uniseg.StringWidth(reportSGR.ReplaceAllString(line, ""))
+}
+
+// Only put independent sections side by side when both fit in full.
+func (r *report) sections(left, right func(*report)) {
+	if r.width <= 0 {
+		left(r)
+		fmt.Fprintln(r)
+		right(r)
+		return
+	}
+	render := func(draw func(*report)) ([]string, int) {
+		var b strings.Builder
+		draw(&report{Writer: &b, width: r.width, color: r.color})
+		lines := strings.Split(strings.TrimSuffix(b.String(), "\n"), "\n")
+		width := 0
+		for _, line := range lines {
+			width = max(width, reportWidth(line))
+		}
+		return lines, width
+	}
+	a, aw := render(left)
+	b, bw := render(right)
+	const gap = 6
+	if aw+bw+gap > r.width {
+		fmt.Fprintln(r, strings.Join(a, "\n")+"\n\n"+strings.Join(b, "\n"))
+		return
+	}
+	for i := range max(len(a), len(b)) {
+		var line string
+		if i < len(a) {
+			line = a[i]
+		}
+		if i < len(b) && b[i] != "" {
+			line += strings.Repeat(" ", aw+gap-reportWidth(line)) + b[i]
+		}
+		fmt.Fprintln(r, line)
+	}
+}
+
 type reportRow struct {
 	cells []string
 	note  string
 }
 
 func row(values ...string) reportRow { return reportRow{cells: values} }
+
+// Keep the inventory contiguous. Use enough key columns to identify the
+// affected row (a replica, for example, needs both a package and a node).
+func (r *report) inventory(labels []string, rows []reportRow, keys int) {
+	r.table(labels, rows, true)
+	if r.width == 0 {
+		return
+	}
+	var notes []reportRow
+	for _, item := range rows {
+		if item.note != "" {
+			notes = append(notes, row(append(item.cells[:keys:keys], item.note)...))
+		}
+	}
+	if len(notes) != 0 {
+		fmt.Fprintln(r)
+		r.heading("Diagnostics")
+		r.table(append(labels[:keys:keys], "Reason"), notes, true)
+	}
+}
 
 func (r *report) fields(pairs ...[2]string) {
 	width := 0
@@ -135,6 +220,14 @@ func (r *report) table(labels []string, rows []reportRow, header bool) {
 		}
 		total += widths[i] + 2
 	}
+	// Long explanations wrap under their own column, leaving the job and
+	// node columns clear for the next entry.
+	last := len(labels) - 1
+	if r.width > 0 && total > r.width && (labels[last] == "Reason" || labels[last] == "Result") {
+		if available := r.width - total + widths[last]; available >= 16 {
+			total, widths[last] = r.width, available
+		}
+	}
 	if r.width > 0 && total > r.width {
 		for n, item := range rows {
 			if !header {
@@ -144,15 +237,16 @@ func (r *report) table(labels []string, rows []reportRow, header bool) {
 			if n > 0 {
 				fmt.Fprintln(r)
 			}
-			r.line(2, "1", item.cells[0])
+			first := 0
+			for first < last && widths[first] == 0 {
+				first++
+			}
+			r.line(2, "1", item.cells[first])
 			var fields [][2]string
-			for i := 1; i < len(labels); i++ {
+			for i := first + 1; i < len(labels); i++ {
 				fields = append(fields, [2]string{labels[i], item.cells[i]})
 			}
 			r.fields(fields...)
-			if item.note != "" {
-				r.line(4, "", item.note)
-			}
 		}
 		return
 	}
@@ -173,6 +267,14 @@ func (r *report) table(labels []string, rows []reportRow, header bool) {
 			} else if labels[i] == "State" || labels[i] == "Presence" || labels[i] == "Resources" {
 				code = stateInk(text)
 			}
+			if i == last && uniseg.StringWidth(text) > w {
+				parts := commandRows(text, w)
+				for j := range parts {
+					parts[j] = strings.TrimRight(parts[j], " ")
+				}
+				b.WriteString(strings.Join(parts, "\n"+strings.Repeat(" ", total-w)))
+				continue
+			}
 			gap := strings.Repeat(" ", max(0, w-uniseg.StringWidth(text)))
 			switch labels[i] {
 			case "GPUs", "RAM", "Host RAM", "VRAM", "VRAM/GPU", "Planned", "Load", "Priority", "Size", "Running", "Used", "Peak", "Used GiB", "Total GiB", "Plan peak GiB":
@@ -188,7 +290,8 @@ func (r *report) table(labels []string, rows []reportRow, header bool) {
 	}
 	for _, item := range rows {
 		printRow(item.cells, false)
-		if item.note != "" {
+		// Redirected tables retain their existing inline notes.
+		if r.width == 0 && item.note != "" {
 			r.line(4, "", item.note)
 		}
 	}

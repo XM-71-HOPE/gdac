@@ -220,6 +220,10 @@ func (o commonOptions) remote(ctx context.Context, args []string, in io.Reader, 
 		if o.json {
 			return printJSON(out, nodes[args[1]])
 		}
+		if v != nil {
+			v.receipt("Updated "+args[1], [2]string{"Access", string(nodes[args[1]].Access)})
+			return nil
+		}
 		fmt.Fprintf(out, "%s  %s\n", args[1], nodes[args[1]].Access)
 		return nil
 	case "network", "remove":
@@ -243,7 +247,12 @@ func (o commonOptions) remote(ctx context.Context, args []string, in io.Reader, 
 			return printJSON(out, nodes)
 		}
 		if v != nil {
-			v.network(nodes, mode)
+			if args[0] == "remove" {
+				v.receipt("Retirement requested for "+args[1], [2]string{"State", nodes[args[1]].Phase})
+				v.hint("local files are retained")
+			} else {
+				v.network(nodes, mode)
+			}
 			return nil
 		}
 		for _, id := range slices.Sorted(maps.Keys(nodes)) {
@@ -287,6 +296,10 @@ func (o commonOptions) remote(ctx context.Context, args []string, in io.Reader, 
 			}
 			if err := c.Fetch(ctx, j.Latest().Node, j.ID, args[2]); err != nil {
 				return err
+			}
+			if v != nil {
+				v.receipt("Fetched "+shortID(st.Jobs, j.ID), [2]string{"To", args[2]})
+				return nil
 			}
 			fmt.Fprintf(out, "Fetched %s to %s\n", j.ID, clean(args[2]))
 			return nil
@@ -374,7 +387,6 @@ func (o commonOptions) remote(ctx context.Context, args []string, in io.Reader, 
 			}
 			if v != nil && !o.json {
 				v.heading("Job check · " + spec.Name)
-				v.description(spec.Description)
 				if len(report) == 0 {
 					v.line(2, "", "No nodes reported.")
 				}
@@ -383,6 +395,7 @@ func (o commonOptions) remote(ctx context.Context, args []string, in io.Reader, 
 					checks = append(checks, row(id, report[id]))
 				}
 				v.table([]string{"Node", "Result"}, checks, true)
+				v.description(spec.Description)
 				v.hint("dry run only, no job submitted")
 				return nil
 			}

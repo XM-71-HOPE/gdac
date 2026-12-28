@@ -295,6 +295,11 @@ func leave(args []string, out io.Writer) error {
 	if err := api.Leave(context.Background(), *dir, n); err != nil {
 		return err
 	}
+	if v := terminalReport(out); v != nil {
+		v.receipt("Retirement requested for " + n.ID)
+		v.hint(`local files are retained, check "gdac network" on an authorized client`)
+		return nil
+	}
 	fmt.Fprintf(out, "Retirement requested for %s. Check gdac network on an authorized client. Local files are retained.\n", n.ID)
 	return nil
 }
@@ -346,6 +351,11 @@ func recoverClient(ctx context.Context, c *api.Client, o commonOptions, args []s
 	var nodes map[string]cluster.Participant
 	if err = c.Call(ctx, "", "/v1/recover", config.Recovery{Code: code, NextHash: config.Fingerprint([]byte(next))}, &nodes); err != nil {
 		return fmt.Errorf("recovery unconfirmed, keep both files until verified: %w", err)
+	}
+	if v := terminalReport(out); v != nil {
+		v.receipt("Admin access granted")
+		v.line(2, "33", "Previous code invalidated. Store the replacement separately.")
+		return nil
 	}
 	fmt.Fprintln(out, "Admin access granted. Previous code invalidated. Store the replacement separately.")
 	return nil

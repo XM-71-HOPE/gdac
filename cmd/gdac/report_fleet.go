@@ -87,7 +87,7 @@ func (r *report) overview(d *dashboard, mode reportMode, now int64) {
 		r.line(0, "", fmt.Sprintf("Scheduler on %s (term %d)", d.view.Leader, d.view.Term))
 	}
 	r.heading("Nodes  " + head)
-	if mode == fullReport && f.ready > 0 {
+	capacity := func(r *report) {
 		var rows []reportRow
 		for _, m := range []struct {
 			name  string
@@ -104,16 +104,23 @@ func (r *report) overview(d *dashboard, mode reportMode, now int64) {
 		}
 		r.table([]string{"Ready capacity", "Used GiB", "Total GiB", "Plan peak GiB"}, rows, true)
 	}
-	if mode == fullReport {
-		fmt.Fprintln(r)
+	jobs := func(r *report) {
+		openLabel := fmt.Sprintf("Open jobs (%d)", s.open.total())
+		recentLabel := fmt.Sprintf("Last 24h (%d)", s.closed.total())
+		width := max(len(openLabel), len(recentLabel))
+		r.totals(cell(openLabel, width), s.open)
+		r.totals(cell(recentLabel, width), s.closed)
+		if s.unknownTime > 0 {
+			r.line(2, "2", fmt.Sprintf("Excluded from 24h totals: %d with unknown closure time", s.unknownTime))
+		}
 	}
-	openLabel := fmt.Sprintf("Open jobs (%d)", s.open.total())
-	recentLabel := fmt.Sprintf("Last 24h (%d)", s.closed.total())
-	width := max(len(openLabel), len(recentLabel))
-	r.totals(cell(openLabel, width), s.open)
-	r.totals(cell(recentLabel, width), s.closed)
-	if s.unknownTime > 0 {
-		r.line(2, "2", fmt.Sprintf("Excluded from 24h totals: %d with unknown closure time", s.unknownTime))
+	if mode == fullReport && f.ready > 0 {
+		r.sections(capacity, jobs)
+	} else {
+		if mode == fullReport {
+			fmt.Fprintln(r)
+		}
+		jobs(r)
 	}
 	var alerts []string
 	for _, n := range f.nodes {
@@ -237,7 +244,7 @@ func (r *report) nodes(nodes []nodeRow, mode reportMode) {
 	if mode == statReport {
 		return
 	}
-	r.table([]string{"Node", "Role", "Presence", "Resources", "Leader", "GPUs", "VRAM", "Host RAM", "Running"}, rows, true)
+	r.inventory([]string{"Node", "Role", "Presence", "Resources", "Leader", "GPUs", "VRAM", "Host RAM", "Running"}, rows, 1)
 	if len(rows) == 0 {
 		r.line(2, "", "No matching nodes.")
 	} else {
@@ -277,13 +284,28 @@ func (d *dashboard) nodeDetail(id string) (nodeDetail, error) {
 }
 
 func (r *report) node(st api.Status, n nodeDetail) {
-	r.heading("Node " + n.ID)
-	var seen string
-	if n.LastSeenAt > 0 {
-		seen = time.UnixMilli(n.LastSeenAt).Format(time.RFC3339)
+	info := func(r *report) {
+		r.heading("Node " + n.ID)
+		var seen string
+		if n.LastSeenAt > 0 {
+			seen = time.UnixMilli(n.LastSeenAt).Format(time.RFC3339)
+		}
+		r.fields([2]string{"Role", n.Role}, [2]string{"Access", string(n.Access)}, [2]string{"Presence", n.Presence}, [2]string{"Readiness", n.Readiness}, [2]string{"Last seen", seen}, [2]string{"Leader", yes(n.Leader)}, [2]string{"Endpoint", n.Endpoint}, [2]string{"Reason", n.Reason})
 	}
-	r.fields([2]string{"Role", n.Role}, [2]string{"Access", string(n.Access)}, [2]string{"Presence", n.Presence}, [2]string{"Readiness", n.Readiness}, [2]string{"Last seen", seen}, [2]string{"Leader", yes(n.Leader)}, [2]string{"Endpoint", n.Endpoint}, [2]string{"Reason", n.Reason})
-	if n.Facts != nil && (n.State == "ready" || n.State == "unavailable") {
+	hasFacts := n.Facts != nil && (n.State == "ready" || n.State == "unavailable")
+	if r.width > 0 && hasFacts && n.Policy != nil {
+		r.sections(info, func(r *report) {
+			r.heading("Settings")
+			labels := strings.Join(n.Hardware.Labels, ", ")
+			if labels == "" {
+				labels = "none"
+			}
+			r.fields([2]string{"Sharing", onOff(n.Hardware.Concurrent)}, [2]string{"Backfill", onOff(n.Hardware.Backfill)}, [2]string{"Auto-transfer", onOff(!n.DeclineAuto)}, [2]string{"Labels", labels})
+		})
+	} else {
+		info(r)
+	}
+	if hasFacts {
 		h := n.Hardware
 		var sample, usedRAM, peakRAM string
 		if n.SampledAt > 0 {
@@ -311,22 +333,22 @@ func (r *report) node(st api.Status, n nodeDetail) {
 				load = usage(g)
 			}
 			item := row(fmt.Sprint(i), g.Name, g.Model, g.VRAM.String(), used, peak, load)
-			item.note = g.UUID
+			if r.width == 0 {
+				item.note = g.UUID
+			} else {
+				item.cells = append(item.cells, g.UUID)
+			}
 			rows = append(rows, item)
 		}
-		r.table([]string{"GPU", "Name", "Model", "VRAM", "Used", "Peak", "Load"}, rows, true)
-		if n.Policy != nil {
+		columns := []string{"GPU", "Name", "Model", "VRAM", "Used", "Peak", "Load"}
+		if r.width > 0 {
+			columns = append(columns, "UUID")
+		}
+		r.table(columns, rows, true)
+		if r.width == 0 && n.Policy != nil {
 			fmt.Fprintln(r)
 			r.heading("Settings")
-			labels := strings.Join(h.Labels, ", ")
-			if r.width == 0 {
-				fmt.Fprintf(r, "  Sharing %s  Backfill %s  Auto-transfer %s  Labels [%s]\n", onOff(h.Concurrent), onOff(h.Backfill), onOff(!n.DeclineAuto), safeText(labels))
-			} else {
-				if labels == "" {
-					labels = "none"
-				}
-				r.fields([2]string{"Sharing", onOff(h.Concurrent)}, [2]string{"Backfill", onOff(h.Backfill)}, [2]string{"Auto-transfer", onOff(!n.DeclineAuto)}, [2]string{"Labels", labels})
-			}
+			fmt.Fprintf(r, "  Sharing %s  Backfill %s  Auto-transfer %s  Labels [%s]\n", onOff(h.Concurrent), onOff(h.Backfill), onOff(!n.DeclineAuto), safeText(strings.Join(h.Labels, ", ")))
 		}
 	}
 	if len(n.Jobs) > 0 {

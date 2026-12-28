@@ -39,7 +39,7 @@ func (r *report) catalog(c control.Catalog) {
 	if len(replicas) == 0 {
 		r.line(2, "", "No matching replicas.")
 	}
-	r.table([]string{"Package", "Node", "Size", "Origin", "Flags"}, replicas, true)
+	r.inventory([]string{"Package", "Node", "Size", "Origin", "Flags"}, replicas, 2)
 	for _, id := range slices.Sorted(maps.Keys(c.Transfers)) {
 		t := c.Transfers[id]
 		state := "pending"
@@ -56,7 +56,7 @@ func (r *report) catalog(c control.Catalog) {
 	if len(transfers) > 0 {
 		fmt.Fprintln(r)
 		r.heading("Transfers")
-		r.table([]string{"Transfer", "Package", "From", "To", "State"}, transfers, true)
+		r.inventory([]string{"Transfer", "Package", "From", "To", "State"}, transfers, 1)
 	}
 }
 
@@ -90,17 +90,15 @@ func (r *report) storageResult(a api.StorageAction, value any) {
 		} else if result.Done {
 			r.line(0, "32", a.Ref+" is already available on "+a.Target)
 		} else {
-			r.heading("Transfer requested")
-			r.fields([2]string{"ID", result.ID}, [2]string{"Package", result.Ref}, [2]string{"From", result.Source}, [2]string{"To", result.Target})
+			r.receipt("Transfer requested", [2]string{"ID", result.ID}, [2]string{"Package", result.Ref}, [2]string{"From", result.Source}, [2]string{"To", result.Target})
 		}
 	case *control.Version:
 		verb := map[string]string{"import": "Imported", "link": "Linked", "unlink": "Unlinked"}[a.Kind]
-		r.heading(verb + " " + a.Ref)
-		r.fields([2]string{"Path", a.Path}, [2]string{"Size", domain.Bytes(result.Size).String()})
+		r.receipt(verb+" "+a.Ref, [2]string{"Size", domain.Bytes(result.Size).String()}, [2]string{"Path", a.Path})
 	case *control.Replica:
-		r.line(0, "", a.Ref+"  Pinned "+onOff(result.Pinned))
+		r.receipt("Updated "+a.Ref, [2]string{"Pinned", onOff(result.Pinned)})
 	case *bool:
 		name, _, _ := strings.Cut(a.Ref, "@")
-		r.line(0, "", name+"  Auto-transfer "+onOff(*result))
+		r.receipt("Updated "+name, [2]string{"Auto-transfer", onOff(*result)})
 	}
 }

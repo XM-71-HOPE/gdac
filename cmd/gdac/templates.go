@@ -167,6 +167,10 @@ func writeTemplate(home, value string, data, original []byte, out io.Writer) err
 		return err
 	}
 	name, _ := templateName(value)
+	if v := terminalReport(out); v != nil {
+		v.receipt("Saved " + name)
+		return nil
+	}
 	fmt.Fprintln(out, "Saved", name)
 	return nil
 }
@@ -204,6 +208,10 @@ func templateCommand(home string, args []string, json bool, out io.Writer, looku
 		case "remove":
 			if err := changeTemplate(home, name, nil, data); err != nil {
 				return err
+			}
+			if v := terminalReport(out); v != nil {
+				v.receipt("Removed " + name)
+				return nil
 			}
 			fmt.Fprintln(out, "Removed", name)
 			return nil

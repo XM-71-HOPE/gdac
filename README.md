@@ -104,6 +104,14 @@ For scripts that previously read the table from `gdac status -s`, use
 with the observed state, latest node and reason where available.
 `gdac --json nodes` returns a filtered array of node summaries.
 
+In the terminal, `gdac jobs` keeps rows together and lists reasons below
+the table under **Diagnostics**. Match the job ID to the row above. Use
+`gdac job JOB` to focus on one job, or `gdac plan --live` to compare
+candidate nodes. Long reasons wrap within their column when space allows.
+On wider screens, status, job and node reports put related sections side
+by side. An acknowledgement such as `Requested pause for train` can still
+show `State running` while the job is saving its checkpoint.
+
 Set `NO_COLOR=1` for plain text with the same layout. GDAC adds no colors to
 pipes, JSON, raw job logs or `template show` output.
 

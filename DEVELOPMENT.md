@@ -13,6 +13,24 @@ the release criteria. This page records what has actually been tested.
 | Package transfer, cleanup and isolated environments | T07 staging, T22 and T30 automatic transfers, T61 repair and T68 retention checks tested. Two-daemon TLS transfer, job input read, deduplication and protected cleanup exercised with a small local package. |
 | Terminal client and operations guide | English CLI and TUI, interactive selection, submission and controls. A separate pseudo-terminal smoke test reached a live daemon, switched views and verified terminal restoration on exit. |
 
+## CLI layout and acknowledgements
+
+See [terminal reports](docs/design/TERMINAL.md#文案与-cli-输出).
+Run `go test ./cmd/gdac -run 'TerminalWaits|TerminalReceipts|TerminalInventory|ReportWidths'`.
+The tests cover per-node wait reasons, ambiguous job prefixes, hooks with
+semicolons, replica identity, terminal escapes, CJK text, wrapping and
+compact action results. The redirected text and JSON paths keep the
+original reason for scripts.
+
+After `make build`, the offline `python3 integration/terminal.py` check
+passed against a local daemon. It checks a real job's waiting reason in
+both terminal and redirected output and exercises scrolling with the
+long help page. A separate local replay of all 48 top-level commands used
+one Compute, one Entry and one Worker over loopback. The two GPU budgets
+were simulated (16 and 8 GiB). The replay compared 14 views at 42, 72,
+104 and 134 columns, including CLI reports and two TUI startup screens.
+It used temporary accounts, dummy workloads and small test packages.
+
 ## Node presence and execution readiness
 
 See the [design](docs/design/DESIGN.md#节点在线与算力就绪) and

@@ -53,7 +53,7 @@ func (r *report) jobs(st api.Status, ids []string, mode reportMode) {
 	if mode != statReport && len(ids) > 0 {
 		label = listIDs(st.Jobs)
 	}
-	var rows []reportRow
+	var rows, issues []reportRow
 	for _, id := range ids {
 		j := st.Jobs[id]
 		node, state, why := jobLine(st, j)
@@ -71,7 +71,11 @@ func (r *report) jobs(st api.Status, ids []string, mode reportMode) {
 				p = ""
 			}
 			item.cells = append(item.cells, priority(j.Priority), p, closedTime(j, "2006-01-02 15:04"))
-			item.note = why
+			if r.width == 0 {
+				item.note = why
+			} else if why != "" {
+				issues = append(issues, waitRows(st.Plan, id, item.cells[0], why)...)
+			}
 		}
 		rows = append(rows, item)
 	}
@@ -90,7 +94,38 @@ func (r *report) jobs(st api.Status, ids []string, mode reportMode) {
 		return
 	}
 	r.table([]string{"Job", "Name", "State", "Node", "Priority", "Progress", "Closed"}, rows, true)
+	r.diagnostics("Diagnostics", issues)
 	r.hint(`use "gdac job <id>" for details`)
+}
+
+// The wire format is a single string, also used by older daemons. Split
+// only scheduler waits, and only before another known node's prefix.
+// Errors from hooks and preparation can contain arbitrary punctuation.
+func waitRows(plan scheduler.Plan, id, label, why string) []reportRow {
+	node, text, ok := strings.Cut(why, ": ")
+	if _, known := plan.Nodes[node]; !ok || !known || plan.Waiting[id] != why {
+		return []reportRow{row(label, "", why)}
+	}
+	var rows []reportRow
+	start, offset := 0, 0
+	for part := range strings.SplitSeq(text, "; ") {
+		next, _, prefix := strings.Cut(part, ": ")
+		if _, known := plan.Nodes[next]; offset > 0 && prefix && known && next > node {
+			rows = append(rows, row(label, node, text[start:offset-2]))
+			node, start = next, offset+len(next)+2
+		}
+		offset += len(part) + 2
+	}
+	return append(rows, row(label, node, text[start:]))
+}
+
+func (r *report) diagnostics(title string, rows []reportRow) {
+	if len(rows) == 0 {
+		return
+	}
+	fmt.Fprintln(r)
+	r.heading(title)
+	r.table([]string{"Job", "Node", "Reason"}, rows, true)
 }
 
 func (r *report) description(text string) {
@@ -118,13 +153,27 @@ func (r *report) job(st api.Status, j *control.Job) {
 	if p == "unknown" {
 		p = ""
 	}
-	r.heading("Job " + j.Spec.Name)
-	r.fields([2]string{"ID", j.ID}, [2]string{"State", state}, [2]string{"Closed", closedTime(j, "2006-01-02 15:04:05 MST")}, [2]string{"Reason", why},
-		[2]string{"Node", node}, [2]string{"Priority", priority(j.Priority)}, [2]string{"Attempts", fmt.Sprint(len(j.Attempts))}, [2]string{"Progress", p})
-	r.description(j.Spec.Description)
-	fmt.Fprintln(r)
-	r.heading("Requirements")
-	r.fields([2]string{"GPUs", fields.count}, [2]string{"VRAM/GPU", fields.vram}, [2]string{"Host RAM", fields.ram}, [2]string{"Access", jobAccess(j.Spec.Requires.GPU.Exclusive)}, [2]string{"Environment", fields.environment})
+	r.sections(func(r *report) {
+		r.heading("Job " + j.Spec.Name)
+		reason := why
+		if r.width > 0 {
+			reason = ""
+		}
+		r.fields([2]string{"ID", j.ID}, [2]string{"State", state}, [2]string{"Closed", closedTime(j, "2006-01-02 15:04:05 MST")}, [2]string{"Reason", reason},
+			[2]string{"Node", node}, [2]string{"Priority", priority(j.Priority)}, [2]string{"Attempts", fmt.Sprint(len(j.Attempts))}, [2]string{"Progress", p})
+		if r.width == 0 {
+			r.description(j.Spec.Description)
+		}
+	}, func(r *report) {
+		r.heading("Requirements")
+		r.fields([2]string{"GPUs", fields.count}, [2]string{"VRAM/GPU", fields.vram}, [2]string{"Host RAM", fields.ram}, [2]string{"Access", jobAccess(j.Spec.Requires.GPU.Exclusive)}, [2]string{"Environment", fields.environment})
+	})
+	if r.width > 0 {
+		if why != "" {
+			r.diagnostics("Diagnostics", waitRows(st.Plan, j.ID, "", why))
+		}
+		r.description(j.Spec.Description)
+	}
 	if j.Latest() != nil {
 		fmt.Fprintln(r)
 		r.hint(fmt.Sprintf(`use "gdac logs %s" for command output`, shortID(st.Jobs, j.ID)))
@@ -152,12 +201,12 @@ func (r *report) templates(home string, names []string, mode reportMode) {
 	for _, name := range names {
 		fields, err := readTemplateSummary(home, name)
 		if err != nil {
-			rows = append(rows, reportRow{[]string{name, "Invalid", "", "", "", "", ""}, err.Error()})
+			rows = append(rows, reportRow{cells: []string{name, "Invalid", "", "", "", "", ""}, note: err.Error()})
 			continue
 		}
 		rows = append(rows, row(name, fields.job, fields.count, fields.vram, fields.ram, fields.priority, fields.environment))
 	}
-	r.table([]string{"Template", "Job name", "GPUs", "VRAM/GPU", "Host RAM", "Priority", "Environment"}, rows, true)
+	r.inventory([]string{"Template", "Job name", "GPUs", "VRAM/GPU", "Host RAM", "Priority", "Environment"}, rows, 1)
 	r.hint(fmt.Sprintf(`use "gdac new %s" to edit a copy`, names[0]))
 }
 
@@ -201,8 +250,7 @@ func (r *report) action(a control.Action, j *control.Job) {
 	if a.Kind == "describe" && a.Description == "" {
 		verb = "Cleared description for"
 	}
-	r.heading(verb + " " + j.Spec.Name)
-	fields := [][2]string{{"ID", j.ID}, {"State", j.Status()}}
+	var fields [][2]string
 	if a.Priority != nil {
 		fields = append(fields, [2]string{"Priority", priority(j.Priority)})
 	}
@@ -212,7 +260,8 @@ func (r *report) action(a control.Action, j *control.Job) {
 	if a.CanPreempt != nil {
 		fields = append(fields, [2]string{"Can preempt", onOff(*a.CanPreempt)})
 	}
-	r.fields(fields...)
+	fields = append(fields, [2]string{"State", j.Status()})
+	r.receipt(verb+" "+j.Spec.Name, fields...)
 	if j.Intent == control.Cancel && j.Suspended() {
 		r.line(2, "33", "Cancellation requires resuming on the original device. The job is still open.")
 	}
@@ -238,12 +287,10 @@ func (r *report) plan(plan scheduler.Plan) {
 		}
 		r.line(2, "32", fmt.Sprintf("%s %s on %s [%s]", action, d.Job, d.Node, strings.Join(d.GPUs, ", ")))
 	}
-	if len(plan.Waiting) > 0 {
-		fmt.Fprintln(r)
-		r.heading("Waiting")
-		for _, id := range slices.Sorted(maps.Keys(plan.Waiting)) {
-			r.line(2, "", id+"  "+plan.Waiting[id])
-		}
+	for _, id := range slices.Sorted(maps.Keys(plan.Waiting)) {
+		// A snapshot can omit closed jobs and names. A short ID here might
+		// resolve to a different job on the live cluster.
+		r.diagnostics("Waiting · "+id, waitRows(plan, id, "", plan.Waiting[id]))
 	}
 	if len(plan.Nodes) > 0 {
 		fmt.Fprintln(r)
@@ -261,6 +308,6 @@ func (r *report) plan(plan scheduler.Plan) {
 			}
 			rows = append(rows, item)
 		}
-		r.table([]string{"Node", "Host RAM", "GPU commitments"}, rows, true)
+		r.inventory([]string{"Node", "Host RAM", "GPU commitments"}, rows, 1)
 	}
 }

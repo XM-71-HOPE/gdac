@@ -39,6 +39,11 @@ func service(args []string, out io.Writer) error {
 		if err := local.StopDaemon(*dir); err != nil {
 			return err
 		}
+		if v := terminalReport(out); v != nil {
+			v.receipt("Stopped gdacd")
+			v.hint("existing jobs were not cancelled")
+			return nil
+		}
 		fmt.Fprintln(out, "Stopped gdacd. Existing jobs were not cancelled.")
 		return nil
 	}

@@ -68,6 +68,12 @@ func (o commonOptions) run(ctx context.Context, args []string, in io.Reader, out
 		if err := config.RevokeNode(args[2], args[3]); err != nil {
 			return err
 		}
+		if v := terminalReport(out); v != nil {
+			v.receipt("Updated offline revocation lists for " + args[3])
+			v.line(2, "33", "Distribute revoked.der to nodes and clients, then restart daemons.")
+			v.hint("voter membership is unchanged")
+			return nil
+		}
 		fmt.Fprintln(out, "Updated offline revocation lists. Distribute revoked.der to nodes and clients, then restart daemons. Voter membership is unchanged.")
 		return nil
 	case "start", "stop":

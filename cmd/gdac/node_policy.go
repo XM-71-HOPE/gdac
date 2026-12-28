@@ -54,6 +54,25 @@ func nodePolicy(ctx context.Context, c *api.Client, o commonOptions, args []stri
 	if o.json {
 		return printJSON(out, saved)
 	}
+	if v := terminalReport(out); v != nil {
+		var setting [2]string
+		switch {
+		case e.Concurrent != nil && saved.Concurrent != nil:
+			setting = [2]string{"Sharing", onOff(*saved.Concurrent)}
+		case e.Backfill != nil && saved.Backfill != nil:
+			setting = [2]string{"Backfill", onOff(*saved.Backfill)}
+		case e.AcceptAutoTransfer != nil && saved.AcceptAutoTransfer != nil:
+			setting = [2]string{"Auto-transfer", onOff(*saved.AcceptAutoTransfer)}
+		case e.Labels != nil && saved.Labels != nil:
+			labels := strings.Join(*saved.Labels, ", ")
+			if labels == "" {
+				labels = "none"
+			}
+			setting = [2]string{"Labels", labels}
+		}
+		v.receipt("Saved settings for "+id, setting)
+		return nil
+	}
 	fmt.Fprintln(out, "Saved settings for", clean(id))
 	return nil
 }

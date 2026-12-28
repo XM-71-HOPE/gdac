@@ -174,3 +174,123 @@ func TestCommandHintForNodePath(t *testing.T) {
 		t.Fatal(words, err)
 	}
 }
+
+func TestTerminalWaitsByNode(t *testing.T) {
+	id := "abc12345000000000000000000000000"
+	other := "abc12345100000000000000000000000"
+	why := "desk: missing corpus; run transfer; rental: needs 32 GiB VRAM per GPU, largest GPU has 8 GiB"
+	st := api.Status{
+		Jobs: map[string]*control.Job{
+			id:    {ID: id, Spec: domain.Spec{Name: "bench"}},
+			other: {ID: other, Spec: domain.Spec{Name: "train"}},
+		},
+		Plan: scheduler.Plan{
+			Waiting: map[string]string{id: why},
+			Nodes:   map[string]scheduler.NodePlan{"desk": {}, "rental": {}},
+		},
+	}
+	ids := []string{id, other}
+	for _, w := range []int{32, 42, 72, 104, 134} {
+		for _, view := range []string{"jobs", "job", "plan"} {
+			var b bytes.Buffer
+			r := &report{Writer: &b, width: w, color: true}
+			switch view {
+			case "jobs":
+				r.jobs(st, ids, fullReport)
+			case "job":
+				r.job(st, st.Jobs[id])
+			case "plan":
+				r.plan(st.Plan)
+			}
+			body := ansiStyle.ReplaceAllString(b.String(), "")
+			if view == "jobs" {
+				list, diag, ok := strings.Cut(body, "Diagnostics")
+				if !ok || strings.Contains(list, "missing corpus") || !strings.Contains(list, "train") || !strings.Contains(diag, id[:9]) || strings.Contains(diag, other[:9]) {
+					t.Fatal(body)
+				}
+			} else if strings.Count(strings.Join(strings.Fields(body), ""), id) != 1 {
+				t.Fatal(body)
+			}
+			plain := strings.Join(strings.Fields(body), " ")
+			if !strings.Contains(plain, "missing corpus; run transfer") || !strings.Contains(plain, "needs 32 GiB VRAM per GPU, largest GPU has 8 GiB") {
+				t.Fatal(body)
+			}
+			for line := range strings.SplitSeq(body, "\n") {
+				if uniseg.StringWidth(line) > w || strings.Contains(line, "desk") && strings.Contains(line, "rental") {
+					t.Fatalf("width %d, %s: %q", w, view, line)
+				}
+			}
+		}
+	}
+	var b bytes.Buffer
+	(&report{Writer: &b}).jobs(st, ids, fullReport)
+	if !strings.Contains(b.String(), why) || strings.Contains(b.String(), "Diagnostics") {
+		t.Fatal(b.String())
+	}
+	b.Reset()
+	(&report{Writer: &b, width: 104}).jobs(st, ids, shortReport)
+	if strings.Contains(b.String(), "missing") || strings.Count(b.String(), "\n") != 2 {
+		t.Fatal(b.String())
+	}
+	st.Jobs[id].Problem = "desk: failed; rental: text from a hook"
+	b.Reset()
+	(&report{Writer: &b, width: 104}).job(st, st.Jobs[id])
+	if !strings.Contains(b.String(), st.Jobs[id].Problem) || strings.Contains(b.String(), "missing") {
+		t.Fatal(b.String())
+	}
+}
+
+func TestTerminalReceiptsAndSections(t *testing.T) {
+	st := reportFixture()
+	j := st.Jobs["8e66baf5"+strings.Repeat("0", 24)]
+	j.Result = ""
+	j.Latest().Main.Phase = control.Running
+	j.Spec.Name = "训练 🐈"
+	var b bytes.Buffer
+	r := &report{Writer: &b, width: 104, color: true}
+	r.action(control.Action{Kind: "pause"}, j)
+	if got := ansiStyle.ReplaceAllString(b.String(), ""); got != "Requested pause for 训练 🐈  ·  State running\n" {
+		t.Fatal(got)
+	}
+	b.Reset()
+	r.action(control.Action{Kind: "submit"}, j)
+	if strings.Count(b.String(), j.ID) != 1 || !strings.Contains(b.String(), "gdac job "+j.ID) {
+		t.Fatal(b.String())
+	}
+	b.Reset()
+	r.job(st, j)
+	wide := ansiStyle.ReplaceAllString(b.String(), "")
+	if !strings.Contains(strings.Split(wide, "\n")[0], "Requirements") {
+		t.Fatal(wide)
+	}
+	b.Reset()
+	r.color = false
+	r.job(st, j)
+	if wide != b.String() {
+		t.Fatal(b.String())
+	}
+	b.Reset()
+	r.width = 36
+	r.job(st, j)
+	r.receipt("Updated 测试", [2]string{"Labels", "one, two, three, four, five, six\x1b[31m"})
+	if !strings.Contains(b.String(), "\n\nRequirements\n") || strings.Contains(b.String(), "\x1b") {
+		t.Fatal(b.String())
+	}
+	for line := range strings.SplitSeq(b.String(), "\n") {
+		if uniseg.StringWidth(line) > r.width {
+			t.Fatal(line)
+		}
+	}
+}
+
+func TestTerminalInventoryKeepsReplicaIdentity(t *testing.T) {
+	rows := []reportRow{row("data@1.0.0", "desk"), row("data@1.0.0", "rental")}
+	rows[0].note = "manifest mismatch"
+	var b bytes.Buffer
+	r := &report{Writer: &b, width: 104}
+	r.inventory([]string{"Package", "Node"}, rows, 2)
+	list, diag, ok := strings.Cut(b.String(), "Diagnostics")
+	if !ok || strings.Contains(list, "mismatch") || !strings.Contains(list, "rental") || !strings.Contains(diag, "data@1.0.0  desk  manifest mismatch") {
+		t.Fatal(b.String())
+	}
+}
