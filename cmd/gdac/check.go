@@ -57,7 +57,7 @@ func checkVerdict(p control.PreflightReport) error {
 
 func (o commonOptions) check(ctx context.Context, c *api.Client, a control.Action, details bool, out io.Writer) error {
 	var p control.PreflightReport
-	if err := c.Call(ctx, o.node, api.CheckDetails, a, &p); err != nil {
+	if err := c.Call(ctx, o.via, api.CheckDetails, a, &p); err != nil {
 		return err
 	}
 	result := checkVerdict(p)

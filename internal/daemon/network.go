@@ -79,7 +79,7 @@ func (s *server) network(w http.ResponseWriter, r *http.Request) {
 						return
 					}
 				} else if err = issue.Machine.CheckEndpoints(n.Nodes); err != nil {
-					http.Error(w, err.Error(), 409)
+					writeAPIError(w, err, 409)
 					return
 				}
 				// Only an active voter co-located with its own deployment
@@ -106,7 +106,7 @@ func (s *server) network(w http.ResponseWriter, r *http.Request) {
 			var welcome *config.Welcome
 			welcome, err = redeem(n, claim, config.Fingerprint(r.TLS.PeerCertificates[0].Raw), s.signingRoot)
 			if errors.Is(err, errNoIssuer) {
-				http.Error(w, err.Error(), http.StatusServiceUnavailable)
+				writeAPIError(w, err, http.StatusServiceUnavailable)
 				return
 			}
 			if welcome != nil {
@@ -119,7 +119,7 @@ func (s *server) network(w http.ResponseWriter, r *http.Request) {
 			err = retire(st, n, remove)
 		}
 		if err != nil {
-			http.Error(w, err.Error(), 409)
+			writeAPIError(w, err, 409)
 			return
 		}
 		if err = s.session.UpdateNetwork(r.Context(), v); errors.Is(err, cluster.ErrConflict) {

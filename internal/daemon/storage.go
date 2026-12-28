@@ -10,7 +10,6 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"strings"
 	"time"
 
 	"gdac/internal/api"
@@ -122,6 +121,10 @@ func (s *server) storageAction(w http.ResponseWriter, r *http.Request) {
 	if !readJSON(w, r, &a) {
 		return
 	}
+	if a.Kind != "storage" && a.Kind != "transfer" && a.Target != "" && a.Target != s.cfg.ID {
+		http.Error(w, "storage target must match the serving node", 400)
+		return
+	}
 	ctx := r.Context()
 	if a.Kind != "storage" {
 		g, _ := ctx.Value(grantKey{}).(clientGrant)
@@ -142,24 +145,20 @@ func (s *server) storageAction(w http.ResponseWriter, r *http.Request) {
 	if a.Kind == "gc" {
 		rows, err := s.collect(ctx, a.Apply)
 		if err != nil {
-			http.Error(w, err.Error(), 409)
+			writeAPIError(w, err, 409)
 			return
 		}
 		respond(w, rows)
 		return
 	}
 	if a.Kind == "prune" {
-		if a.Target != "" && a.Target != s.cfg.ID {
-			http.Error(w, "prune target must match the serving node", 400)
-			return
-		}
 		if a.Apply && !a.Auto && a.Ref == "" {
 			http.Error(w, "explicit cleanup selection required", 400)
 			return
 		}
 		plan, err := s.prune(ctx, a)
 		if err != nil {
-			http.Error(w, err.Error(), 409)
+			writeAPIError(w, err, 409)
 			return
 		}
 		respond(w, plan)
@@ -179,31 +178,31 @@ func (s *server) storageAction(w http.ResponseWriter, r *http.Request) {
 		}
 		m, err := packages.Scan(a.Path)
 		if err != nil {
-			http.Error(w, err.Error(), 400)
+			writeAPIError(w, err, 400)
 			return
 		}
 		digest, size, err = m.Identify()
 		if err != nil {
-			http.Error(w, err.Error(), 400)
+			writeAPIError(w, err, 400)
 			return
 		}
 		reg = control.Replica{Origin: a.Kind, LastUsed: time.Now().Unix()}
 		if a.Kind == "import" {
 			if err := s.storage.Import(a.Path, m, digest); err != nil {
-				http.Error(w, err.Error(), 409)
+				writeAPIError(w, err, 409)
 				return
 			}
 		} else {
 			reg.Path = a.Path
 		}
 		if err := s.saveManifest(m, digest); err != nil {
-			http.Error(w, err.Error(), 500)
+			writeAPIError(w, err, 500)
 			return
 		}
 	case "verify":
 		st, _, err := s.state(ctx)
 		if err != nil {
-			http.Error(w, err.Error(), 503)
+			writeAPIError(w, err, 503)
 			return
 		}
 		checked = st.Catalog.Versions[a.Ref]
@@ -213,7 +212,7 @@ func (s *server) storageAction(w http.ResponseWriter, r *http.Request) {
 		}
 		dir, err := s.replicaPath(checked)
 		if err != nil {
-			http.Error(w, err.Error(), 409)
+			writeAPIError(w, err, 409)
 			return
 		}
 		if err := packages.Verify(dir, checked.Digest); err != nil {
@@ -222,7 +221,7 @@ func (s *server) storageAction(w http.ResponseWriter, r *http.Request) {
 	case "storage":
 		st, view, err := s.state(ctx)
 		if err != nil {
-			http.Error(w, err.Error(), 503)
+			writeAPIError(w, err, 503)
 			return
 		}
 		if a.Target != "" || a.Ref != "" || a.Auto || a.UnusedSeconds != 0 {
@@ -316,7 +315,7 @@ func (s *server) storageAction(w http.ResponseWriter, r *http.Request) {
 		return nil
 	})
 	if err != nil {
-		http.Error(w, err.Error(), 409)
+		writeAPIError(w, err, 409)
 		return
 	}
 	respond(w, reply)
@@ -383,7 +382,7 @@ func (s *server) prune(ctx context.Context, a api.StorageAction) ([]api.Cleanup,
 			if err != nil {
 				return plan, err
 			}
-			if !strings.HasPrefix(row.Reason, "removed") {
+			if row.Reason != api.RemovedReplica {
 				row.Bytes = 0
 			}
 		}

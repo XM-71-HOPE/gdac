@@ -175,10 +175,7 @@ func writeTemplate(home, value string, data, original []byte, out io.Writer) err
 	return nil
 }
 
-func templateCommand(home string, args []string, json bool, out io.Writer, lookup jobLookup) error {
-	if len(args) == 1 || len(args) == 2 && args[1] == "list" {
-		return listTemplates(home, json, out)
-	}
+func templateCommand(home string, args []string, out io.Writer, lookup jobLookup) error {
 	if len(args) == 4 && args[1] == "save" {
 		j, err := lookup(args[2])
 		if err != nil {
@@ -190,7 +187,7 @@ func templateCommand(home string, args []string, json bool, out io.Writer, looku
 		}
 		return writeTemplate(home, args[3], data, nil, out)
 	}
-	if len(args) == 3 && (args[1] == "show" || args[1] == "remove") || len(args) == 4 && args[1] == "copy" {
+	if len(args) == 3 && (args[1] == "show" || args[1] == "rm") || len(args) == 4 && args[1] == "copy" {
 		name, err := templateName(args[2])
 		if err != nil {
 			return err
@@ -205,7 +202,7 @@ func templateCommand(home string, args []string, json bool, out io.Writer, looku
 			return err
 		case "copy":
 			return writeTemplate(home, args[3], data, nil, out)
-		case "remove":
+		case "rm":
 			if err := changeTemplate(home, name, nil, data); err != nil {
 				return err
 			}
@@ -217,5 +214,5 @@ func templateCommand(home string, args []string, json bool, out io.Writer, looku
 			return nil
 		}
 	}
-	return errors.New("usage: gdac template [list | new|edit|show|remove NAME | copy SOURCE NAME | save JOB NAME]")
+	return errors.New("usage: gdac template [list | new|edit|show|rm NAME | copy SOURCE NAME | save JOB NAME]")
 }

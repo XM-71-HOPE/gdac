@@ -12,64 +12,114 @@ import (
 
 	"gdac/internal/api"
 	"gdac/internal/control"
+	"gdac/internal/diagnostic"
+	"gdac/internal/identity"
+	"gdac/internal/packages"
 )
 
-func storage(ctx context.Context, c *api.Client, node string, args []string, out io.Writer, asJSON bool) error {
+// A catalog filter is independent of the HTTP peer. Mutations of local
+// files run only on their target and never fail over to another machine.
+func parseStorage(args []string) (api.StorageAction, error) {
 	a := api.StorageAction{Kind: args[0]}
-	args = args[1:]
+	err := storageArgs(&a, args[1:])
+	if err == nil && a.Target != "" && !identity.ValidName(a.Target) {
+		err = errors.New("invalid target node")
+	}
+	if err == nil && a.Ref != "" {
+		_, _, err = packages.ParseRef(a.Ref)
+	}
+	return a, err
+}
+
+func storageArgs(a *api.StorageAction, args []string) error {
+	var operands []string
+	target := oneOption(&a.Target)
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
+		if arg == "--node" || strings.HasPrefix(arg, "--node=") {
+			switch a.Kind {
+			case "gc", "transfer", "allow-auto":
+				return fmt.Errorf("%s does not take --node", publicName(a.Kind))
+			}
+			val, inline := strings.CutPrefix(arg, "--node=")
+			if !inline {
+				i++
+				if i == len(args) {
+					return errors.New("missing --node value")
+				}
+				val = args[i]
+			}
+			if err := target(val); err != nil {
+				return fmt.Errorf("--node: %w", err)
+			}
+		} else {
+			operands = append(operands, arg)
+		}
+	}
+	args = operands
 	switch a.Kind {
 	case "gc":
-		if len(args) > 1 || len(args) == 1 && args[0] != "--apply" && args[0] != "--dry-run" {
-			return errors.New("usage: gdac [--node NODE] gc [--apply]")
+		if len(args) < 1 || len(args) > 2 || len(args) == 2 && args[1] != "--apply" && args[1] != "--dry-run" {
+			return errors.New("usage: gdac node gc NODE [--dry-run | --apply]")
 		}
-		a.Apply = len(args) == 1 && args[0] == "--apply"
+		a.Target = args[0]
+		a.Apply = len(args) == 2 && args[1] == "--apply"
+		if !identity.ValidName(a.Target) {
+			return errors.New("invalid target node")
+		}
 	case "link", "import":
-		if len(args) != 2 {
-			return fmt.Errorf("usage: gdac %s /node/path NAME@VERSION", a.Kind)
+		if len(args) != 2 || !strings.HasPrefix(args[0], "/") || args[1] == "" {
+			return fmt.Errorf("usage: gdac package %s /node/path NAME@VERSION [--node NODE]", a.Kind)
 		}
 		a.Path, a.Ref = args[0], args[1]
 	case "transfer":
-		if len(args) != 3 || args[1] != "--to" {
-			return errors.New("usage: gdac transfer NAME@VERSION --to NODE")
+		if len(args) != 3 || args[0] == "" || args[1] != "--to" || args[2] == "" {
+			return errors.New("usage: gdac package transfer NAME@VERSION --to NODE")
 		}
 		a.Ref, a.Target = args[0], args[2]
-	case "verify", "unlink":
-		if len(args) != 1 {
-			return errors.New("expected NAME@VERSION")
+	case "verify", "unlink", "inspect", "rm", "pin", "unpin":
+		if len(args) != 1 || args[0] == "" {
+			return fmt.Errorf("expected NAME@VERSION. See gdac help package %s", a.Kind)
 		}
 		a.Ref = args[0]
-	case "pin", "allow-auto":
-		if len(args) != 2 {
+		switch a.Kind {
+		case "inspect":
+			a.Kind = "storage"
+		case "rm":
+			if a.Target == "" {
+				return errors.New("usage: gdac package rm NAME@VERSION --node NODE")
+			}
+			a.Kind = "prune"
+			a.Apply = true
+		case "pin", "unpin":
+			a.Enabled = a.Kind == "pin"
+			a.Kind = "pin"
+		}
+	case "allow-auto":
+		if len(args) != 2 || args[0] == "" || args[1] != "true" && args[1] != "false" {
 			return errors.New("expected NAME@VERSION true|false")
 		}
-		enabled, err := strconv.ParseBool(args[1])
-		if err != nil {
-			return err
-		}
-		a.Ref, a.Enabled = args[0], enabled
+		a.Ref, a.Enabled = args[0], args[1] == "true"
 	case "storage", "prune":
 		var mode string
-		target := oneOption(&a.Target)
+
 		for i := 0; i < len(args); i++ {
 			switch args[i] {
 			case "--auto":
 				a.Auto = true
 			case "--dry-run", "--apply":
+				if a.Kind != "prune" {
+					return errors.New("--dry-run and --apply are for package prune or node gc")
+				}
 				if mode != "" && mode != args[i] {
 					return errors.New("choose either --dry-run or --apply")
 				}
 				mode = args[i]
 				a.Apply = mode == "--apply"
-			case "--node", "--unused-for":
+			case "--unused-for":
 				i++
 				if i == len(args) {
 					return errors.New("missing option value")
-				}
-				if args[i-1] == "--node" {
-					if err := target(args[i]); err != nil {
-						return fmt.Errorf("--node: %w", err)
-					}
-					continue
 				}
 				input := args[i]
 				if d, ok := strings.CutSuffix(input, "d"); ok {
@@ -85,7 +135,7 @@ func storage(ctx context.Context, c *api.Client, node string, args []string, out
 				}
 				a.UnusedSeconds = int64(math.Ceil(d.Seconds()))
 			default:
-				if strings.HasPrefix(args[i], "-") || a.Ref != "" {
+				if args[i] == "" || strings.HasPrefix(args[i], "-") || a.Ref != "" {
 					return fmt.Errorf("unexpected argument %q", args[i])
 				}
 				a.Ref = args[i]
@@ -95,21 +145,53 @@ func storage(ctx context.Context, c *api.Client, node string, args []string, out
 			return errors.New("select --auto or one package before applying cleanup")
 		}
 	}
-	if a.Kind == "storage" {
-		if a.Apply {
-			return errors.New("--apply is for prune and gc")
+	if a.Kind == "prune" && a.Auto && a.Ref != "" {
+		return errors.New("choose either --auto or one package")
+	}
+	return nil
+}
+
+func (o commonOptions) storage(ctx context.Context, args []string, out io.Writer) error {
+	node, asJSON := o.via, o.json
+	a, err := parseStorage(args)
+	if err != nil {
+		return err
+	}
+	local := a.Kind != "storage" && a.Kind != "transfer" && a.Kind != "allow-auto"
+	if local && a.Target != "" && node != "" && a.Target != node {
+		return diagnostic.Errorf("target_mismatch", "%s target must match the API endpoint. Omit --via or choose the same voter", publicName(args[0]))
+	}
+	c, err := api.Open(o.dir)
+	if err != nil {
+		return diagnostic.Wrap("client_not_configured", err)
+	}
+	if local {
+		if a.Target == "" {
+			a.Target = c.DefaultEndpoint()
 		}
-	} else if a.Kind == "prune" {
-		// Cleanup acts on the serving node, never on a remote catalog row.
-		if a.Target != "" {
-			if node != "" && node != a.Target {
-				return errors.New("prune target must match the API endpoint")
-			}
-			node = a.Target
+		if a.Target == "" || node != "" && node != a.Target {
+			return diagnostic.Errorf("target_mismatch", "%s target must match the API endpoint. Select the target with --node or omit --via", publicName(args[0]))
 		}
-		a.Target = node
+		node = a.Target
 	}
 	v := terminalReport(out)
+	if args[0] == "rm" {
+		var rows []api.Cleanup
+		if err := c.Call(ctx, node, "/v1/storage", a, &rows); err != nil {
+			return err
+		}
+		if len(rows) == 0 {
+			return diagnostic.Errorf("not_found", "no replica of %s on %s", a.Ref, a.Target)
+		}
+		if rows[0].Reason != api.RemovedReplica {
+			return diagnostic.Errorf("replica_protected", "cannot remove %s on %s: %s", a.Ref, a.Target, rows[0].Reason)
+		}
+		if v != nil && !asJSON {
+			v.storageResult(a, &rows)
+			return nil
+		}
+		return printJSON(out, rows)
+	}
 	if a.Kind == "verify" {
 		// A successful request records the result even for a bad replica.
 		// Keep that JSON on stdout so scripts can inspect the failure.
@@ -123,7 +205,7 @@ func storage(ctx context.Context, c *api.Client, node string, args []string, out
 			}
 		}
 		if replica.Invalid != "" {
-			return fmt.Errorf("Verification failed for %s · %s", clean(a.Ref), clean(replica.Invalid))
+			return diagnostic.Errorf("replica_invalid", "Verification failed for %s · %s", clean(a.Ref), clean(replica.Invalid))
 		}
 		if v != nil && !asJSON {
 			v.line(0, "32", "Verified "+a.Ref)

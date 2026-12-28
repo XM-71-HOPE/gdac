@@ -324,7 +324,7 @@ func reportOptions(args []string, json bool) ([]string, reportMode, error) {
 		return args, mode, nil
 	}
 	if len(args) != 2 || json {
-		return nil, mode, fmt.Errorf("usage: gdac %s [--short | --shortstat]", args[0])
+		return nil, mode, fmt.Errorf("usage: gdac %s [--short | --shortstat]", publicName(args[0]))
 	}
 	return args[:1], mode, nil
 }

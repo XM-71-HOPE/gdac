@@ -113,13 +113,13 @@ func TestSummaryOptionsAndTemplates(t *testing.T) {
 	if err := changeTemplate(home, "train", data, nil); err != nil {
 		t.Fatal(err)
 	}
-	for line, want := range map[string]string{"templates": "@train\n", "templates -s": "@train\n", "templates --short": "@train\n", "templates --shortstat": "1 template\n"} {
+	for line, want := range map[string]string{"template list": "@train\n", "template list -s": "@train\n", "template list --short": "@train\n", "template list --shortstat": "1 template\n"} {
 		var pipe bytes.Buffer
 		if err := run(strings.Fields(line), nil, &pipe); err != nil || pipe.String() != want {
 			t.Error(line, err, pipe.String())
 		}
 	}
-	for _, line := range []string{"templates", "template list", "--json templates", "--json plan ../../examples/recovery.json"} {
+	for _, line := range []string{"template list", "--json template list", "--json plan ../../examples/recovery.json"} {
 		var b bytes.Buffer
 		if err := run(strings.Fields(line), nil, &report{Writer: &b, width: 120, color: true}); err != nil {
 			t.Fatal(line, err)
@@ -132,7 +132,7 @@ func TestSummaryOptionsAndTemplates(t *testing.T) {
 			t.Fatal(b.String())
 		}
 	}
-	for _, line := range []string{"templates --short --shortstat", "status --short JOB", "--json network --shortstat"} {
+	for _, line := range []string{"template list --short --shortstat", "status --short JOB", "--json network list --shortstat"} {
 		var b bytes.Buffer
 		if err := run(strings.Fields(line), nil, &b); err == nil || !strings.Contains(err.Error(), "usage:") {
 			t.Fatal(line, err)

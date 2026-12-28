@@ -21,6 +21,11 @@ const RelayReady = "HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n"
 // Never send node-local operations to an arbitrary relay destination.
 func (c *Client) relay(ctx context.Context, entry, endpoint, path string, in, out any) error {
 	switch path {
+	case "/v1/storage":
+		a, ok := in.(StorageAction)
+		if !ok || a.Kind != "storage" {
+			return errors.New("select a voting endpoint for this operation")
+		}
 	case "/v1/status", "/v1/network", "/v1/snapshot", "/v1/check", CheckDetails, "/v1/actions", "/v1/remove", "/v1/access", "/v1/invite":
 	default:
 		return errors.New("select a voting endpoint for this operation")

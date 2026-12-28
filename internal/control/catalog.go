@@ -7,6 +7,7 @@ import (
 	"slices"
 	"time"
 
+	"gdac/internal/diagnostic"
 	"gdac/internal/domain"
 	"gdac/internal/packages"
 	"gdac/internal/scheduler"
@@ -72,7 +73,7 @@ func (c *Catalog) Register(node, ref, digest string, size int64, r Replica) erro
 		c.Versions[ref] = v
 	}
 	if v.Digest != digest || v.Size != size {
-		return fmt.Errorf("%s was already published with a different manifest", ref)
+		return diagnostic.Errorf("version_conflict", "%s was already published with a different manifest", ref)
 	}
 	if prev, ok := v.Replicas[node]; ok {
 		if prev.Invalid == "" && prev.Origin != "link" && prev.Origin != "auto" {
@@ -195,7 +196,7 @@ func (c *Catalog) Request(ref, node, job string, f Fleet) (*Transfer, error) {
 	}
 	src := c.source(ref, node, f)
 	if src == "" {
-		return nil, fmt.Errorf("no verified online source for %s", ref)
+		return nil, diagnostic.Errorf("no_transfer_source", "no verified online source for %s", ref)
 	}
 	if c.Transfers == nil {
 		c.Transfers = map[string]*Transfer{}

@@ -44,7 +44,7 @@ type inviteOptions struct {
 
 func (opts *inviteOptions) parse(args []string, out io.Writer) error {
 	f := flag.NewFlagSet("invite", flag.ContinueOnError)
-	f.SetOutput(out)
+	f.SetOutput(io.Discard)
 	f.StringVar(&opts.root, "dir", "", "deployment root containing client credentials")
 	m := &opts.Machine
 	f.StringVar(&m.ID, "id", "", "new node ID")
@@ -61,7 +61,7 @@ func (opts *inviteOptions) parse(args []string, out io.Writer) error {
 		return err
 	}
 	if f.NArg() != 0 {
-		return errors.New("usage: gdac invite [--dir ROOT] --id NODE [--role ROLE] [--out NEW_FILE]")
+		return errors.New("usage: gdac network invite [--dir ROOT] --id NODE [--role ROLE] [--out NEW_FILE]")
 	}
 	if m.EntryOnly && *role != "" {
 		return errors.New("choose either --role or --entry-only")
@@ -122,7 +122,7 @@ func (o commonOptions) invite(ctx context.Context, args []string, in io.Reader, 
 	if err != nil {
 		return err
 	}
-	ticket, err := issueToFile(ctx, c, o.node, clientDir, opts.dest, opts.InviteRequest)
+	ticket, err := issueToFile(ctx, c, o.via, clientDir, opts.dest, opts.InviteRequest)
 	if err != nil {
 		return err
 	}
@@ -145,14 +145,14 @@ func initJoin(dir, host string) error {
 
 func join(args []string, out io.Writer) error {
 	f := flag.NewFlagSet("join", flag.ContinueOnError)
-	f.SetOutput(out)
+	f.SetOutput(io.Discard)
 	root := f.String("dir", config.Root(), "new or join-ready local root")
 	host := f.String("my-host", "", "hostname or IP address other nodes use to reach this node")
 	hint := f.String("try-connect", "", "try this host before the addresses in the invitation")
 	if err := f.Parse(args); err != nil {
 		return err
 	}
-	const usage = "usage: gdac join [--dir ROOT] INVITATION [--my-host HOST] [--try-connect HOST]"
+	const usage = "usage: gdac network join [--dir ROOT] INVITATION [--my-host HOST] [--try-connect HOST]"
 	if f.NArg() == 0 {
 		return errors.New(usage)
 	}
@@ -273,13 +273,13 @@ func join(args []string, out io.Writer) error {
 // host requires an Admin's separate remove request.
 func leave(args []string, out io.Writer) error {
 	f := flag.NewFlagSet("leave", flag.ContinueOnError)
-	f.SetOutput(out)
+	f.SetOutput(io.Discard)
 	dir := f.String("dir", "", "local node directory")
 	if err := f.Parse(args); err != nil {
 		return err
 	}
 	if f.NArg() != 0 {
-		return errors.New("usage: gdac leave [--dir NODE_DIR]")
+		return errors.New("usage: gdac network leave [--dir NODE_DIR]")
 	}
 	if *dir == "" {
 		d, err := config.NodeDir()
@@ -297,10 +297,10 @@ func leave(args []string, out io.Writer) error {
 	}
 	if v := terminalReport(out); v != nil {
 		v.receipt("Retirement requested for " + n.ID)
-		v.hint(`local files are retained, check "gdac network" on an authorized client`)
+		v.hint(`local files are retained, check "gdac network list" on an authorized client`)
 		return nil
 	}
-	fmt.Fprintf(out, "Retirement requested for %s. Check gdac network on an authorized client. Local files are retained.\n", n.ID)
+	fmt.Fprintf(out, "Retirement requested for %s. Check gdac network list on an authorized client. Local files are retained.\n", n.ID)
 	return nil
 }
 
@@ -311,8 +311,8 @@ func recoverClient(ctx context.Context, c *api.Client, o commonOptions, args []s
 	f.SetOutput(io.Discard)
 	from := f.String("file", "", "current recovery file")
 	to := f.String("out", "", "new recovery file")
-	if f.Parse(args) != nil || f.NArg() != 0 || *to == "" || o.fromTUI || o.node != "" {
-		return errors.New("usage: gdac recover --out NEW_FILE [--file CODE_FILE] from a terminal")
+	if f.Parse(args) != nil || f.NArg() != 0 || *to == "" || o.fromTUI || o.via != "" {
+		return errors.New("usage: gdac network recover --out NEW_FILE [--file CODE_FILE] from a terminal")
 	}
 	if *from != "" {
 		file, err := os.Open(*from)

@@ -20,7 +20,7 @@ func TestDeviceAccessT71T72(t *testing.T) {
 	r := newRig(t, 1)
 	dir := r.dir + "/book"
 	ps := ports(t, 2)
-	invite := []string{"invite", "--id", "book", "--host", "127.0.0.1", "--port", fmt.Sprint(ps[0]), "--out", dir + ".invite"}
+	invite := []string{"network", "invite", "--id", "book", "--host", "127.0.0.1", "--port", fmt.Sprint(ps[0]), "--out", dir + ".invite"}
 	if msg := r.reject(append(invite, "--role", "compute")...); !strings.Contains(msg, "--trust-voter") {
 		t.Fatal(msg)
 	}
@@ -28,7 +28,7 @@ func TestDeviceAccessT71T72(t *testing.T) {
 		t.Fatal("created file without confirmation")
 	}
 	r.cli(invite...)
-	r.cli("join", "--dir", dir, dir+".invite")
+	r.cli("network", "join", "--dir", dir, dir+".invite")
 	var n config.Node
 	if err := local.Read(dir+"/nodes/book/config.json", &n); err != nil {
 		t.Fatal(err)
@@ -52,7 +52,7 @@ func TestDeviceAccessT71T72(t *testing.T) {
 		}
 	}
 	denied("", "/v1/status", nil)
-	r.cli("access", "book", "viewer")
+	r.cli("network", "access", "book", "viewer")
 	for _, via := range []string{"", "book"} {
 		var st api.Status
 		if err := c.Call(ctx, via, "/v1/status", nil, &st); err != nil || st.Leader != "n0" || st.Access != cluster.Viewer {
@@ -70,25 +70,30 @@ func TestDeviceAccessT71T72(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	view := []string{"--dir", dir + "/client", "--node", "book"}
+	view := []string{"--dir", dir + "/client", "--via", "book"}
 	unreachable()
-	if msg := r.reject(append(view, "node", "n0", "sharing", "off")...); !strings.Contains(msg, "403") {
+	if msg := r.reject(append(view, "node", "sharing", "n0", "off")...); !strings.Contains(msg, "403") {
 		t.Fatal("lost voting-side access check", msg)
 	}
 	unreachable()
-	if msg := r.cli(append(view, "node", "book")...); !strings.Contains(msg, "Access") || !strings.Contains(msg, "viewer") {
+	if msg := r.cli(append(view, "node", "inspect", "book")...); !strings.Contains(msg, "Access") || !strings.Contains(msg, "viewer") {
 		t.Fatal(msg)
 	}
 	unreachable()
-	if msg := r.cli("--json", "--dir", dir+"/client", "--node", "book", "node", "book"); !strings.Contains(msg, `"access": "viewer"`) {
+	if msg := r.cli("--json", "--dir", dir+"/client", "--via", "book", "node", "inspect", "book"); !strings.Contains(msg, `"access": "viewer"`) {
 		t.Fatal(msg)
 	}
 	unreachable()
-	if msg := r.cli(append(view, "network")...); !strings.Contains(msg, "book  entry  active  viewer") {
+	if msg := r.cli(append(view, "network", "list")...); !strings.Contains(msg, "book  entry  active  viewer") {
 		t.Fatal(msg)
 	}
 	unreachable()
-	if msg := r.reject(append(view, "access", "book", "operator")...); !strings.Contains(msg, "403") {
+	viaEntry := r.cli(append(view, "--json", "package", "list", "--node", "n0")...)
+	if direct := r.cli("--json", "--via", "n0", "package", "list", "--node", "n0"); direct != viaEntry {
+		t.Fatal("catalog changed with endpoint", direct, viaEntry)
+	}
+	unreachable()
+	if msg := r.reject(append(view, "network", "access", "book", "operator")...); !strings.Contains(msg, "403") {
 		t.Fatal(msg)
 	}
 	if err := local.Write(dir+"/client/endpoints.json", map[string]string{}); err != nil {
@@ -110,20 +115,20 @@ func TestDeviceAccessT71T72(t *testing.T) {
 			t.Fatalf("wrong credential at %s: %v", path, err)
 		}
 	}
-	r.cli("access", "book", "operator")
+	r.cli("network", "access", "book", "operator")
 	denied("", "/v1/access", config.ChangeAccess{Node: "book", Access: cluster.Admin})
 	denied("", "/v1/invite", config.InviteRequest{})
 	denied("", "/v1/remove", "n0")
-	r.reject("--dir", dir+"/client", "invite", "--id", "unapproved", "--host", "127.0.0.1", "--port", fmt.Sprint(ps[1]), "--out", r.dir+"/unapproved.invite")
-	if got := r.reject("transfer", "dataset@1.0.0", "--to", "book"); !strings.Contains(got, "entry nodes cannot receive") {
+	r.reject("--dir", dir+"/client", "network", "invite", "--id", "unapproved", "--host", "127.0.0.1", "--port", fmt.Sprint(ps[1]), "--out", r.dir+"/unapproved.invite")
+	if got := r.reject("package", "transfer", "dataset@1.0.0", "--to", "book"); !strings.Contains(got, "entry nodes cannot receive") {
 		t.Fatal(got)
 	}
 	file := r.file("job.toml", "name='training'\n[requires]\nram='1GiB'\n[requires.gpu]\nvram='1GiB'\n[commands]\nstart='echo ok'\n")
-	id := strings.Fields(r.cli("--dir", dir+"/client", "--node", "book", "submit", file))[0]
+	id := strings.Fields(r.cli("--dir", dir+"/client", "--via", "book", "submit", file))[0]
 	r.wait("n0", func(st api.Status) bool { return st.Jobs[id] != nil && st.Jobs[id].Result == control.Succeeded })
-	r.cli("access", "book", "admin")
-	r.cli("--dir", dir+"/client", "invite", "--id", "pending", "--host", "127.0.0.1", "--port", fmt.Sprint(ps[1]), "--out", r.dir+"/pending.invite")
-	r.cli("access", "book", "viewer")
+	r.cli("network", "access", "book", "admin")
+	r.cli("--dir", dir+"/client", "network", "invite", "--id", "pending", "--host", "127.0.0.1", "--port", fmt.Sprint(ps[1]), "--out", r.dir+"/pending.invite")
+	r.cli("network", "access", "book", "viewer")
 	var viewer api.Status
 	if err := c.Call(ctx, "", "/v1/status", nil, &viewer); err != nil || viewer.Jobs[id] == nil || viewer.Jobs[id].Spec.Commands.Start != "[redacted]" {
 		t.Fatal("viewer received job command or lost visibility", err)
@@ -136,10 +141,10 @@ func TestDeviceAccessT71T72(t *testing.T) {
 	}
 	denied("", "/v1/actions", control.Action{Kind: "cancel", Job: id})
 	denied("", "/v1/access", config.ChangeAccess{Node: "book", Access: cluster.Admin})
-	r.reject("join", "--dir", r.dir+"/pending", r.dir+"/pending.invite")
-	r.cli("access", "book", "none")
+	r.reject("network", "join", "--dir", r.dir+"/pending", r.dir+"/pending.invite")
+	r.cli("network", "access", "book", "none")
 	denied("", "/v1/status", nil)
-	r.cli("remove", "book")
+	r.cli("network", "remove", "book")
 	denied("", "/v1/recover", config.Recovery{})
 }
 
@@ -183,19 +188,19 @@ func TestRecoveryRotationT73(t *testing.T) {
 	r.stop("n0")
 	r.start("n0")
 	r.wait("n0", func(s api.Status) bool { return s.Leader == "n0" })
-	if got := r.cli("--dir", r.dir+"/"+a.id+"/client", "network"); !strings.Contains(got, "n0  compute  active  admin") {
+	if got := r.cli("--dir", r.dir+"/"+a.id+"/client", "network", "list"); !strings.Contains(got, "n0  compute  active  admin") {
 		t.Fatal(got)
 	}
-	r.reject("--dir", r.dir+"/"+b.id+"/client", "network")
-	r.cli("--dir", r.dir+"/"+b.id+"/client", "recover", "--file", r.dir+"/"+a.id+".code", "--out", r.dir+"/replacement.code")
+	r.reject("--dir", r.dir+"/"+b.id+"/client", "network", "list")
+	r.cli("--dir", r.dir+"/"+b.id+"/client", "network", "recover", "--file", r.dir+"/"+a.id+".code", "--out", r.dir+"/replacement.code")
 	if fi, err := os.Stat(r.dir + "/replacement.code"); err != nil || fi.Mode().Perm() != 0600 {
 		t.Fatal("unsafe replacement code")
 	}
-	if got := r.cli("network"); strings.Count(got, "active  admin") != 3 {
+	if got := r.cli("network", "list"); strings.Count(got, "active  admin") != 3 {
 		t.Fatal(got)
 	}
-	r.cli("access", a.id, "none")
-	r.reject("--dir", r.dir+"/"+a.id+"/client", "recover", "--file", home+"/recovery.code", "--out", r.dir+"/unused.code")
+	r.cli("network", "access", a.id, "none")
+	r.reject("--dir", r.dir+"/"+a.id+"/client", "network", "recover", "--file", home+"/recovery.code", "--out", r.dir+"/unused.code")
 }
 
 func TestWorkerReadAccessT72(t *testing.T) {
@@ -204,7 +209,7 @@ func TestWorkerReadAccessT72(t *testing.T) {
 	r.enrollRole("rental", "worker", ps[0])
 	r.enrollRole("observer", "entry", ps[1])
 	r.wait("n0", func(s api.Status) bool { return s.Fleet.Live("rental") })
-	r.cli("access", "observer", "viewer")
+	r.cli("network", "access", "observer", "viewer")
 	c, err := api.Open(r.dir + "/observer/client")
 	if err != nil {
 		t.Fatal(err)
@@ -224,12 +229,12 @@ func TestInvitationDeliveryT75(t *testing.T) {
 	r := newRig(t, 1)
 	ps := ports(t, 2)
 	args := func(id string, port int, file string) []string {
-		return []string{"invite", "--id", id, "--host", "127.0.0.1", "--port", fmt.Sprint(port), "--out", r.dir + "/" + file}
+		return []string{"network", "invite", "--id", id, "--host", "127.0.0.1", "--port", fmt.Sprint(port), "--out", r.dir + "/" + file}
 	}
 	r.reject(args("badpath", ps[0], "missing/book.invite")...)
 	r.file("already", "original")
 	r.reject(args("badpath", ps[0], "already")...)
-	if got := r.cli("network"); strings.Contains(got, "badpath") {
+	if got := r.cli("network", "list"); strings.Contains(got, "badpath") {
 		t.Fatal("unwritable output reserved an ID", got)
 	}
 	if data, err := os.ReadFile(r.dir + "/already"); err != nil || string(data) != "original" {
@@ -262,11 +267,11 @@ func TestInvitationDeliveryT75(t *testing.T) {
 	if _, err := os.Stat(path); !os.IsNotExist(err) {
 		t.Fatal("retry key retained")
 	}
-	r.cli("join", "--dir", r.dir+"/retry", r.dir+"/retry.invite")
+	r.cli("network", "join", "--dir", r.dir+"/retry", r.dir+"/retry.invite")
 	if err := r.client.Call(t.Context(), "", "/v1/invite", req, new(config.Invitation)); err == nil {
 		t.Fatal("recovered a claimed invitation")
 	}
-	r.cli("remove", "retry")
+	r.cli("network", "remove", "retry")
 	if err := r.client.Call(t.Context(), "", "/v1/invite", req, new(config.Invitation)); err == nil {
 		t.Fatal("recovered a removed identity")
 	}

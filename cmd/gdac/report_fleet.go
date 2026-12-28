@@ -248,7 +248,7 @@ func (r *report) nodes(nodes []nodeRow, mode reportMode) {
 	if len(rows) == 0 {
 		r.line(2, "", "No matching nodes.")
 	} else {
-		r.hint("use \"gdac node <id>\" for devices, jobs and settings")
+		r.hint("use \"gdac node inspect <id>\" for devices, jobs and settings")
 	}
 }
 
@@ -280,7 +280,7 @@ func (d *dashboard) nodeDetail(id string) (nodeDetail, error) {
 		slices.Sort(n.Jobs)
 		return n, nil
 	}
-	return nodeDetail{}, fmt.Errorf("unknown node %q. See gdac network", id)
+	return nodeDetail{}, fmt.Errorf("unknown node %q. See gdac network list", id)
 }
 
 func (r *report) node(st api.Status, n nodeDetail) {

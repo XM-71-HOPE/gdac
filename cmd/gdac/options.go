@@ -7,10 +7,17 @@ import (
 	"runtime/debug"
 	"strings"
 
+	"gdac/internal/diagnostic"
 	"gdac/internal/identity"
 )
 
 func (o commonOptions) validateOptions(args []string) error {
+	if o.explicitVia {
+		switch args[0] {
+		case "init", "join", "leave", "revoke", "start", "stop", "recover":
+			return diagnostic.Errorf("unsupported_operation", "%s does not support --via", publicName(args[0]))
+		}
+	}
 	if o.request != "" {
 		switch args[0] {
 		case "submit", "new", "describe", "rename", "priority", "preemptible", "can-preempt", "pause", "resume", "cancel", "retry-cancel", "kill", "retry":
@@ -19,7 +26,7 @@ func (o commonOptions) validateOptions(args []string) error {
 				return errors.New("--request-id requires a node policy change")
 			}
 		default:
-			return fmt.Errorf("%s does not support --request-id", args[0])
+			return diagnostic.Errorf("unsupported_operation", "%s does not support --request-id", publicName(args[0]))
 		}
 		if !identity.ValidName(o.request) {
 			return errors.New("invalid request ID")
@@ -29,23 +36,15 @@ func (o commonOptions) validateOptions(args []string) error {
 		return nil
 	}
 	switch args[0] {
-	case "template":
-		if len(args) == 1 || len(args) == 2 && args[1] == "list" {
-			return nil
-		}
 	case "describe":
 		if len(args) != 2 {
 			return nil
 		}
-	case "network":
-		if len(args) == 1 || args[1] != "create" {
-			return nil
-		}
-	case "init", "start", "stop", "join", "leave", "invite", "recover", "revoke", "tui", "new", "logs", "help":
+	case "template", "init", "start", "stop", "join", "leave", "invite", "recover", "revoke", "tui", "new", "logs", "help":
 	default:
 		return nil
 	}
-	return fmt.Errorf("%s does not support --json", args[0])
+	return diagnostic.Errorf("unsupported_format", "%s does not support --json", publicName(args[0]))
 }
 
 func version(out io.Writer, asJSON bool) error {

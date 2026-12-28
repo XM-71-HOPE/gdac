@@ -38,11 +38,14 @@ start="for i in $(seq 1200); do test -f outputs/end && exit 0; sleep 0.05; done;
 `)
 	original := strings.Fields(r.cli("submit", file))[0]
 	r.wait("n0", func(s api.Status) bool { return s.Jobs[original].Status() == "running" })
+	if msg := r.reject("--json", "--request-id", "collision", "submit", file); !strings.Contains(msg, `"code":"name_conflict"`) || !strings.Contains(msg, `"request_id":"collision"`) {
+		t.Fatal("lost conflict diagnostic", msg)
+	}
 	for k, port := range ports(t, 3) {
 		id := fmt.Sprintf("added%d", k)
 		dest := r.dir + "/" + id
 		invite := dest + ".invite"
-		args := []string{"invite", "--dir", root, "--id", id, "--host", "127.0.0.1", "--port", fmt.Sprint(port), "--out", invite}
+		args := []string{"network", "invite", "--dir", root, "--id", id, "--host", "127.0.0.1", "--port", fmt.Sprint(port), "--out", invite}
 		if k == 2 {
 			args = append(args, "--entry-only")
 		} else {
@@ -52,9 +55,9 @@ start="for i in $(seq 1200); do test -f outputs/end && exit 0; sleep 0.05; done;
 		if k == 0 {
 			r.cli("init", "--join", "--dir", dest)
 		}
-		t.Log(r.cli("join", "--dir", dest, invite))
+		t.Log(r.cli("network", "join", "--dir", dest, invite))
 		if k == 0 {
-			msg := r.reject("join", "--dir", dest+"-second", invite)
+			msg := r.reject("network", "join", "--dir", dest+"-second", invite)
 			if !strings.Contains(msg, "already claimed") {
 				t.Fatal(msg)
 			}
@@ -63,16 +66,16 @@ start="for i in $(seq 1200); do test -f outputs/end && exit 0; sleep 0.05; done;
 		r.wait("n0", func(s api.Status) bool {
 			return len(s.Fleet) == k+2 && (k == 2 || s.Fleet[id].Hardware.Unavailable == "")
 		})
-		t.Log(r.cli("network"))
+		t.Log(r.cli("network", "list"))
 	}
 	// An operator connected via the entry node may edit a compute member,
 	// but cannot turn the entry node itself into a compute machine.
-	r.reject("node", "added2", "sharing", "on")
-	r.cli("--node", "added2", "node", "added1", "labels", "training,local")
-	if got := r.cli("--node", "n0", "node", "added1"); !strings.Contains(got, "training, local") {
+	r.reject("node", "sharing", "added2", "on")
+	r.cli("--via", "added2", "node", "labels", "added1", "training,local")
+	if got := r.cli("--via", "n0", "node", "inspect", "added1"); !strings.Contains(got, "training, local") {
 		t.Fatal(got)
 	}
-	if msg := r.reject("remove", "n0"); !strings.Contains(msg, "owns job") {
+	if msg := r.reject("network", "remove", "n0"); !strings.Contains(msg, "owns job") {
 		t.Fatal(msg)
 	}
 	if err := os.WriteFile(root+"/nodes/n0/work/outputs/"+original+"/end", nil, 0600); err != nil {
@@ -100,17 +103,17 @@ start="echo enrolled"
 	if got := r.cli("logs", id[:8]); got != "enrolled\n" {
 		t.Fatal(got)
 	}
-	r.cli("leave", "--dir", r.dir+"/added2/nodes/added2")
-	r.cli("access", "added0", "admin")
+	r.cli("network", "leave", "--dir", r.dir+"/added2/nodes/added2")
+	r.cli("network", "access", "added0", "admin")
 	otherDir := r.dir + "/added0/client"
-	r.cli("--dir", otherDir, "remove", "n0")
+	r.cli("--dir", otherDir, "network", "remove", "n0")
 	var err error
 	r.client, err = api.Open(otherDir)
 	if err != nil {
 		t.Fatal(err)
 	}
 	deadline := time.Now().Add(15 * time.Second)
-	for !strings.Contains(r.cli("--dir", otherDir, "network"), "n0  compute  removed") {
+	for !strings.Contains(r.cli("--dir", otherDir, "network", "list"), "n0  compute  removed") {
 		if time.Now().After(deadline) {
 			t.Fatal("member not removed")
 		}
@@ -120,7 +123,7 @@ start="echo enrolled"
 	// Authority custody is portable, independent of granting a client Admin.
 	// No private key from the original device follows the administrator.
 	replacement := r.dir + "/added0"
-	next := []string{"--dir", otherDir, "invite", "--id", "newbook", "--host", "127.0.0.1", "--port", fmt.Sprint(ports(t, 1)[0]), "--out", r.dir + "/newbook.invite", "--access", "viewer"}
+	next := []string{"--dir", otherDir, "network", "invite", "--id", "newbook", "--host", "127.0.0.1", "--port", fmt.Sprint(ports(t, 1)[0]), "--out", r.dir + "/newbook.invite", "--access", "viewer"}
 	if msg := r.reject(next...); !strings.Contains(msg, "signing authority unavailable") {
 		t.Fatal(msg)
 	}
@@ -128,12 +131,12 @@ start="echo enrolled"
 		t.Fatal(err)
 	}
 	r.cli(next...)
-	r.cli("join", "--dir", r.dir+"/newbook", r.dir+"/newbook.invite")
+	r.cli("network", "join", "--dir", r.dir+"/newbook", r.dir+"/newbook.invite")
 	r.cli("--dir", r.dir+"/newbook/client", "status")
-	r.cli("revoke", "--dir", replacement, "n0")
-	r.cli("revoke", "--dir", replacement, "added2")
-	r.cli("revoke", "--dir", replacement, "newbook")
-	r.reject("--dir", r.dir+"/newbook/client", "--node", "added0", "status")
+	r.cli("network", "revoke", "--dir", replacement, "n0")
+	r.cli("network", "revoke", "--dir", replacement, "added2")
+	r.cli("network", "revoke", "--dir", replacement, "newbook")
+	r.reject("--dir", r.dir+"/newbook/client", "--via", "added0", "status")
 }
 
 func TestManualService(t *testing.T) {
@@ -179,12 +182,12 @@ func TestManualService(t *testing.T) {
 
 func TestNodePolicyRestart(t *testing.T) {
 	r := newRig(t, 1)
-	r.cli("node", "n0", "sharing", "off")
-	r.cli("node", "n0", "backfill", "on")
-	r.cli("node", "n0", "auto-transfer", "off")
-	r.cli("node", "n0", "labels", "lab,training")
-	r.reject("node", "n0", "labels", "training,training")
-	r.reject("node", "n0", "sharing", "maybe")
+	r.cli("node", "sharing", "n0", "off")
+	r.cli("node", "backfill", "n0", "on")
+	r.cli("node", "auto-transfer", "n0", "off")
+	r.cli("node", "labels", "n0", "lab,training")
+	r.reject("node", "labels", "n0", "training,training")
+	r.reject("node", "sharing", "n0", "maybe")
 	r.stop("n0")
 	r.start("n0")
 	s := r.wait("n0", func(s api.Status) bool {
@@ -194,8 +197,8 @@ func TestNodePolicyRestart(t *testing.T) {
 	if n.Policy == nil || n.Policy.Revision != 4 || !n.DeclineAuto || n.Hardware.Concurrent || !n.Hardware.Backfill || strings.Join(n.Hardware.Labels, ",") != "lab,training" {
 		t.Fatalf("wrong settings after restart: %+v", n)
 	}
-	r.cli("node", "n0", "labels", "")
-	if got := r.cli("node", "n0"); !strings.Contains(got, "Labels []") {
+	r.cli("node", "labels", "n0", "")
+	if got := r.cli("node", "inspect", "n0"); !strings.Contains(got, "Labels []") {
 		t.Fatal(got)
 	}
 }

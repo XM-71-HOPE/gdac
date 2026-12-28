@@ -17,7 +17,7 @@ import (
 func (r *rig) enrollRole(id, role string, port int) string {
 	r.t.Helper()
 	dest := r.dir + "/" + id
-	args := []string{"invite", "--dir", r.dir + "/deployment", "--id", id, "--host", "127.0.0.1", "--port", fmt.Sprint(port), "--role", role, "--out", dest + ".invite"}
+	args := []string{"network", "invite", "--dir", r.dir + "/deployment", "--id", id, "--host", "127.0.0.1", "--port", fmt.Sprint(port), "--role", role, "--out", dest + ".invite"}
 	if role == "voter" || role == "compute" {
 		args = append(args, "--trust-voter")
 	}
@@ -25,7 +25,7 @@ func (r *rig) enrollRole(id, role string, port int) string {
 		args = append(args, "--virtual", "16GiB")
 	}
 	r.cli(args...)
-	r.cli("join", "--dir", dest, dest+".invite")
+	r.cli("network", "join", "--dir", dest, dest+".invite")
 	dir := dest + "/nodes/" + id
 	r.startDir(id, dir)
 	return dir
@@ -53,7 +53,7 @@ func TestWorkerOutageT10T13T65(t *testing.T) {
 		t.Fatal("worker has operator privileges", err)
 	}
 	st := r.wait("n0", func(st api.Status) bool { return st.Fleet.Live("rented") })
-	if len(st.Gateways) != 1 || st.Gateways["n0"] == "" || st.Leader != "n0" || !strings.Contains(r.cli("network"), "rented  worker  active") {
+	if len(st.Gateways) != 1 || st.Gateways["n0"] == "" || st.Leader != "n0" || !strings.Contains(r.cli("network", "list"), "rented  worker  active") {
 		t.Fatal("worker became a gateway or a voter")
 	}
 	var net cluster.Network
@@ -61,9 +61,9 @@ func TestWorkerOutageT10T13T65(t *testing.T) {
 		t.Fatal("unexpected voters", net, err)
 	}
 	// Control requests go to a trusted endpoint even when editing a worker.
-	r.reject("--node", "rented", "node", "rented", "sharing", "off")
-	r.cli("--node", "n0", "node", "rented", "labels", "training")
-	r.cli("node", "rented", "backfill", "on")
+	r.reject("--via", "rented", "node", "sharing", "rented", "off")
+	r.cli("--via", "n0", "node", "labels", "rented", "training")
+	r.cli("node", "backfill", "rented", "on")
 	path := r.dir + "/deployment/nodes/n0/inbox/data"
 	if err := os.MkdirAll(path, 0700); err != nil {
 		t.Fatal(err)
@@ -71,7 +71,7 @@ func TestWorkerOutageT10T13T65(t *testing.T) {
 	if err := os.WriteFile(path+"/value", []byte("ready\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	r.cli("import", path, "test@1.0.0")
+	r.cli("package", "import", path, "test@1.0.0")
 	job := r.file("remote.toml", `name="remote"
 [requires]
 ram="1 GiB"
@@ -88,7 +88,7 @@ finalize="echo done >outputs/result"
 `)
 	id := strings.Fields(r.cli("submit", job, "--auto-transfer"))[0]
 	r.wait("n0", func(s api.Status) bool { return s.Jobs[id].Status() == "running" })
-	if got := r.reject("node", "rented", "labels", ""); !strings.Contains(got, "required") {
+	if got := r.reject("node", "labels", "rented", ""); !strings.Contains(got, "required") {
 		t.Fatal("removed an assigned label", got)
 	}
 	if got := r.cli("logs", id); got != "ready\n" {
@@ -132,7 +132,7 @@ finalize="echo done >outputs/result"
 	if st.Jobs[id].Allocation == nil || len(st.Jobs[id].Attempts) != 1 || st.Jobs[id].ClosedAt != 0 {
 		t.Fatal("lost or closed the disconnected worker's job")
 	}
-	if got := r.reject("remove", "rented"); !strings.Contains(got, "owns job") {
+	if got := r.reject("network", "remove", "rented"); !strings.Contains(got, "owns job") {
 		t.Fatal(got)
 	}
 	localJob := r.file("local.toml", `name="local"
@@ -165,11 +165,11 @@ start="echo local"
 	if b, err := os.ReadFile(r.dir + "/result/count"); err != nil || string(b) != "start\n" {
 		t.Fatal("duplicate execution", string(b), err)
 	}
-	r.cli("leave", "--dir", dir)
-	if !strings.Contains(r.cli("network"), "rented  worker  removed") {
+	r.cli("network", "leave", "--dir", dir)
+	if !strings.Contains(r.cli("network", "list"), "rented  worker  removed") {
 		t.Fatal("worker did not retire")
 	}
-	r.cli("revoke", "--dir", r.dir+"/deployment", "rented")
+	r.cli("network", "revoke", "--dir", r.dir+"/deployment", "rented")
 }
 
 func TestVotingOnlyMembership(t *testing.T) {
@@ -200,9 +200,9 @@ func TestVotingOnlyMembership(t *testing.T) {
 			t.Fatal("voter advertised compute")
 		}
 	}
-	r.reject("node", "vote0", "sharing", "on")
-	r.cli("--node", "vote0", "node", "rented", "backfill", "on")
-	if got := r.cli("--node", "vote1", "node", "rented"); !strings.Contains(got, "Backfill On") {
+	r.reject("node", "sharing", "vote0", "on")
+	r.cli("--via", "vote0", "node", "backfill", "rented", "on")
+	if got := r.cli("--via", "vote1", "node", "inspect", "rented"); !strings.Contains(got, "Backfill On") {
 		t.Fatal("new majority did not apply worker settings", got)
 	}
 	if len(s.Plan.Nodes) != 1 {
@@ -225,7 +225,7 @@ on_failure="echo handled >outputs/failed"
 	if a := st.Jobs[id].Latest(); a.Node != "rented" || a.OnFailure == nil || !a.OnFailure.OK() {
 		t.Fatal("worker did not receive separate failure hook grant", a)
 	}
-	if !strings.Contains(r.cli("network"), "vote0  voter  active") {
+	if !strings.Contains(r.cli("network", "list"), "vote0  voter  active") {
 		t.Fatal("wrong voting role")
 	}
 }

@@ -16,6 +16,7 @@ import (
 	"strings"
 	"time"
 
+	"gdac/internal/api"
 	"gdac/internal/config"
 	"gdac/internal/control"
 	"gdac/internal/identity"
@@ -269,7 +270,7 @@ func (s *server) removeReplica(ctx context.Context, ref string, before time.Time
 			return "", err
 		}
 	}
-	return "removed replica", finish(true)
+	return api.RemovedReplica, finish(true)
 }
 
 func finishCopy(st *control.State, t *control.Transfer, err error) {

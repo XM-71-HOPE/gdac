@@ -9,8 +9,8 @@
 假设家用机 A 的 `/data/cqa` 已有一份训练集。下面三行分别表示就地登记、主动复制到 B、允许某个训练在调度时按需补文件。用户可以只登记，也可以在两种传输方式中选择。
 
 ```sh
-gdac link /data/cqa datasets/cqa@1.4.0
-gdac transfer datasets/cqa@1.4.0 --to B
+gdac package link /data/cqa datasets/cqa@1.4.0
+gdac package transfer datasets/cqa@1.4.0 --to B
 gdac submit train.toml --auto-transfer
 ```
 
@@ -113,7 +113,7 @@ finalize = "python inputs/code/report.py --out outputs"
 
 ### 两种发起方式
 
-手动执行 `gdac transfer datasets/cqa@1.4.0 --to B` 或在界面拖拽时，用户直接指定包版本和目标节点。传输独立于计算任务的派发，即使 GPU 忙碌也能执行。
+手动执行 `gdac package transfer datasets/cqa@1.4.0 --to B` 或在界面拖拽时，用户直接指定包版本和目标节点。传输独立于计算任务的派发，即使 GPU 忙碌也能执行。
 
 目标已有完整副本时请求可立即完成，返回 `done=true`，ID 可为空。调用方先检查 `error`，再检查 `done`，仅对未完成的传输按 ID 查询。
 
@@ -147,7 +147,7 @@ flowchart TD
     T -->|副本校验通过| I
 ```
 
-**区分发起和继续。** 假设 A 优先级更高、只缺模型，B 要独占 GPU。两者在同一轮等待时，直接派发已就绪的 B，不为 A 新开传输。若 A 的传输已开始，B 才到达，则传输继续，B 也可以启动。A 校验完成后重新参与调度。若 B 不可抢占且没有其他可用设备，A 仍须等待。希望提前准备模型时可手动执行 `gdac transfer`。
+**区分发起和继续。** 假设 A 优先级更高、只缺模型，B 要独占 GPU。两者在同一轮等待时，直接派发已就绪的 B，不为 A 新开传输。若 A 的传输已开始，B 才到达，则传输继续，B 也可以启动。A 校验完成后重新参与调度。若 B 不可抢占且没有其他可用设备，A 仍须等待。希望提前准备模型时可手动执行 `gdac package transfer`。
 
 **恢复时按任务核算可用量。** A 原有 12 GiB 的恢复承诺，接手者已交还，16 GiB 的卡上没有其他占用。对新任务只剩 4 GiB 独立额度，但检查 A 的补包资格时，可用它自己已经能取回的 12 GiB。若整台节点没有可直接运行的任务，各项开关、来源、权限和磁盘条件都满足，则补回 A 已锁定的原版。传输不新增预留，也不提前解除等待。校验通过后仍须复核恢复条件。A 不能使用别人的承诺或尚未交还的额度。
 
@@ -193,11 +193,13 @@ GDAC 在选定的节点上为每个 Job 分配独立工作目录。Session 向�
 
 ### 用户主动清理副本
 
-用户可以按节点查看副本大小、来源、上次使用时间、固定保留标记和占用者，再预览一批清理操作。下例使用现行 CLI 语法（[目标语法与迁移说明](TERMINAL.md#命令分层与节点选择)）。第一条命令通过投票节点 A 查看 B 上的副本。第二条命令要求 B 本身是投票节点，在 B 上预览清理至少七天未使用的自动副本，不删除任何内容。当前支持查询 Worker 副本，尚不支持对 Worker 发起远程清理。
+用 `gdac package rm REF --node NODE` 可以点名清理单一托管副本。命令立即执行普通清理的保护检查。副本缺失、已固定或无法安全删除时返回错误。解除外部目录登记用 `gdac package unlink REF --node NODE`，不会删除外部文件。
+
+用户可以按节点查看副本大小、来源、上次使用时间、固定保留标记和占用者，再预览一批清理操作。下例使用现行 CLI 语法（[命令分层与迁移说明](TERMINAL.md#命令分层与节点选择)）。第一条命令通过投票节点 A 查看 B 上的副本。第二条命令要求 B 本身是投票节点，在 B 上预览清理至少七天未使用的自动副本，不删除任何内容。当前支持查询 Worker 副本，尚不支持对 Worker 发起远程清理。
 
 ```sh
-gdac --node A storage --node B
-gdac prune --node B --auto --unused-for 7d --dry-run
+gdac --via A package list --node B
+gdac package prune --node B --auto --unused-for 7d --dry-run
 ```
 
 | 情况 | 普通批量清理的行为 |

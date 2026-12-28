@@ -9,13 +9,13 @@ import (
 
 func TestCommandArgs(t *testing.T) {
 	for line, want := range map[string][]string{
-		"  ":                                 nil,
-		"gdac":                               {"help"},
-		`gdac --node box node box labels ""`: {"--node", "box", "node", "box", "labels", ""},
-		`submit 'a b.toml' --name="new 训练"`:  {"submit", "a b.toml", "--name=new 训练"},
-		`fetch job folder\ name`:             {"fetch", "job", "folder name"},
-		`rename a "literal \"quote\""`:       {"rename", "a", `literal "quote"`},
-		`logs '$HOME;$(echo test)'`:          {"logs", "$HOME;$(echo test)"},
+		"  ":                                nil,
+		"gdac":                              {"help"},
+		`gdac --via box node labels box ""`: {"--via", "box", "node", "labels", "box", ""},
+		`submit 'a b.toml' --name="new 训练"`: {"submit", "a b.toml", "--name=new 训练"},
+		`fetch job folder\ name`:            {"fetch", "job", "folder name"},
+		`rename a "literal \"quote\""`:      {"rename", "a", `literal "quote"`},
+		`logs '$HOME;$(echo test)'`:         {"logs", "$HOME;$(echo test)"},
 	} {
 		got, err := commandArgs(line)
 		if err != nil || !slices.Equal(got, want) {
@@ -37,7 +37,7 @@ func TestDashboardCommands(t *testing.T) {
 		{"help", "GDAC Dispatches All Compute", false},
 		{"plan ../../examples/recovery.json", "Start inference", false},
 		{"plan -", "no stdin", true},
-		{"--node box tui --overview", "already in the dashboard", true},
+		{"--via box tui --overview", "already in the dashboard", true},
 	} {
 		got := dashboardCommand(context.Background(), t.TempDir(), "unused", strings.Fields(tc.line), 80)
 		if got.failed != tc.fail || !strings.Contains(got.output, tc.want) {
@@ -52,13 +52,13 @@ func TestDashboardCommands(t *testing.T) {
 
 func TestCommandConfirmation(t *testing.T) {
 	for line, want := range map[string]string{
-		"prune --auto --dry-run":                 "",
-		"--node lab gc --apply":                  "yes",
+		"package prune --auto --dry-run":         "",
+		"node gc lab --apply":                    "yes",
 		"--dir client --json retry-cancel train": "yes",
-		"--node=lab kill train":                  "kill",
+		"--via=lab kill train":                   "kill",
 		"stop --help":                            "",
 		"stop --dir node":                        "yes",
-		"node lab labels kill":                   "",
+		"node labels lab kill":                   "",
 	} {
 		if got := commandConfirmation(strings.Fields(line)); got != want {
 			t.Fatalf("%q: wanted %q, got %q", line, want, got)
@@ -83,7 +83,7 @@ func TestCommandInput(t *testing.T) {
 	if d.command.running || d.command.hint == "" {
 		t.Fatal("bad quote started command")
 	}
-	typeKeys(&d, "\x15--node lab --json kill job\r")
+	typeKeys(&d, "\x15--via lab --json kill job\r")
 	if d.command.confirm != "kill" || d.command.running {
 		t.Fatal("lost confirmation")
 	}
@@ -93,7 +93,7 @@ func TestCommandInput(t *testing.T) {
 	}
 	typeKeys(&d, "kill\r")
 	b := d.command
-	if !b.running || !slices.Equal(b.pending, []string{"--node", "lab", "--json", "kill", "job"}) {
+	if !b.running || !slices.Equal(b.pending, []string{"--via", "lab", "--json", "kill", "job"}) {
 		t.Fatal("incorrect pending arguments")
 	}
 	// No real kill is dispatched. Simulate a reply while viewing another tab.
@@ -105,7 +105,7 @@ func TestCommandInput(t *testing.T) {
 	b.running, b.result = false, &commandResult{output: "test"}
 	typeKeys(&d, ":draft")
 	d.input(keyUp)
-	if string(d.command.text) != "--node lab --json kill job" {
+	if string(d.command.text) != "--via lab --json kill job" {
 		t.Fatal("lost history")
 	}
 	d.input(keyDown)
@@ -154,7 +154,7 @@ func TestCommandOverlay(t *testing.T) {
 }
 
 func TestDashboardCommandHistory(t *testing.T) {
-	for _, input := range []string{"recover PLACEHOLDER", "gdac --json recover --file PLACEHOLDER", "unknown-command"} {
+	for _, input := range []string{"network recover PLACEHOLDER", "gdac --json network recover --file PLACEHOLDER", "unknown-command"} {
 		d := dashboardFixture()
 		typeKeys(&d, ":"+input+"\r")
 		if !d.command.running || !slices.Equal(d.historyLines, []string{input}) {
@@ -174,7 +174,7 @@ func TestDashboardCommandHistory(t *testing.T) {
 }
 
 func TestRevocationStaysOutOfDashboard(t *testing.T) {
-	for _, input := range []string{"--dir other revoke box", "revoke --dir other box", "revoke box"} {
+	for _, input := range []string{"--dir other network revoke box", "network revoke --dir other box", "network revoke box"} {
 		d := dashboardFixture()
 		d.historyLines = []string{"status"}
 		typeKeys(&d, ":"+input+"\r")
@@ -195,7 +195,7 @@ func TestRevocationStaysOutOfDashboard(t *testing.T) {
 			t.Fatal(res)
 		}
 	}
-	for _, line := range []string{"recover --help", "--dir other revoke -h", "help recover"} {
+	for _, line := range []string{"network recover --help", "--dir other network revoke -h", "help network recover"} {
 		d := dashboardFixture()
 		typeKeys(&d, ":"+line+"\r")
 		if !d.command.running || d.command.confirm != "" {
@@ -207,13 +207,13 @@ func TestRevocationStaysOutOfDashboard(t *testing.T) {
 func TestVoterInvitationConfirmation(t *testing.T) {
 	longID := strings.Repeat("a", 90) + "b"
 	d := dashboardFixture()
-	typeKeys(&d, ":invite --id "+longID+" --host 127.0.0.1 --role voter --trust-voter --out x\r")
+	typeKeys(&d, ":network invite --id "+longID+" --host 127.0.0.1 --role voter --trust-voter --out x\r")
 	rows := checkedRows(t, &d, 24, 12)
 	if !strings.Contains(strings.ReplaceAll(strings.Join(rows, ""), " ", ""), longID) {
 		t.Fatal("clipped voter ID", rows)
 	}
 	for _, role := range []string{"compute", "voter"} {
-		line := ":--node desk invite --id box --host 127.0.0.1 --out test.invite --role=" + role
+		line := ":--via desk network invite --id box --host 127.0.0.1 --out test.invite --role=" + role
 		d := dashboardFixture()
 		typeKeys(&d, line+"\r")
 		if d.command.running || d.command.confirm != "" || !strings.Contains(d.command.hint, "--trust-voter") {
@@ -240,4 +240,14 @@ func TestVoterInvitationConfirmation(t *testing.T) {
 			t.Fatal(d.command)
 		}
 	}
+}
+
+// Use the CLI flag parser so a gateway or --json cannot bypass a prompt.
+func commandConfirmation(args []string) string {
+	var opts commonOptions
+	rest, err := opts.parseCommand(args)
+	if err != nil {
+		return ""
+	}
+	return operationConfirmation(rest)
 }

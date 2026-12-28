@@ -18,52 +18,77 @@ import (
 )
 
 func main() {
-	if err := run(os.Args[1:], os.Stdin, os.Stdout); err != nil && !errors.Is(err, flag.ErrHelp) {
-		if v := terminalReport(os.Stderr); v != nil {
-			fmt.Fprintln(v, v.style("1;31", "gdac:")+" "+safeText(err.Error()))
-		} else {
-			fmt.Fprintln(os.Stderr, "gdac:", err)
-		}
-		os.Exit(exitCode(err))
+	os.Exit(execute(os.Args[1:], os.Stdin, os.Stdout, os.Stderr))
+}
+
+func execute(args []string, in io.Reader, out, stderr io.Writer) int {
+	o := commonOptions{dir: config.ClientDir()}
+	err := o.run(context.Background(), args, in, out)
+	if err == nil || errors.Is(err, flag.ErrHelp) {
+		return 0
 	}
+	if o.json {
+		writeDiagnostic(stderr, err)
+	} else if v := terminalReport(stderr); v != nil {
+		fmt.Fprintln(v, v.style("1;31", "gdac:")+" "+safeText(err.Error()))
+	} else {
+		fmt.Fprintln(stderr, "gdac:", err)
+	}
+	return exitCode(err)
 }
 
 func run(args []string, in io.Reader, out io.Writer) error {
-	return commonOptions{dir: config.ClientDir()}.run(context.Background(), args, in, out)
+	o := commonOptions{dir: config.ClientDir()}
+	return o.run(context.Background(), args, in, out)
 }
 
 // The dashboard can be connected to a different network than GDAC_ROOT.
 // Keep signing-host operations outside its command bar.
 func standaloneOnly(args []string) error {
 	if len(args) > 0 && args[0] == "revoke" && !(len(args) == 2 && helpFlag(args[1])) {
-		return errors.New("use gdac revoke --dir ROOT NODE on the signing host outside the TUI")
+		return errors.New("use gdac network revoke --dir ROOT NODE on the signing host outside the TUI")
 	}
 	return nil
 }
 
 // The dashboard supplies the same arguments as the standalone CLI, with its
 // client directory and gateway as defaults. Never change process-wide flags.
-func (o commonOptions) run(ctx context.Context, args []string, in io.Reader, out io.Writer) error {
-	if len(args) == 0 {
-		args = []string{"help"}
+func (o *commonOptions) run(ctx context.Context, args []string, in io.Reader, out io.Writer) (err error) {
+	args, err = o.parseCommand(args)
+	if err != nil {
+		return err
 	}
-	if len(args) == 2 && helpFlag(args[1]) && !strings.HasPrefix(args[0], "-") {
-		return showHelp(out, args[:1])
+	if o.showVersion {
+		return version(out, o.json)
+	}
+	if args[0] == "help" {
+		return showHelp(out, args[1:])
+	}
+	if args[0] == "check" {
+		defer func() {
+			if err != nil {
+				err = checkError{err}
+			}
+		}()
 	}
 	if o.fromTUI {
 		if err := standaloneOnly(args); err != nil {
 			return err
 		}
 	}
+	if err := o.validateOptions(args); err != nil {
+		return err
+	}
+	if o.request == "" {
+		o.request = config.ID()
+	}
 	switch args[0] {
-	case "help", "--help", "-h":
-		return showHelp(out, args[1:])
 	case "revoke":
 		if len(args) == 2 {
 			args = []string{"revoke", "--dir", config.Root(), args[1]}
 		}
 		if len(args) != 4 || args[1] != "--dir" || args[2] == "" {
-			return errors.New("usage: gdac revoke [--dir DEPLOYMENT_DIR] NODE")
+			return errors.New("usage: gdac network revoke [--dir DEPLOYMENT_DIR] NODE")
 		}
 		if err := config.RevokeNode(args[2], args[3]); err != nil {
 			return err
@@ -82,11 +107,6 @@ func (o commonOptions) run(ctx context.Context, args []string, in io.Reader, out
 		return leave(args[1:], out)
 	case "join":
 		return join(args[1:], out)
-	case "network":
-		if len(args) > 1 && args[1] == "create" {
-			return initialize(args[2:], out)
-		}
-		return o.remote(ctx, args, in, out)
 	case "init":
 		return initialize(args[1:], out)
 	case "plan":
@@ -119,7 +139,7 @@ func (o commonOptions) simulate(ctx context.Context, args []string, in io.Reader
 			return err
 		}
 		var snap scheduler.Snapshot
-		if err := c.Call(ctx, o.node, "/v1/snapshot", nil, &snap); err != nil {
+		if err := c.Call(ctx, o.via, "/v1/snapshot", nil, &snap); err != nil {
 			return err
 		}
 		return showPlan(out, snap, *asJSON)

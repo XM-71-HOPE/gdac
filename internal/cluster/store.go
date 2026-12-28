@@ -18,6 +18,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"gdac/internal/diagnostic"
 	"gdac/internal/identity"
 	"go.etcd.io/etcd/client/pkg/v3/transport"
 	client "go.etcd.io/etcd/client/v3"
@@ -338,7 +339,8 @@ func (s *Session) cas(ctx context.Context, v View, state []byte, conds []client.
 	conds = append(conds, s.live(), client.Compare(client.ModRevision(networkKey), "=", v.NetworkRev), client.Compare(client.ModRevision(stateKey), "=", v.Revision))
 	r, err := s.store.kv.Txn(ctx).If(conds...).Then(client.OpPut(stateKey, string(state))).Commit()
 	if err != nil {
-		return err
+		// The transaction may have committed before its reply was lost.
+		return diagnostic.Wrap("result_unknown", err)
 	}
 	if !r.Succeeded {
 		return ErrConflict

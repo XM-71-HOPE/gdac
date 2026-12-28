@@ -38,8 +38,8 @@ func TestClientOptionsBeforeAccess(t *testing.T) {
 	t.Setenv("GDAC_HOME", t.TempDir())
 	for _, line := range []string{
 		"--json --oops", "--json plan --oops", "plan --oops", "--json init", "--json logs train", "--json template show train",
-		"--json template remove train", "--json recover", "--json invite", "--request-id id pin pkg@1.0.0 true",
-		"--request-id id access book admin", "--request-id id check file", "--node a --node b prune --apply --auto",
+		"--json template rm train", "--json network recover", "--json network invite", "--request-id id package pin pkg@1.0.0",
+		"--request-id id network access book admin", "--request-id id check file", "--via a --via b package prune --apply --auto",
 	} {
 		var out bytes.Buffer
 		err := run(strings.Fields(line), nil, &out)

@@ -299,13 +299,13 @@ func (o commonOptions) author(ctx context.Context, args []string, in io.Reader, 
 			return nil, err
 		}
 		var st api.Status
-		if err := c.Call(ctx, o.node, "/v1/status", nil, &st); err != nil {
+		if err := c.Call(ctx, o.via, "/v1/status", nil, &st); err != nil {
 			return nil, err
 		}
 		return editableJob(st, ref)
 	}
 	if !editorCommand(args) {
-		return templateCommand(o.dir, args, o.json, out, lookup)
+		return templateCommand(o.dir, args, out, lookup)
 	}
 	if o.fromTUI {
 		return errors.New("use :new, :describe JOB or :template new|edit NAME without global flags")

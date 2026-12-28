@@ -23,7 +23,7 @@ func parseNodeLabels(text string) *[]string {
 
 func nodePolicy(ctx context.Context, c *api.Client, o commonOptions, args []string, out io.Writer) error {
 	if len(args) != 4 {
-		return errors.New("usage: gdac node NODE [sharing|backfill|auto-transfer on|off | labels LIST]")
+		return errors.New("usage: gdac node SETTING NODE VALUE")
 	}
 	id := args[1]
 	e := &control.NodeEdit{ID: id}
@@ -48,8 +48,8 @@ func nodePolicy(ctx context.Context, c *api.Client, o commonOptions, args []stri
 	}
 	a := control.Action{Kind: "node-policy", RequestID: o.request, Node: e}
 	var saved control.NodePolicy
-	if err := c.Call(ctx, o.node, "/v1/actions", a, &saved); err != nil {
-		return err
+	if err := c.Call(ctx, o.via, "/v1/actions", a, &saved); err != nil {
+		return &requestError{err, a.RequestID}
 	}
 	if o.json {
 		return printJSON(out, saved)

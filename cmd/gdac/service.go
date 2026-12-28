@@ -20,7 +20,7 @@ import (
 
 func service(args []string, out io.Writer) error {
 	f := flag.NewFlagSet(args[0], flag.ContinueOnError)
-	f.SetOutput(out)
+	f.SetOutput(io.Discard)
 	dir := f.String("dir", "", "local node directory")
 	if err := f.Parse(args[1:]); err != nil {
 		return err
@@ -100,7 +100,7 @@ func service(args []string, out io.Writer) error {
 				if v := terminalReport(out); v != nil {
 					v.heading(fmt.Sprintf("Started gdacd (PID %d)", owner))
 					v.line(2, "", "Log  "+path)
-					v.hint(`use "gdac network" with Viewer access or higher to check membership`)
+					v.hint(`use "gdac network list" with Viewer access or higher to check membership`)
 					return nil
 				}
 				fmt.Fprintf(out, "Started gdacd (PID %d). Log: %s\n", owner, clean(path))

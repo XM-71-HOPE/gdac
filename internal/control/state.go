@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"strings"
 
+	"gdac/internal/diagnostic"
 	"gdac/internal/domain"
 	"gdac/internal/identity"
 	"gdac/internal/scheduler"
@@ -227,7 +228,7 @@ func (s *State) Apply(a Action) (*Job, error) {
 	}
 	if r, ok := s.Requests[a.RequestID]; ok {
 		if r.Fingerprint != key || r.Job == "" {
-			return nil, errors.New("request ID already used for different parameters")
+			return nil, diagnostic.Errorf("request_id_conflict", "request ID already used for different parameters")
 		}
 		return s.Jobs[r.Job], nil
 	}
@@ -287,7 +288,7 @@ func (j *Job) change(a Action) error {
 		return nil
 	}
 	if j.Result != "" || (t != nil && (t.Finalize != nil || t.OnFailure != nil)) {
-		return errors.New("job is closing or already closed")
+		return diagnostic.Errorf("invalid_state", "job is closing or already closed")
 	}
 	switch a.Kind {
 	case "rename":
@@ -320,10 +321,10 @@ func (j *Job) change(a Action) error {
 		j.interrupt("cancel")
 	case "pause", "resume", "cancel":
 		if j.Intent == Cancel {
-			return errors.New("cannot undo cancellation")
+			return diagnostic.Errorf("invalid_state", "cannot undo cancellation")
 		}
 		if a.Kind != "resume" && t != nil && !t.Main.Pending() && !t.Main.Done() && j.Spec.Commands.Interrupt == "" {
-			return errors.New("this job has no interrupt and resume commands")
+			return diagnostic.Errorf("not_interruptible", "this job has no interrupt and resume commands")
 		}
 		switch a.Kind {
 		case "resume":

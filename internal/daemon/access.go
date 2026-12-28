@@ -46,10 +46,10 @@ func (s *server) read(ctx context.Context) (cluster.View, error) {
 
 func readError(w http.ResponseWriter, err error) {
 	if errors.Is(err, errDenied) {
-		http.Error(w, err.Error(), http.StatusForbidden)
+		writeAPIError(w, err, http.StatusForbidden)
 		return
 	}
-	http.Error(w, err.Error(), http.StatusServiceUnavailable)
+	writeAPIError(w, err, http.StatusServiceUnavailable)
 }
 
 // The TLS handshake authenticates the device. Never trust a caller header,

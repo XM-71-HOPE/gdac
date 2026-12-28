@@ -97,10 +97,10 @@ fi`)
 	if err := changeTemplate(dir, "copy", nil, data); err == nil {
 		t.Fatal("removed a newer version")
 	}
-	if err := call("", "template", "remove", "copy"); err != nil {
+	if err := call("", "template", "rm", "copy"); err != nil {
 		t.Fatal(err)
 	}
-	if err := call("", "templates"); err != nil || out.String() != "@other\n@train\n" {
+	if err := call("", "template", "list"); err != nil || out.String() != "@other\n@train\n" {
 		t.Fatal(err, out.String())
 	}
 	for _, body := range []string{`echo "bad =" > "$1"`, `echo lost > "$1"; exit 1`, `ln -sf /dev/null "$1"`, `truncate -s 262145 "$1"`} {
@@ -135,7 +135,7 @@ func TestTemplateWriteBoundary(t *testing.T) {
 	if names, err := os.ReadDir(other); err != nil || len(names) > 0 {
 		t.Fatal(err, names)
 	}
-	if commandConfirmation([]string{"template", "remove", "train"}) != "yes" {
+	if commandConfirmation([]string{"template", "rm", "train"}) != "yes" {
 		t.Fatal("missing confirmation")
 	}
 }

@@ -15,16 +15,35 @@ the release criteria. This page records what has actually been tested.
 
 ## CLI command grouping and endpoint selection
 
-The [command layout and routing decision](docs/design/TERMINAL.md#命令分层与节点选择)
-is design only. Offline help on client `eaac1fd` still shows the global
-`--node` and the separate `storage --node` filter. This build rejects
-`--via` and has no `package` command group. The [migration decision](docs/design/TERMINAL.md#自动化与迁移)
-calls for a direct cutover. Update scripts together with the client. The
-new client will reject retired syntax with a migration hint before execution.
+The [command tree](docs/design/TERMINAL.md#命令分层与节点选择) is shared
+by the CLI and the TUI command bar. Job actions stay at the top level.
+`--via` selects the API endpoint. Command-local `--node` filters results or
+names a storage target. Update scripts with the client. Retired spellings
+fail before dispatch. See [script migration](README.md#updating-cli-scripts).
 
-The [minimal JSON error format](docs/design/TERMINAL.md#机器可读的命令错误)
-is also a design decision. Client `eaac1fd` still writes plain text to
-stderr for invalid options in JSON mode.
+`go test ./cmd/gdac ./internal/api -run 'TestRetiredSyntax|TestCommand|TestJSONDiagnostic|TestLostWriteResponse|TestHelp'`
+checks migration hints, help paths, completion, confirmation and JSON
+diagnostics. The loopback TLS test drops a response after accepting a
+write. Only the read-only check fails over to another voter.
+
+A checkout build passed an offline comparison of `help PATH`, `PATH -h`
+and `PATH --help` for 31 top-level commands and 34 subcommands. A separate
+smoke test rejected 22 retired invocations with empty stdout, a single
+`retired_syntax` JSON diagnostic on stderr and an unchanged temporary home.
+The offline PTY test exercised the updated dashboard command bar and
+membership commands. T07/T68 passed twice on a pair of loopback daemons
+with virtual GPU budgets. It waits for the destination replica before
+testing pinning, target conflicts, protection against losing the last
+managed copy and successful single-replica deletion. No deployment or
+physical GPU workload was used for these checks.
+
+The final cutover passed `go test ./...`, `go test -race ./...`,
+`go vet ./...` and `make build`. The integration package took 222 s in the
+normal run and 217 s in the race run. T72 also checked catalog reads
+through an Entry while the test client could not dial a voter directly.
+T14 checks separate stdout reports and JSON stderr diagnostics.
+T08/T22/T30 verify that reusing a request ID with a changed payload
+returns `request_id_conflict` and the original ID.
 
 ## Current-network preflight and automation
 
@@ -187,7 +206,7 @@ of previously trusted entries. Direct control requests go to voters.
 A relay tunnels a second TLS connection to a voter chosen by the client.
 A reachable voter is needed for initial relay discovery. Later CLI processes
 can use the active Entry addresses saved in the client directory with
-`--node`. T72 simulates an unreachable direct voter by changing only the
+`--via`. T72 simulates an unreachable direct voter by changing only the
 test client's dial port. The real voter and the relay stay online.
 Issuing invitations and completing claims without a preassigned host
 require the network's signing authority on an active voting host.
@@ -404,7 +423,7 @@ job submission and output retrieval. It starts a second client directly in
 Overview and checks the 38×32 → 96×24 → 38×32 resize sequence and terminal
 restoration. This uses a PTY, without a physical phone or GPU.
 
-An enrolled second client verifies that the dashboard rejects `recover`
+An enrolled second client verifies that the dashboard rejects `network recover`
 but lets the user recall the command with Up. The test uses a placeholder
 and also checks the voting invitation warning before cancelling the prompt.
 The test opens a priority prompt as Operator, downgrades that device to
@@ -431,7 +450,7 @@ sequences. `TestFilterEditing`, `TestEditorClustersAndScrolling` and
 `TestEditingAcrossPrompts` cover filter reuse, cursor movement across CJK
 text and emoji, horizontal scrolling, priorities and node labels.
 
-The PTY test runs `:plan --live` and `:gdac node local` from Overview.
+The PTY test runs `:plan --live` and `:gdac node inspect local` from Overview.
 At 38 columns it edits a queued job with `:priority`, checks the result
 through a separate client and opens JSON output. The TUI receives an
 explicit client directory while the environment points elsewhere.

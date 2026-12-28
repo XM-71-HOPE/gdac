@@ -233,7 +233,7 @@ finalize="echo done >outputs/final"
 	if paused.Jobs[id1].ClosedAt != 0 {
 		t.Fatal("paused job has a closure time")
 	}
-	if got := r.cli("gc", "--apply"); !strings.Contains(got, "still eligible") {
+	if got := r.cli("node", "gc", "n0", "--apply"); !strings.Contains(got, "still eligible") {
 		t.Fatal(got)
 	}
 	before := time.Now().UnixMilli()
@@ -249,7 +249,7 @@ finalize="echo done >outputs/final"
 	if j.ClosedAt < before || j.ClosedAt > time.Now().UnixMilli() {
 		t.Fatal("invalid closed_at from /v1/status", j.ClosedAt)
 	}
-	if got := r.cli("gc", "--apply"); !strings.Contains(got, "removed instance") {
+	if got := r.cli("node", "gc", "n0", "--apply"); !strings.Contains(got, "removed instance") {
 		t.Fatal(got)
 	}
 	if data, err := os.ReadFile(r.dir + "/deployment/nodes/n0/work/outputs/" + id1 + "/final"); err != nil || string(data) != "done\n" {
@@ -337,7 +337,7 @@ func TestPackageTransferAndRetentionT07T68(t *testing.T) {
 		t.Fatal(err)
 	}
 	ref := "datasets/corpus@1.4.0"
-	r.cli("link", path, ref)
+	r.cli("package", "link", path, ref)
 	file := r.file("package.toml", `name="transfer"
 [requires]
 ram="1 GiB"
@@ -358,16 +358,38 @@ start="cat inputs/corpus/data"
 	if r.cli("logs", id1) != "verified\n" {
 		t.Fatal("wrong replica")
 	}
-	if got := r.cli("prune", "--node", "n1", "--auto", "--apply"); !strings.Contains(got, "writable") {
+	if got := r.cli("package", "prune", "--node", "n1", "--auto", "--apply"); !strings.Contains(got, "writable") {
 		t.Fatal(got)
 	}
-	if out := r.cli("transfer", ref, "--to", "n1"); !strings.Contains(out, `"done": true`) {
+	if msg := r.reject("--json", "package", "rm", ref, "--node", "n1"); !strings.Contains(msg, `"code":"replica_protected"`) {
+		t.Fatal(msg)
+	}
+	if out := r.cli("package", "transfer", ref, "--to", "n1"); !strings.Contains(out, `"done": true`) {
 		t.Fatal(out)
 	}
-	r.cli("import", path, ref)
-	if got := r.cli("prune", "--node", "n1", "--auto", "--apply"); !strings.Contains(got, "removed replica") {
+	r.cli("package", "import", path, ref)
+	if got := r.cli("package", "prune", "--node", "n1", "--auto", "--apply"); !strings.Contains(got, "removed replica") {
 		t.Fatal(got)
 	}
+	r.cli("package", "transfer", ref, "--to", "n1")
+	r.wait("n0", func(api.Status) bool {
+		var catalog control.Catalog
+		if err := json.Unmarshal([]byte(r.cli("--json", "package", "inspect", ref, "--node", "n1")), &catalog); err != nil {
+			t.Fatal(err)
+		}
+		return catalog.Versions[ref] != nil && catalog.Versions[ref].Replicas["n1"].Origin != ""
+	})
+	r.cli("package", "pin", ref, "--node", "n1")
+	r.reject("package", "rm", ref, "--node", "n1")
+	r.cli("package", "unpin", ref, "--node", "n1")
+	if msg := r.reject("--json", "--via", "n0", "package", "rm", ref, "--node", "n1"); !strings.Contains(msg, `"code":"target_mismatch"`) {
+		t.Fatal(msg)
+	}
+	r.reject("--via", "n1", "package", "rm", ref)
+	if got := r.cli("--via", "n1", "package", "rm", ref, "--node", "n1"); !strings.Contains(got, "removed replica") {
+		t.Fatal(got)
+	}
+	r.reject("package", "rm", ref, "--node", "n1")
 	if _, err := os.Stat(path + "/data"); err != nil {
 		t.Fatal("removed source", err)
 	}
@@ -465,11 +487,11 @@ func TestRevokedNodeAndClientFailoverT13(t *testing.T) {
 			t.Fatal(resp.Status)
 		}
 	}
-	r.cli("access", "n1", "operator")
+	r.cli("network", "access", "n1", "operator")
 	r.stop("n0")
 	r.wait("", func(s api.Status) bool { return len(s.Fleet) == 2 && s.Leader != "" })
-	r.cli("revoke", "--dir", root, "n0")
-	r.cli("revoke", "--dir", root, "n0")
+	r.cli("network", "revoke", "--dir", root, "n0")
+	r.cli("network", "revoke", "--dir", root, "n0")
 	if resp, err := client.Get(url + "/v1/status"); err == nil {
 		resp.Body.Close()
 		t.Fatal("revoked client received an HTTP response")
@@ -502,7 +524,7 @@ func TestRepairAfterPauseT61(t *testing.T) {
 	if err := os.WriteFile(src+"/sample", []byte("clean\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	r.cli("import", src, ref)
+	r.cli("package", "import", src, ref)
 	job := r.file("repair.toml", `name="repair"
 auto_transfer=true
 [requires]

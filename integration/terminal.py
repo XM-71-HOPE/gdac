@@ -135,7 +135,7 @@ start = "python -c 'import sys; assert sys.prefix != sys.base_prefix' && echo ve
             expect(master, b"Node actions")
             os.write(master, b"j\r")
             expect(master, b"Saved settings for local")
-            assert json.loads(cli("--json", "node", "local"))["hardware"]["backfill"]
+            assert json.loads(cli("--json", "node", "inspect", "local"))["hardware"]["backfill"]
             os.write(master, b"hl")
             expect(master, b"Node details")
             os.write(master, b"v")
@@ -148,8 +148,8 @@ start = "python -c 'import sys; assert sys.prefix != sys.base_prefix' && echo ve
             expect(master, b"LOCAL TEMPLATES")
             os.write(master, b"\t")
             expect(master, b"[1 Jobs")
-            cli("import", env_dir, "envs/python@1.0.0")
-            assert cli("templates").strip() == "@smoke"
+            cli("package", "import", env_dir, "envs/python@1.0.0")
+            assert cli("template", "list").strip() == "@smoke"
             report = cli("check", "@smoke")
             assert "unverified" in report, report
             assert not (node / "work/instances").exists()
@@ -189,7 +189,7 @@ start = "python -c 'import sys; assert sys.prefix != sys.base_prefix' && echo ve
             expect(master, b"GPU VRAM")
             os.write(master, b":plan --live\r")
             expect(master, b"Simulation only. No jobs will run.")
-            os.write(master, b":gdac node local\r")
+            os.write(master, b":gdac node inspect local\r")
             expect(master, b"Backfill       On")
             # The two-column node report can fit entirely on this screen.
             # Exercise End with a report guaranteed to require scrolling.
@@ -250,27 +250,27 @@ start = "python -c 'import sys; assert sys.prefix != sys.base_prefix' && echo ve
         assert "Verify venv output" in terminal_output("job", job_id)
         assert cli("jobs", "--closed", "-s").split() == [job_id[:8], "terminal-smoke", "succeeded", "local"]
         assert cli("jobs", "--state", "succeeded", "--since", "24h", "-n", "1", "--shortstat") == "1 job  1 succeeded\n"
-        assert cli("--node", "local", "jobs", "--all", "--node", "other", "-s") == ""
+        assert cli("--via", "local", "jobs", "--all", "--node", "other", "-s") == ""
         assert cli("nodes", "--role", "compute", "--state", "ready", "-s").split() == ["local", "compute", "ready"]
-        node_info = json.loads(cli("--json", "node", "local"))
+        node_info = json.loads(cli("--json", "node", "inspect", "local"))
         assert node_info["id"] == "local" and node_info["role"] == "compute" and node_info["hardware"]["backfill"]
         assert node_info["presence"] == "online" and node_info["readiness"] == "ready" and node_info["last_seen_at"] > 0
         filtered, = json.loads(cli("--json", "nodes", "--presence", "online", "--readiness", "ready"))
         assert filtered["id"] == "local" and filtered["state"] == "ready"
-        assert "virtual-0" in terminal_output("node", "local")
-        assert cli("templates", "--short") == "@smoke\n"
-        assert "VRAM/GPU" in terminal_output("templates")
-        assert "1 member · 1 active" in terminal_output("network", "--shortstat")
-        assert "envs/python@1.0.0" in terminal_output("storage")
+        assert "virtual-0" in terminal_output("node", "inspect", "local")
+        assert cli("template", "list", "--short") == "@smoke\n"
+        assert "VRAM/GPU" in terminal_output("template", "list")
+        assert "1 member · 1 active" in terminal_output("network", "list", "--shortstat")
+        assert "envs/python@1.0.0" in terminal_output("package", "list")
         source = node / "inbox/sample"
         source.mkdir()
         (source / "data").write_text("original")
-        cli("link", source, "sample@1.0.0")
-        assert "Verified sample@1.0.0" in terminal_output("verify", "sample@1.0.0")
+        cli("package", "link", source, "sample@1.0.0")
+        assert "Verified sample@1.0.0" in terminal_output("package", "verify", "sample@1.0.0")
         (source / "data").write_text("changed")
-        failure = terminal_output("verify", "sample@1.0.0", exit_code=1)
+        failure = terminal_output("package", "verify", "sample@1.0.0", exit_code=1)
         assert failure.count("Verification failed") == 1 and "manifest mismatch" in failure, failure
-        assert "Instance cleanup preview" in terminal_output("gc")
+        assert "Instance cleanup preview" in terminal_output("node", "gc", "local")
         assert "dry run only" in terminal_output("check", "@smoke")
         assert "No jobs will run" in terminal_output("plan", "--live")
         assert "Stop the local gdacd" in terminal_output("stop", "-h")
@@ -303,7 +303,7 @@ start = "python -c 'import sys; assert sys.prefix != sys.base_prefix' && echo ve
         cli("describe", "waiting", "First draft")
         # The command line must inherit an explicit --dir even if GDAC_HOME
         # points elsewhere. Confirm the change through a separate CLI client.
-        with process([BIN / "gdac", "--dir", root / "client", "--node", "local", "tui"],
+        with process([BIN / "gdac", "--dir", root / "client", "--via", "local", "tui"],
                      stdin=slave, stdout=slave, stderr=slave,
                      env=dict(env, GDAC_HOME=str(work / "missing"))) as dashboard:
             expect(master, b"waiting")
@@ -441,23 +441,23 @@ path.write_text(text)
         assert len(json.loads(cli("--json", "status"))["jobs"]) == 5
         # A second device keeps the same open dashboard as its access changes.
         invite = work / "observer.invite"
-        cli("invite", "--id", "observer", "--host", "127.0.0.1", "--port",
+        cli("network", "invite", "--id", "observer", "--host", "127.0.0.1", "--port",
             str(free_ports()), "--access", "operator", "--out", invite)
-        cli("join", "--dir", work / "observer", invite)
+        cli("network", "join", "--dir", work / "observer", invite)
         fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 24, 120, 0, 0))
         while select.select([master], [], [], 0)[0]:
             os.read(master, 8192)
         with process([BIN / "gdac", "--dir", work / "observer/client", "tui"],
                      stdin=slave, stdout=slave, stderr=slave, env=env) as dashboard:
             expect(master, b"Scheduler  local")
-            os.write(master, b":recover PLACEHOLDER\r")
-            expect(master, b"usage: gdac recover")
+            os.write(master, b":network recover PLACEHOLDER\r")
+            expect(master, b"usage: gdac network recover")
             # Rejected commands are still available in this session.
             os.write(master, b":\x1b[A")
-            expect(master, ":recover PLACEHOLDER▏".encode())
-            os.write(master, b"\x15help recover\r")
+            expect(master, ":network recover PLACEHOLDER▏".encode())
+            os.write(master, b"\x15help network recover\r")
             expect(master, b"Never pass a code")
-            os.write(master, b":invite --id lab --role voter --host 127.0.0.1 --out x\r")
+            os.write(master, b":network invite --id lab --role voter --host 127.0.0.1 --out x\r")
             expect(master, b"--trust-voter required")
             os.write(master, b" --trust-voter\r")
             expect(master, b"Full network control")
@@ -466,15 +466,15 @@ path.write_text(text)
             initial = json.loads(cli("--json", "job", "waiting"))["priority"]
             os.write(master, b"+123")
             expect(master, b"Enter save")
-            cli("access", "observer", "viewer")
+            cli("network", "access", "observer", "viewer")
             expect(master, b"Viewer")
             os.write(master, b"\r")
             expect(master, b"Viewer: read-only")
             os.write(master, b":nodes --presence online\r")
             expect(master, b"Presence")
-            cli("access", "observer", "none")
+            cli("network", "access", "observer", "none")
             expect(master, b"Access denied")
-            cli("access", "observer", "operator")
+            cli("network", "access", "observer", "operator")
             expect(master, b"+ priority")
             assert json.loads(cli("--json", "job", "waiting"))["priority"] == initial
             os.write(master, b"q")

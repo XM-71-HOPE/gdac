@@ -19,6 +19,7 @@ import (
 	"gdac/internal/cluster"
 	"gdac/internal/config"
 	"gdac/internal/control"
+	"gdac/internal/diagnostic"
 	"gdac/internal/domain"
 	"gdac/internal/local"
 	"gdac/internal/scheduler"
@@ -26,7 +27,7 @@ import (
 
 func initialize(args []string, out io.Writer) error {
 	f := flag.NewFlagSet("init", flag.ContinueOnError)
-	f.SetOutput(out)
+	f.SetOutput(io.Discard)
 	role := f.String("role", "", "initial voting node: compute (default) or voter")
 	id := f.String("id", "local", "initial node ID")
 	host := f.String("my-host", "", "hostname or IP address other nodes use to reach this node")
@@ -58,7 +59,7 @@ func initialize(args []string, out io.Writer) error {
 		if err := initJoin(*root, *host); err != nil {
 			return err
 		}
-		fmt.Fprintln(out, "Ready for gdac join in", *root)
+		fmt.Fprintln(out, "Ready for gdac network join in", *root)
 		return nil
 	}
 	if *role != "" && !cluster.Role(*role).Votes() {
@@ -104,7 +105,8 @@ func initialize(args []string, out io.Writer) error {
 }
 
 type commonOptions struct {
-	node        string
+	via         string
+	explicitVia bool
 	dir         string
 	json        bool
 	request     string
@@ -112,65 +114,9 @@ type commonOptions struct {
 	showVersion bool
 }
 
-func (o *commonOptions) parseFlags(args []string) ([]string, error) {
-	flags := flag.NewFlagSet("gdac", flag.ContinueOnError)
-	flags.SetOutput(io.Discard)
-	flags.StringVar(&o.dir, "dir", o.dir, "client credentials directory")
-	flags.Func("node", "API endpoint to contact", oneOption(&o.node))
-	flags.BoolVar(&o.showVersion, "version", false, "show client revision")
-	flags.BoolVar(&o.json, "json", false, "print JSON")
-	flags.Func("request-id", "idempotency key", oneOption(&o.request))
-	if err := flags.Parse(args); err != nil {
-		return nil, err
-	}
-	return flags.Args(), nil
-}
-
-func (o commonOptions) remote(ctx context.Context, args []string, in io.Reader, out io.Writer) (err error) {
-	args, err = o.parseFlags(args)
-	if errors.Is(err, flag.ErrHelp) {
-		return showHelp(out, nil)
-	}
-	if err != nil {
-		return err
-	}
-	if o.showVersion {
-		if len(args) > 0 || o.request != "" {
-			return errors.New("usage: gdac [--json] --version")
-		}
-		return version(out, o.json)
-	}
-	if len(args) == 0 {
-		return errors.New("missing command")
-	}
-	if len(args) == 2 && helpFlag(args[1]) {
-		return showHelp(out, args[:1])
-	}
-	if args[0] == "check" {
-		defer func() {
-			if err != nil {
-				err = checkError{err}
-			}
-		}()
-	}
-	if err := o.validateOptions(args); err != nil {
-		return err
-	}
-	if o.request == "" {
-		o.request = config.ID()
-	}
-	if o.fromTUI {
-		if err := standaloneOnly(args); err != nil {
-			return err
-		}
-	}
-	switch args[0] {
-	case "help":
-		return showHelp(out, args[1:])
-	case "invite":
+func (o commonOptions) remote(ctx context.Context, args []string, in io.Reader, out io.Writer) error {
+	if args[0] == "invite" {
 		return o.invite(ctx, args[1:], in, out)
-	case "plan":
-		return o.simulate(ctx, args[1:], in, out)
 	}
 	if o.fromTUI && args[0] == "tui" {
 		return errors.New("already in the dashboard")
@@ -186,7 +132,7 @@ func (o commonOptions) remote(ctx context.Context, args []string, in io.Reader, 
 	switch args[0] {
 	case "templates":
 		if len(args) != 1 {
-			return errors.New("usage: gdac templates [--short | --shortstat]")
+			return errors.New("usage: gdac template list [--short | --shortstat]")
 		}
 		if mode != fullReport {
 			names, err := templateNames(o.dir)
@@ -211,6 +157,8 @@ func (o commonOptions) remote(ctx context.Context, args []string, in io.Reader, 
 		}
 	}
 	switch args[0] {
+	case "gc", "link", "import", "transfer", "verify", "unlink", "pin", "unpin", "allow-auto", "storage", "inspect", "rm", "prune":
+		return o.storage(ctx, args, out)
 	case "status", "job", "jobs", "nodes":
 		return o.inspect(ctx, args, out, mode)
 	case "node":
@@ -218,26 +166,21 @@ func (o commonOptions) remote(ctx context.Context, args []string, in io.Reader, 
 			return o.inspect(ctx, args, out, mode)
 		}
 	}
-	if _, known := lookupTopic(args[0]); !known {
-		return fmt.Errorf("unknown command %q. See gdac help", args[0])
-	}
 	c, err := api.Open(o.dir)
 	if err != nil {
-		return err
+		return diagnostic.Wrap("client_not_configured", err)
 	}
 	switch args[0] {
 	case "node":
 		return nodePolicy(ctx, c, o, args, out)
-	case "gc", "link", "import", "transfer", "verify", "unlink", "pin", "allow-auto", "storage", "prune":
-		return storage(ctx, c, o.node, args, out, o.json)
 	case "recover":
 		return recoverClient(ctx, c, o, args[1:], in, out)
 	case "access":
 		if len(args) != 3 || !cluster.Access(args[2]).Valid() {
-			return errors.New("usage: gdac access NODE none|viewer|operator|admin")
+			return errors.New("usage: gdac network access NODE none|viewer|operator|admin")
 		}
 		var nodes map[string]cluster.Participant
-		if err := c.Call(ctx, o.node, "/v1/access", config.ChangeAccess{Node: args[1], Access: cluster.Access(args[2])}, &nodes); err != nil {
+		if err := c.Call(ctx, o.via, "/v1/access", config.ChangeAccess{Node: args[1], Access: cluster.Access(args[2])}, &nodes); err != nil {
 			return err
 		}
 		if o.json {
@@ -253,16 +196,16 @@ func (o commonOptions) remote(ctx context.Context, args []string, in io.Reader, 
 		var nodes map[string]cluster.Participant
 		if args[0] == "network" {
 			if len(args) != 1 {
-				return errors.New("usage: gdac network [--short | --shortstat]")
+				return errors.New("usage: gdac network list [--short | --shortstat]")
 			}
-			if err := c.Call(ctx, o.node, "/v1/network", nil, &nodes); err != nil {
+			if err := c.Call(ctx, o.via, "/v1/network", nil, &nodes); err != nil {
 				return err
 			}
 		} else {
 			if len(args) != 2 {
-				return errors.New("usage: gdac remove NODE")
+				return errors.New("usage: gdac network remove NODE")
 			}
-			if err := c.Call(ctx, o.node, "/v1/remove", args[1], &nodes); err != nil {
+			if err := c.Call(ctx, o.via, "/v1/remove", args[1], &nodes); err != nil {
 				return err
 			}
 		}
@@ -289,7 +232,7 @@ func (o commonOptions) remote(ctx context.Context, args []string, in io.Reader, 
 			return errors.New("usage: gdac snapshot")
 		}
 		var snap scheduler.Snapshot
-		if err := c.Call(ctx, o.node, "/v1/snapshot", nil, &snap); err != nil {
+		if err := c.Call(ctx, o.via, "/v1/snapshot", nil, &snap); err != nil {
 			return err
 		}
 		return printJSON(out, snap)
@@ -300,10 +243,10 @@ func (o commonOptions) remote(ctx context.Context, args []string, in io.Reader, 
 		} else if len(args) != 1 {
 			return errors.New("usage: gdac tui [--overview]")
 		}
-		return tui(c, o.node, o.dir, out, start)
+		return tui(c, o.via, o.dir, out, start)
 	case "fetch", "logs":
 		var st api.Status
-		if err := c.Call(ctx, o.node, "/v1/status", nil, &st); err != nil {
+		if err := c.Call(ctx, o.via, "/v1/status", nil, &st); err != nil {
 			return err
 		}
 		if args[0] == "fetch" {
@@ -366,7 +309,7 @@ func (o commonOptions) remote(ctx context.Context, args []string, in io.Reader, 
 					scope = domain.ExclusiveNode
 				}
 				if old := opts.Requires.GPU.Exclusive; old != "" && old != scope {
-					return errors.New("choose either --exclusive or --exclusive-node")
+					return diagnostic.Errorf("conflicting_options", "choose either --exclusive or --exclusive-node")
 				}
 				opts.Requires.GPU.Exclusive = scope
 			case "--details":
@@ -402,7 +345,7 @@ func (o commonOptions) remote(ctx context.Context, args []string, in io.Reader, 
 		}
 		spec, err := domain.ParseNamedSpec(b, name)
 		if err != nil {
-			return err
+			return diagnostic.Wrap("invalid_spec", err)
 		}
 		if description != nil {
 			if err := domain.ValidateDescription(*description); err != nil {
@@ -462,8 +405,8 @@ func (o commonOptions) remote(ctx context.Context, args []string, in io.Reader, 
 
 func (o commonOptions) action(ctx context.Context, c *api.Client, a control.Action, out io.Writer) error {
 	var j control.Job
-	if err := c.Call(ctx, o.node, "/v1/actions", a, &j); err != nil {
-		return fmt.Errorf("%w (request ID %s)", err, o.request)
+	if err := c.Call(ctx, o.via, "/v1/actions", a, &j); err != nil {
+		return &requestError{err, a.RequestID}
 	}
 	if o.json {
 		return printJSON(out, j)
@@ -521,10 +464,10 @@ func (o commonOptions) inspect(ctx context.Context, args []string, out io.Writer
 	}
 	c, err := api.Open(o.dir)
 	if err != nil {
-		return err
+		return diagnostic.Wrap("client_not_configured", err)
 	}
 	var d dashboard
-	if err = c.Call(ctx, o.node, "/v1/status", nil, &d.view); err != nil {
+	if err = c.Call(ctx, o.via, "/v1/status", nil, &d.view); err != nil {
 		return err
 	}
 	st := d.view
@@ -557,7 +500,7 @@ func (o commonOptions) inspect(ctx context.Context, args []string, out io.Writer
 	default:
 		d.members = st.Members
 		if d.members == nil {
-			err = c.Call(ctx, o.node, "/v1/network", nil, &d.members)
+			err = c.Call(ctx, o.via, "/v1/network", nil, &d.members)
 		}
 		if err != nil {
 			return err

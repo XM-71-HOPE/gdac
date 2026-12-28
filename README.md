@@ -48,12 +48,12 @@ gdac nodes                           # Roles, availability, GPUs, memory and run
 gdac nodes --role worker --state offline
 gdac nodes --presence unconfirmed     # Registered, waiting for a fresh heartbeat
 gdac nodes --presence online --readiness unavailable
-gdac node fedodesk                   # Devices, assignments and node settings
-gdac network -s                      # Membership, including pending invitations
+gdac node inspect fedodesk           # Devices, assignments and node settings
+gdac network list -s                 # Membership, including pending invitations
 gdac --json status                   # Complete status snapshot, including history
 ```
 
-Use `gdac network` for enrollment. An `active` member can be offline.
+Use `gdac network list` for enrollment. An `active` member can be offline.
 Use `gdac nodes` for two independent checks.
 
 - **Presence** covers every role. The control plane recently heard from an
@@ -93,10 +93,10 @@ The default order puts open jobs first by priority then queue order,
 followed by the latest closures. Use `--sort priority|submitted|closed`,
 `--order asc|desc` and `-n COUNT` to change the order and limit. Sorting
 by closure time selects closed jobs unless combined with `--all`.
-`gdac --node A jobs --node B` queries A for jobs whose latest attempt
+`gdac --via A jobs --node B` queries A for jobs whose latest attempt
 was assigned to B. `gdac status JOB` remains an alias for `gdac job JOB`.
 
-`status`, `jobs`, `nodes`, `network` and `templates` accept `-s` or `--short`
+`status`, `jobs`, `nodes`, `network list` and `template list` accept `-s` or `--short`
 for compact output and `--shortstat` for counts. Choose one output format.
 For scripts that previously read the table from `gdac status -s`, use
 `gdac jobs -a -s`. The full `gdac --json status` snapshot is unchanged.
@@ -115,6 +115,39 @@ changes, removal, storage operations and template lists.
 `logs` streams the original bytes. It rejects `--json`, as do interactive
 editing, the TUI, template operations other than listing, local setup,
 invitations, enrollment, recovery and offline revocation.
+
+### Updating CLI scripts
+
+Keep job verbs at the top level, for example `gdac pause train`. Use
+`gdac help package`, `gdac help network`, `gdac help node` or
+`gdac help template` for the other groups. The CLI and dashboard reject
+retired spellings before execution. See the [migration table](docs/design/TERMINAL.md#自动化与迁移).
+Move the old **global** node selector to `--via` and keep the target
+filter after the command.
+
+```sh
+gdac --via desk jobs --node rent
+gdac --via desk package list --node rent
+gdac --via desk node inspect rent
+gdac --via desk network list
+```
+
+With `--json`, a failure writes one object to stderr. Read `error.code`
+for branching, `error.message` for the explanation and `error.request_id`
+when present. For example, a duplicate job name can return
+
+```json
+{"error":{"code":"name_conflict","message":"job name already in use","request_id":"run-17"}}
+```
+
+`retired_syntax` includes a migration hint. `result_unknown` means a write
+may have taken effect. Inspect state before retrying and keep the same
+request ID and payload for deduplicated operations. Always check the exit
+code. A failed `check` or `package verify` can still return a valid report
+on stdout. Update the voting daemons for specific server-side error codes.
+With older daemons the CLI falls back to HTTP categories such as `conflict`.
+
+### Reading terminal reports
 
 In the terminal, `gdac jobs` keeps rows together and lists reasons below
 the table under **Diagnostics**. Match the job ID to the row above. Use
@@ -284,20 +317,22 @@ An explicit subset must be present in full.
 
 Use **Nodes → Enter** in the dashboard or run the following commands with
 operator credentials. Replace `local` with an online `compute` or `worker`
-node ID. The global `--node` flag selects the trusted API endpoint.
+node ID. The global `--via` flag selects a voter or an Entry relay.
 
 ```sh
-gdac node local
-gdac node local sharing on
-gdac node local backfill off
-gdac node local auto-transfer off
-gdac node local labels "training,local"
+gdac node inspect local
+gdac node sharing local on
+gdac node backfill local off
+gdac node auto-transfer local off
+gdac node labels local "training,local"
 ```
 
-For example, `gdac --node home node rental backfill on` changes the worker
+For example, `gdac --via home node backfill rental on` changes the worker
 named `rental` through the trusted host `home`. The `voter` and `entry`
 roles have no compute settings. A voter can process this request and an
-entry can relay it to a voter.
+entry can relay it to a voter. If the ID is also a setting name, use
+`gdac node sharing -- labels on` to enable sharing on the node named
+`labels`. An ambiguous order is rejected before applying settings.
 
 Each field override persists in replicated state across restarts. Fields
 without overrides keep their local configuration. Upgrade all daemons before
@@ -314,7 +349,10 @@ using node edits. Older daemons can discard overrides when writing state.
 
 ## Work with packages
 
-Node paths are local to the server selected by `--node`. By default, create
+Node paths belong to the voting host selected by `--node` or, if omitted,
+the configured default host. For local file operations an explicit `--via`
+must match that host. Directory queries can use another voter or an Entry
+to inspect replicas on any node. By default, create
 an `inbox` directory under that node's directory and put a dataset in it.
 Additional allowed paths can be set as absolute `link_roots` on that node.
 Never authorize a directory containing node credentials. The package scanner
@@ -322,16 +360,16 @@ rejects symbolic links. A link leaves the external directory in place. An
 import copies its contents into managed storage.
 
 ```sh
-gdac link "$GDAC_ROOT/nodes/local/inbox/books" datasets/books@1.4.0
-gdac verify datasets/books@1.4.0
-gdac storage
+gdac package link "$GDAC_ROOT/nodes/local/inbox/books" datasets/books@1.4.0
+gdac package verify datasets/books@1.4.0
+gdac package list
 ```
 
-`gdac verify` exits 0 on success and 1 on failure. A failed content check
+`gdac package verify` exits 0 on success and 1 on failure. A failed content check
 marks the replica invalid. With `--json` or redirected stdout, the replica
 record still includes the `invalid` reason. Diagnostics go to stderr. A
 request error such as an unknown version can fail without a replica record.
-After restoring the original contents, rerun `verify` to clear the flag.
+After restoring the original contents, rerun `package verify` to clear the flag.
 
 Add a package requirement to a job and refer to `inputs/books` in its commands.
 
@@ -340,24 +378,33 @@ Add a package requirement to a job and refer to `inputs/books` in its commands.
 books = { name = "datasets/books", version = ">=1.2.0, <2.0.0" }
 ```
 
-Use `gdac transfer datasets/books@1.4.0 --to NODE` for an explicit transfer.
+Use `gdac package transfer datasets/books@1.4.0 --to NODE` for an explicit transfer.
 In the JSON reply, check `error` first and then `done`. An existing replica
 can return `done=true` with an empty ID. Only pending transfers need polling
-by ID in `gdac storage`. In `gdac --node desk storage --node rent`, the
+by ID in `gdac package list`. In `gdac --via desk package list --node rent`, the
 first node serves the request and the second filters replicas and transfers.
 Omit the second option to see the entire catalog.
 
-`gdac pin datasets/books@1.4.0 true` protects that node's replica from
-ordinary cleanup. Use `false` to remove the protection.
+`gdac package pin datasets/books@1.4.0 --node desk` protects that replica from
+ordinary cleanup. Use `gdac package unpin datasets/books@1.4.0 --node desk` to
+remove the protection.
 `gdac submit job.toml --auto-transfer` allows the scheduler to fill a missing
-input on an otherwise idle node. Use `gdac allow-auto datasets/books@1.4.0 false`
+input on an otherwise idle node. Use `gdac package allow-auto datasets/books@1.4.0 false`
 to disable automatic transfer of all versions of the package. Preview cleanup
-with `gdac prune --node NODE --auto --unused-for 7d`. Applying the preview
+with `gdac package prune --node NODE --auto --unused-for 7d`. Applying the preview
 requires repeating the selection with `--apply`. Combining `--apply` with
 `--dry-run` is an error. Cleanup runs on the selected voting host only.
 Worker catalog entries can be inspected, but remote Worker cleanup is
 unsupported. A writable external link
 alone cannot justify removing the last managed copy.
+
+To remove one managed replica, preview it with
+`gdac package prune datasets/books@1.4.0 --node desk`. Then run
+`gdac package rm datasets/books@1.4.0 --node desk` to apply the same
+protection checks to that one copy. The target is required. Missing or
+protected copies return a nonzero exit code. For an external link,
+`gdac package unlink datasets/books@1.4.0 --node desk` removes the
+registration and keeps the external files.
 
 ## Interactive dashboard
 
@@ -465,15 +512,16 @@ running, Esc hides it and `:` brings it back. It continues running while
 hidden. The dashboard displays up to 64 KiB per result. For longer logs,
 use **View logs** or the standalone CLI.
 
+Press Tab in the command bar to complete a command or subcommand.
 Client commands inherit the dashboard's client directory and API endpoint.
 Local commands such as `start` and `stop` use their usual node directories.
 Supply their own `--dir` when working with a different deployment. Commands
 that cancel jobs, stop services, retire nodes or apply cleanup require
 confirmation. Nested `tui` and `plan -` are unavailable.
 
-Run `gdac recover` and `gdac revoke` in a separate shell. Help stays
+Run `gdac network recover` and `gdac network revoke` in a separate shell. Help stays
 available in the dashboard. The command bar keeps up to 50 entries in
-memory for this session, including failed commands such as `:recover`.
+memory for this session, including failed commands such as `:network recover`.
 Use a private file or stdin for the recovery code. Revocation uses the
 signing host's local deployment root, which may belong to a different
 network from the dashboard.
@@ -597,7 +645,7 @@ synchronized. Allow TCP 9870 for client requests, relay connections,
 worker polling and file transfers among participating devices. Restrict
 control ports 9871 and 9872 to the voting hosts. To change the service role,
 retire the identity and enroll a new ID. To change client access, use
-`gdac access`.
+`gdac network access`.
 
 ### Device access and recovery
 
@@ -617,12 +665,12 @@ The first bootstrap voter starts as Admin. To give an enrolled device
 read-only access, then allow job management, run these commands as Admin.
 
 ```sh
-gdac access book viewer
-gdac network
-gdac access book operator
+gdac network access book viewer
+gdac network list
+gdac network access book operator
 ```
 
-Use `gdac access book none` to withdraw client access. The daemon keeps its
+Use `gdac network access book none` to withdraw client access. The daemon keeps its
 role. A demoted or removed Admin's unclaimed invitations are cancelled.
 Other Admins have the same authority as the founder. All Operators must
 trust one another. A Viewer can see descriptions and scheduling metadata.
@@ -634,7 +682,7 @@ If all Admins are unavailable, run the following on a remaining active
 member with a valid device client key and access to a voting majority.
 
 ```sh
-gdac recover --file /secure/current.code --out /secure/next.code
+gdac network recover --file /secure/current.code --out /secure/next.code
 ```
 
 Omit `--file` to read the current code from standard input. Use a fresh
@@ -662,7 +710,7 @@ a fresh root and run the following.
 ```sh
 gdac init --id home --my-host home.lab.example
 gdac start
-gdac invite --id rental --role worker
+gdac network invite --id rental --role worker
 ```
 
 This creates a private `rental.invite` file in the current directory.
@@ -670,8 +718,8 @@ Choose another new file with `--out FILE`. The Admin chooses the ID, role,
 access, port and lifetime. The joining device supplies its own address.
 
 `gdac network create` is an alias for `gdac init`. Any Admin can request
-an invitation. Use `gdac invite --dir ROOT ...` for a custom deployment
-root or `gdac --dir CLIENT_DIR invite ...` for a device client. Signing
+an invitation. Use `gdac network invite --dir ROOT ...` for a custom deployment
+root or `gdac --dir CLIENT_DIR network invite ...` for a device client. Signing
 requires a live majority and a reachable voting host with the network's
 signing authority available. The API does not return the signing keys.
 With the issuer offline, a majority can still schedule work and change
@@ -681,9 +729,9 @@ If the signer is temporarily unavailable, restore it and retry before expiry.
 
 ```sh
 # A laptop for observation. Its default role is entry.
-gdac invite --id book --access viewer --out book.invite
+gdac network invite --id book --access viewer --out book.invite
 # Only for a host trusted with the whole control plane.
-gdac invite --id nas --role voter --trust-voter --out nas.invite
+gdac network invite --id nas --role voter --trust-voter --out nas.invite
 ```
 
 For `compute` and `voter`, confirm trust when prompted or pass
@@ -714,12 +762,12 @@ Older v2 signers may reject the retry field.
 On the worker, with a fresh root, run the following.
 
 ```sh
-gdac join rental.invite --my-host rental.lab.example
+gdac network join rental.invite --my-host rental.lab.example
 gdac start
 ```
 
 Use `gdac init --join --my-host rental.lab.example` to preconfigure an
-empty root instead. In that case, `gdac join rental.invite` suffices.
+empty root instead. In that case, `gdac network join rental.invite` suffices.
 The first accepted claim fixes the host. Retries reuse the saved proof
 and host. A plain `gdac init` creates a separate deployment. Join refuses to merge
 deployments or replace existing history. After an interrupted claim, retry
@@ -728,7 +776,7 @@ invitation after enrollment. The new host receives its own credentials.
 Run the following on the administrator host or any device with Viewer access.
 
 ```sh
-gdac network
+gdac network list
 gdac status
 ```
 
@@ -737,7 +785,7 @@ a voting host already named in the invitation. For example, on the joining
 device, try the following instead of the first join command.
 
 ```sh
-gdac join rental.invite --my-host rental.lab.example --try-connect 10.0.0.11
+gdac network join rental.invite --my-host rental.lab.example --try-connect 10.0.0.11
 ```
 
 This tries the supplied host first using the invitation's ports, original
@@ -756,17 +804,17 @@ existing state. Changing the registered host itself is not supported yet.
 
 Upgrade all voting daemons before issuing hostless invitations and use
 an updated CLI for redemption. Existing v2 directories and pre-addressed
-invitations still work. The legacy `init --host` alias and `invite --host`
+invitations still work. The legacy `init --host` alias and `network invite --host`
 option remain available. With a pre-addressed invitation omit `--my-host`
 at join time.
 
 A `compute` or `voter` joins as a learner and votes after promotion.
 Finish one membership change before starting the next. The CLI remembers
-trusted control endpoints and active entries after `status` or `network`.
+trusted control endpoints and active entries after `status` or `network list`.
 Refresh each device client before retiring its only known endpoint.
 
-To use `book` as a relay, first run `gdac network` with a reachable voter
-and a writable client directory. Later, `gdac --node book status` can
+To use `book` as a relay, first run `gdac network list` with a reachable voter
+and a writable client directory. Later, `gdac --via book status` can
 use the saved entry address even if the client can no longer reach any
 voter directly. The entry needs a route to a known voter. The client
 verifies both identities, and the voter checks the original client's
@@ -775,10 +823,10 @@ operations such as reading logs still require the destination host.
 
 A `worker` polls trusted endpoints for preparation requests, granted
 commands and authorized transfers. Use
-`gdac transfer REF --to rental` on a trusted endpoint or submit with
+`gdac package transfer REF --to rental` on a trusted endpoint or submit with
 `--auto-transfer`. Operator logs and output downloads contact the worker
-directly. Cluster management and local storage commands such as `import`,
-`prune` and `gc` require a trusted endpoint. Automated cleanup on trusted
+directly. Cluster management and local storage commands such as `package import`,
+`package prune` and `node gc` require a trusted endpoint. Automated cleanup on trusted
 hosts never relies on a worker as the surviving copy.
 
 Workers still need to be trusted with the environments they prepare, data
@@ -787,9 +835,9 @@ each worker's original node directory for reconciliation. A missing host
 or lost disk cannot prove that a running job stopped.
 
 Before retiring a worker, finish its jobs and transfers, fetch any outputs
-and preserve needed packages. Use `gdac leave` on the running worker or
-`gdac remove rental` from an Admin device. Keep a majority online until
-`gdac network` reports `removed`. Use `remove` to withdraw an unused
+and preserve needed packages. Use `gdac network leave` on the running worker or
+`gdac network remove rental` from an Admin device. Keep a majority online until
+`gdac network list` reports `removed`. Use `network remove` to withdraw an unused
 invitation or an abandoned learner too. Retired node IDs stay reserved.
 Retirement leaves files on disk and does not revoke certificates.
 Follow the separate revocation procedure below when withdrawing trust.
@@ -820,10 +868,11 @@ Set `"role":"worker"`, `"role":"voter"` or `"role":"entry"` per host as
 needed. A topology needs at least one voting member. Older lists with
 `"entry_only":true` still work. Later additions can use invitations.
 
-By default, status, checks and job actions try the next endpoint after
-connection failure. Job actions reuse their original request ID. Use
-`--node ID` to pin a specific endpoint. Package operations address a specific
-host and do not change destinations on error.
+By default, status, checks and job actions try another endpoint after
+a connection failure before transmission. After an uncertain write, check
+the result before retrying with the original request ID. Use
+`--via ID` to pin a specific endpoint. Operations on local replicas keep
+their original target on error.
 
 ### Signing authority and revocation
 
@@ -832,7 +881,7 @@ encrypted invitation receipts and revocation lists under `ROOT/offline/`. Keep a
 after each change. An active voter running from `ROOT/nodes/ID` can sign
 invitations while that directory is available. The daemon checks both
 authority certificates against this network. Granting Admin access or
-running `gdac recover` never copies the signing keys.
+running `gdac network recover` never copies the signing keys.
 
 To move issuance, stop issuing invitations and changing revocation lists.
 Take the old issuer offline or detach its signing directory. Securely move
@@ -844,9 +893,9 @@ signing authority is permanently lost, ordinary scheduling and access
 changes can continue with a majority, but new certificates require a new
 network.
 
-Use `gdac remove NODE` for membership retirement. For certificate
-revocation, run `gdac revoke NODE` on the current signing host (or use
-`gdac revoke --dir ./deployment NODE`). This local operation requires
+Use `gdac network remove NODE` for membership retirement. For certificate
+revocation, run `gdac network revoke NODE` on the current signing host (or use
+`gdac network revoke --dir ./deployment NODE`). This local operation requires
 custody of the authority keys. It revokes the device's service and client
 certificates, plus the control certificate for a voting member. Distribute
 `offline/control/revoked.der` to voters as `control/revoked.der`. Distribute
@@ -905,7 +954,7 @@ reserving a device. Only one assignment can run. Once a command has
 started, subsequent attempts use the original private instance and exact
 input manifests. Changes inside its venv persist for that job. A missing
 instance at resume is an execution failure. Correct the cause and submit
-a new job. Inspect disposable private environments with `gdac --node ID gc`
+a new job. Inspect disposable private environments with `gdac node gc ID`
 and repeat with `--apply` to remove eligible instances. This leaves outputs,
 shared caches and package directories in place.
 
@@ -928,11 +977,11 @@ hide the commands needed to run that job.
 ```sh
 gdac template new train
 gdac template edit train
-gdac templates
+gdac template list
 gdac template show train
 gdac template copy train baseline
 gdac template save 8e66baf5 historical
-gdac template remove baseline
+gdac template rm baseline
 ```
 
 In **4 Templates**, press `n` to create, `e` to edit the selected file,
@@ -952,8 +1001,8 @@ Each submission snapshots a new job. To retry an uncertain submission,
 reuse the original ID and parameters, for example
 `gdac --request-id run-17 submit @train`. Reusing the ID for a different
 action or payload fails. Explicit request IDs apply to job submission
-(including `new`), job edits and controls, and `node NODE KEY VALUE` changes.
-Storage operations such as `pin`, network administration and read-only
+(including `new`), job edits and controls, and `node SETTING NODE VALUE` changes.
+Storage operations such as `package pin`, network administration and read-only
 commands reject explicit request IDs.
 
 Each job gets a permanent, random 32-digit hexadecimal ID. The table displays

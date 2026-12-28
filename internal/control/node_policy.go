@@ -7,6 +7,7 @@ import (
 	"strings"
 	"unicode"
 
+	"gdac/internal/diagnostic"
 	"gdac/internal/scheduler"
 )
 
@@ -53,7 +54,7 @@ func (s *State) ApplyNodePolicy(a Action, f Fleet) error {
 	}
 	if old, ok := s.Requests[a.RequestID]; ok {
 		if old.Fingerprint != key {
-			return errors.New("request ID already used for different parameters")
+			return diagnostic.Errorf("request_id_conflict", "request ID already used for different parameters")
 		}
 		return nil
 	}

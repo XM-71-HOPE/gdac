@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 
+	"gdac/internal/diagnostic"
 	"gdac/internal/domain"
 )
 
@@ -40,13 +41,13 @@ func ResolveJob(jobs map[string]*Job, ref string) (*Job, error) {
 		byID := !nameOnly && (id == key || len(id) == 32 && strings.HasPrefix(id, key))
 		if key != "" && (byName || byID) {
 			if found != nil {
-				return nil, fmt.Errorf("ambiguous job %q, use a full ID, '#prefix' or @name", ref)
+				return nil, diagnostic.Errorf("ambiguous_reference", "ambiguous job %q, use a full ID, '#prefix' or @name", ref)
 			}
 			found = j
 		}
 	}
 	if found == nil {
-		return nil, fmt.Errorf("unknown job %q, use the ID for a closed job", ref)
+		return nil, diagnostic.Errorf("not_found", "unknown job %q, use the ID for a closed job", ref)
 	}
 	return found, nil
 }
@@ -57,7 +58,7 @@ func (s *State) availableName(name, except string) error {
 	}
 	for id, j := range s.Jobs {
 		if name == id || (id != except && j.Result == "" && j.Spec.Name == name) {
-			return fmt.Errorf("job name %q already in use by %s", name, id)
+			return diagnostic.Errorf("name_conflict", "job name %q already in use by %s", name, id)
 		}
 	}
 	return nil

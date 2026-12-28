@@ -37,7 +37,7 @@ func TestHostnameEnrollmentT76(t *testing.T) {
 	for k, id := range []string{"book", "nas", "compute"} {
 		dir := r.dir + "/" + id
 		role := []string{"entry", "voter", "compute"}[k]
-		args := []string{"--dir", root + "/client", "invite", "--id", id, "--role", role, "--port", fmt.Sprint(ps[k+1]), "--access", "viewer"}
+		args := []string{"--dir", root + "/client", "network", "invite", "--id", id, "--role", role, "--port", fmt.Sprint(ps[k+1]), "--access", "viewer"}
 		if k != 0 {
 			args = append(args, "--trust-voter")
 		}
@@ -54,16 +54,16 @@ func TestHostnameEnrollmentT76(t *testing.T) {
 		if p := state.Members[id]; p.API != "" || p.Compute != nil || string(p.Kind()) != role {
 			t.Fatal("reserved an address or changed the invited role", p)
 		}
-		if got := r.reject("join", "--dir", dir, invite); !strings.Contains(got, "--my-host") {
+		if got := r.reject("network", "join", "--dir", dir, invite); !strings.Contains(got, "--my-host") {
 			t.Fatal(got)
 		}
 		if k == 0 {
 			r.cli("init", "--dir", dir, "--join", "--my-host", "localhost")
-			r.cli("join", invite, "--dir", dir, "--try-connect", "127.0.0.2")
+			r.cli("network", "join", invite, "--dir", dir, "--try-connect", "127.0.0.2")
 		} else {
-			r.cli("join", "--dir", dir, invite, "--my-host", "localhost", "--try-connect", "127.0.0.1")
+			r.cli("network", "join", "--dir", dir, invite, "--my-host", "localhost", "--try-connect", "127.0.0.1")
 		}
-		if got := r.reject("join", "--dir", dir+"2", invite, "--my-host", "localhost"); !strings.Contains(got, "already claimed") {
+		if got := r.reject("network", "join", "--dir", dir+"2", invite, "--my-host", "localhost"); !strings.Contains(got, "already claimed") {
 			t.Fatal(got)
 		}
 		dirs[id] = dir + "/nodes/" + id
@@ -104,19 +104,19 @@ func TestHostnameEnrollmentT76(t *testing.T) {
 			t.Fatalf("lost hostname for %s: %v", id, p)
 		}
 	}
-	r.cli("--dir", root+"/client", "--node", "book", "status")
+	r.cli("--dir", root+"/client", "--via", "book", "status")
 	// A rejected host must be correctable with the same local proof.
 	dir := r.dir + "/worker"
-	r.cli("--dir", root+"/client", "invite", "--id", "worker", "--role", "worker", "--port", fmt.Sprint(ps[0]), "--out", dir+".invite")
-	if msg := r.reject("join", "--dir", dir, dir+".invite", "--my-host", "LOCALHOST"); !strings.Contains(msg, "endpoint already reserved") {
+	r.cli("--dir", root+"/client", "network", "invite", "--id", "worker", "--role", "worker", "--port", fmt.Sprint(ps[0]), "--out", dir+".invite")
+	if msg := r.reject("network", "join", "--dir", dir, dir+".invite", "--my-host", "LOCALHOST"); !strings.Contains(msg, "endpoint already reserved") {
 		t.Fatal(msg)
 	}
-	r.cli("join", "--dir", dir, dir+".invite", "--my-host", "127.0.0.2")
+	r.cli("network", "join", "--dir", dir, dir+".invite", "--my-host", "127.0.0.2")
 	var claim config.Claim
 	if err := local.Read(dir+"/join.json", &claim); err != nil || claim.Host != "127.0.0.2" {
 		t.Fatal("corrected host missing", err)
 	}
-	r.cli("revoke", "--dir", root, "book")
+	r.cli("network", "revoke", "--dir", root, "book")
 	r.reject("--dir", r.dir+"/book/client", "status")
 }
 
@@ -184,7 +184,7 @@ func TestVoterIPChangeT77(t *testing.T) {
 			var s api.Status
 			if err == nil && json.Unmarshal(b, &s) == nil && s.Leader != "" && len(s.Fleet) == 3 {
 				if first == 2 {
-					if out, err := run("gdac", "access", "v1", "viewer").CombinedOutput(); err != nil {
+					if out, err := run("gdac", "network", "access", "v1", "viewer").CombinedOutput(); err != nil {
 						t.Fatalf("%v: %s", err, out)
 					}
 				} else if s.Members["v1"].Access != cluster.Viewer {

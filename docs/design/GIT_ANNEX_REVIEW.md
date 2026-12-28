@@ -52,7 +52,7 @@ git ls-tree -r Existing/main
 
 本次登记后，原件的 inode、权限、大小、修改时间及 SHA-256 均未改变，原目录没有新增文件。目录仓库没有持有这两个数据对象。显式从 Existing 复制到另一仓库后，目标两份内容都通过校验。通过第三个仓库在两个远端之间复制可能需要中间暂存，不能假设没有额外磁盘开销。
 
-**必须区分两种 import。** 旧式 `git annex import <路径>` 默认会移走源文件，不能用来实现 `gdac link`。本次使用的是带 `--from` 的特殊远端方式。[官方 import 文档](https://git-annex.branchable.com/git-annex-import/)
+**必须区分两种 import。** 旧式 `git annex import <路径>` 默认会移走源文件，不能用来实现 `gdac package link`。本次使用的是带 `--from` 的特殊远端方式。[官方 import 文档](https://git-annex.branchable.com/git-annex-import/)
 
 外部索引正常修改后，重新导入只报告索引变化。再改一个字节并恢复原修改时间、保持大小不变，重新导入未发现变化。强制按文件内容计算 Key 发现不匹配，按旧 Key 取回时校验失败。这说明外部目录登记只提供某一时刻的记录。若仍允许外部写入，即使开跑前校验也无法冻结训练期间的内容。
 

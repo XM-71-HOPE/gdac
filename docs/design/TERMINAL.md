@@ -4,11 +4,11 @@ GDAC 的终端面向两类使用场景。人在工作站或手机 SSH 上查看�
 
 ## 命令分层与节点选择
 
-**已确认的目标语法，尚未实现。** 本节定义 CLI 和 TUI 命令栏共用的语法。下文的现有命令表和[使用说明](../../README.md)仍按当前客户端编写。
+CLI 和 TUI 命令栏共用命令目录与解析规则。参见[使用说明](../../README.md#updating-cli-scripts)。
 
 **Job 是默认操作对象。** 提交、查询和控制任务直接用顶层命令，不要求再写一层 `job`，也不为每个动词维护两套并行语法。默认对象类型不代表默认选中某个任务。`pause JOB` 等操作仍须指定对象。`job JOB` 保留单任务查询的含义，任务名无需避开 `pause`、`cancel` 等动词。
 
-| 操作范围 | 目标语法示例（省略 `gdac`） |
+| 操作范围 | 语法示例（省略 `gdac`） |
 | --- | --- |
 | 本机服务和全局视图 | `init`、`start`、`stop`、`status`、`tui`、`plan --live` |
 | 任务 | `check FILE`、`submit FILE`、`jobs`、`job JOB`、`pause JOB`、`resume JOB`、`cancel JOB`、`logs JOB` |
@@ -25,7 +25,7 @@ GDAC 的终端面向两类使用场景。人在工作站或手机 SSH 上查看�
 - 命令内的 `--node NODE` 只表示该操作的节点范围。`jobs --node rent` 筛选最近一次执行位于 rent 的任务，`package list --node rent` 筛选 rent 的副本及相关传输。已有明确对象位置的命令直接使用位置参数或方向选项，如 `node inspect rent` 和 `package transfer REF --to rent`。
 - 显式入口不可用、目标不可达或组合不受支持时，报告错误。不能把目标改成入口，也不能把仅用于筛选的 Worker 当作控制端。省略筛选条件的目录查询仍返回整个可见目录。
 
-| 操作 | 现行语法 | 目标语法 |
+| 操作 | 旧语法（已拒绝） | 当前语法 |
 | --- | --- | --- |
 | 经 desk 查询 rent 上的任务 | `gdac --node desk jobs --node rent` | `gdac --via desk jobs --node rent` |
 | 经 desk 查询 rent 的副本和传输 | `gdac --node desk storage --node rent` | `gdac --via desk package list --node rent` |
@@ -33,9 +33,26 @@ GDAC 的终端面向两类使用场景。人在工作站或手机 SSH 上查看�
 
 ### 自动化与迁移
 
+迁移脚本时按操作对象更新。下表省略 `gdac`，左列仅用于识别旧命令。
+
+| 已停用的写法 | 当前写法 |
+| --- | --- |
+| `network`、`invite`、`join`、`leave` | `network list`、`network invite`、`network join`、`network leave` |
+| `remove NODE`、`revoke NODE` | `network remove NODE`、`network revoke NODE` |
+| `access NODE LEVEL`、`recover` | `network access NODE LEVEL`、`network recover` |
+| `node NODE`、`node NODE SETTING VALUE` | `node inspect NODE`、`node SETTING NODE VALUE` |
+| `--node NODE gc` | `node gc NODE` |
+| `storage [REF]` | `package list [REF]`，查询单个版本也可用 `package inspect REF` |
+| `link`、`import`、`unlink`、`verify` | 在原动词前加 `package`，用 `--node NODE` 指定本地副本的位置 |
+| `pin REF true`、`pin REF false` | `package pin REF`、`package unpin REF` |
+| `allow-auto`、`transfer`、`prune` | `package allow-auto`、`package transfer`、`package prune` |
+| `template`、`templates`、`template remove NAME` | `template list`、`template list`、`template rm NAME` |
+
+节点 ID 可能与设置名重名。例如 `node sharing labels on` 按新旧顺序可以修改两台不同的机器。此时拒绝执行，用 `node sharing -- labels on` 表示修改名为 `labels` 的节点。命令栏按 Tab 补全命令或子命令。
+
 脚本可统一组装 `gdac --json --via ENTRY`，再追加命令和业务参数。切换入口只能改变连接路径。验收时用两个不同的入口查询同一目标，在相同权限、相同快照下比较结果。再固定入口、切换筛选目标，确认查询范围独立变化。写操作还要验证目标缺失或冲突时不会误操作入口。
 
-**新语法上线时直接切换，不设兼容期。** CLI 和 TUI 命令栏识别已替换的旧写法仅用于提示迁移。必须在发出请求或修改文件前拒绝，不能自动改写后执行。CLI 返回非零退出码，迁移提示写入 stderr，`--json` 遵循[机器可读的命令错误](#机器可读的命令错误)约定，stdout 保持为空。
+**已直接切换，不设兼容期。** CLI 和 TUI 命令栏识别已替换的旧写法仅用于提示迁移。必须在发出请求或修改文件前拒绝，不能自动改写后执行。CLI 返回非零退出码，迁移提示写入 stderr，`--json` 遵循[机器可读的命令错误](#机器可读的命令错误)约定，stdout 保持为空。
 
 例如，旧命令 `gdac --node desk storage --node rent` 应提示 `Use gdac --via desk package list --node rent instead.` 只有表示入口的全局 `--node` 改为 `--via`。命令内的筛选参数保留原义，不能全局替换。无法唯一确定新写法时，提示对应的帮助入口，不猜测操作目标。
 
@@ -49,9 +66,9 @@ GDAC 的终端面向两类使用场景。人在工作站或手机 SSH 上查看�
 | 哪些任务还需要关注 | `jobs` | Jobs 默认的 Open 视图 |
 | 过去发生了什么 | `jobs --closed`、`jobs --all`、`--since` | Jobs 的 `f` 筛选和 `a` 切换 |
 | 为什么某项任务还在等 | `job JOB`，兼容 `status JOB` | Jobs 选中后按 `l` |
-| 谁在线、哪张卡在忙 | `nodes`、`node NODE` | Nodes 及详情、Overview |
-| 谁是网络成员，客户端有什么权限，邀请有没有兑换 | `network` | `:network`、Nodes 详情 |
-| 哪些定义可以复用 | `templates`、`template show` | Templates |
+| 谁在线、哪张卡在忙 | `nodes`、`node inspect NODE` | Nodes 及详情、Overview |
+| 谁是网络成员，客户端有什么权限，邀请有没有兑换 | `network list` | `:network list`、Nodes 详情 |
+| 哪些定义可以复用 | `template list`、`template show` | Templates |
 
 - 总览显示汇总、需要留意的例外和下一步查询入口。列表用于横向比较。长文本、完整 ID、命令和逐卡读数放在详情里。增加可选字段时，先考虑详情和搜索，避免每项信息都占一列。
 - Open 和 Closed 取决于最终结果。暂停、被抢占或执行状态未知的任务仍属 Open。成功、失败、取消均属 Closed。任务关闭与资源释放分开显示。
@@ -63,7 +80,7 @@ GDAC 的终端面向两类使用场景。人在工作站或手机 SSH 上查看�
 
 Viewer 可以筛选、查看状态和调度计划。当前客户端权限来自投票节点的状态响应，与列表中选中的设备权限相互独立。受限的操作给出只读提示。服务器对 Viewer 隐藏命令正文和外部链接路径，日志和产物需要 Operator。通过终端直接调用接口也需相同权限。Viewer 可维护本地模板。从网络 Job 生成可执行草稿或模板需要 Operator，避免把脱敏占位符保存为命令。暂时失联时保留上次快照并标明断线。收到明确的访问拒绝后清空网络快照，关闭旧命令结果，丢弃当时仍在途的命令回显并显示权限被拒绝。这不撤销已提交的操作。
 
-`recover` 和 `revoke` 只能在独立 CLI 执行。TUI 仍可查看两项命令的帮助。`recover` 遵循普通命令的历史规则，执行失败后也可以在本次会话中调出。恢复码从文件或标准输入读取，交互终端关闭回显。吊销由签发主机操作本地部署目录，不能从仪表盘所连网络推断签发目录。TUI 邀请投票节点时须带 `--trust-voter`，并在核对目标和全网控制权提示后输入 `trust`。
+`network recover` 和 `network revoke` 只能在独立 CLI 执行。TUI 仍可查看两项命令的帮助。`network recover` 遵循普通命令的历史规则，执行失败后也可以在本次会话中调出。恢复码从文件或标准输入读取，交互终端关闭回显。吊销由签发主机操作本地部署目录，不能从仪表盘所连网络推断签发目录。TUI 邀请投票节点时须带 `--trust-voter`，并在核对目标和全网控制权提示后输入 `trust`。
 
 ## 文案与 CLI 输出
 
@@ -79,7 +96,7 @@ Viewer 可以筛选、查看状态和调度计划。当前客户端权限来自�
 
 - 命令帮助来自同一份索引，`help COMMAND`、`COMMAND --help` 和 `:help COMMAND` 应一致。帮助无需连接 daemon。全局选项放在命令前，命令自己的筛选选项放在命令后。
 - 默认报告按标题、数据、必要提示分组，数字右对齐，单位放在列标题或紧跟数值。整列无值时可省略。窄终端容不下表格时按记录换行，保留字段含义。
-- 终端的 `jobs`、`nodes`、`templates`、`storage` 先连续列出记录，再把异常放入对应表下方的 `Diagnostics`。重复出现的包名还要带节点。任务诊断沿用列表的消歧短 ID，筛选后仍可关联。没有异常就省略这一节。
+- 终端的 `jobs`、`nodes`、`template list`、`package list` 先连续列出记录，再把异常放入对应表下方的 `Diagnostics`。重复出现的包名还要带节点。任务诊断沿用列表的消歧短 ID，筛选后仍可关联。没有异常就省略这一节。
 - `jobs`、`job`、`plan` 和 `check` 的逐节点原因分行显示，折行后对齐原因列。现有调度预览以字符串返回等待原因，客户端只在调度原因中识别计划内按序出现的节点前缀。普通失败信息保持原文。快照缺少完整任务历史，`plan` 在每组等待原因上方保留一次完整 ID。
 - `status` 的资源与任务统计、`job` 的状态与资源要求、`node` 的节点信息与设置在宽度允许时左右并排。按实际显示列宽判断，两组信息放不下就上下排列。
 - 操作回执优先在一行给出动作、对象和相关字段，过长则分行。提交成功给出带完整 ID 的查询命令，之后的设置和控制回执避免反复打印 ID。异步请求保留 `Requested` 和回执时的实际状态，不能提前宣告暂停、恢复或退出已经完成。
@@ -91,12 +108,12 @@ Viewer 可以筛选、查看状态和调度计划。当前客户端权限来自�
 - [静态预检](FILES_AND_ENVIRONMENT.md#静态预检的时间范围)只针对当前可达的资源。任一节点匹配返回 0。无匹配且无待确认的硬件信息返回 1，包括没有在线算力的完整快照。无匹配且仍有未知结果、输入无效或取不到报告时返回 2。完成的报告保留在 stdout，TUI 也保留逐节点原因。诊断走 stderr。
 - `check` 重定向或用 `--json` 保留原节点到说明文字的映射。`--details` 选择含 `nodes` 的 JSON，节点有 `result`、`code`、`reason`，硬件通过后按输入别名提供 `inputs`。客户端不从旧服务的英文描述推断成功。
 - `--json job JOB`、`--json status JOB` 和 `--json jobs` 共享当前观察到的 `state`、可选的 `node` 和 `reason`，保留历史 `attempts`。完整网络快照保持原格式。`fetch` 的 JSON 回执包含 `job_id` 和 `directory`。`logs` 保持原始字节，拒绝 `--json`。
-- `--request-id` 只用于会记录请求回执的任务变更和节点策略变更。同 ID 不同参数应拒绝。对 `pin` 等不能去重的命令显式传入该选项时，在操作前拒绝。
-- 当前客户端用全局 `--node` 选择请求端点，`storage --node` 独立筛选目录。新语法见[入口和目标](#入口和目标)。当前 `prune` 只清理提供服务的投票节点，目标冲突须拒绝。清理默认为预览，`--dry-run` 与 `--apply` 互斥。`check` 和 `submit` 的两种独占范围互斥，单一选项仍可覆盖 TOML。
+- `--request-id` 只用于会记录请求回执的任务变更和节点策略变更。同 ID 不同参数应拒绝。对 `package pin` 等不能去重的命令显式传入该选项时，在操作前拒绝。
+- `package list` 和 `package inspect` 可经 Entry 或投票节点查询。`package rm` 需要明确的 `--node`，受与 `package prune` 相同的保护。节点本地写操作在目标投票节点执行，显式 `--via` 与目标冲突时拒绝。未指定可选目标时选择客户端配置的默认节点。`package prune` 和 `node gc` 默认为预览，`--dry-run` 与 `--apply` 互斥。`check` 和 `submit` 的两种独占范围互斥，单一选项仍可覆盖 TOML。
 
 ### 机器可读的命令错误
 
-**已确认的设计，尚未实现。** GDAC 报告能确认的事实，由用户、脚本或 Agent 决定下一步。普通终端沿用英文提示。指定 `--json` 时，CLI 将错误诊断作为一个 JSON 对象写到 stderr。
+GDAC 报告能确认的事实，由用户、脚本或 Agent 决定下一步。普通终端沿用英文提示。指定 `--json` 时，CLI 将错误诊断作为一个 JSON 对象写到 stderr。
 
 ```json
 {"error":{"code":"name_conflict","message":"Job name \"cqa\" is already in use."}}
@@ -104,7 +121,9 @@ Viewer 可以筛选、查看状态和调度计划。当前客户端权限来自�
 
 - 只要求 `error.code` 和 `error.message`。程序按稳定的 `code` 分支，英文 `message` 供人阅读，措辞可以调整。按实际需要增加错误码。有额外事实时可提供 `error.details`，遵守调用者的可见范围。
 - 请求已有去重 ID 时，用 `error.request_id` 原样返回。若写请求可能已经生效，但因断联无法确认，错误码应明确表示结果未知。不能仅凭超时断言提交失败或换新 ID 重发。
-- 保留现有退出码和 stdout 结果，包括 `check` 的无匹配报告和 `verify` 的无效副本记录。成功查到任务正在排队时，等待原因属于查询结果。
+- 保留现有退出码和 stdout 结果，包括 `check` 的无匹配报告和 `package verify` 的无效副本记录。成功查到任务正在排队时，等待原因属于查询结果。
+
+错误码包括 `retired_syntax`、`name_conflict`、`request_id_conflict`、`forbidden`、`no_match`、`check_inconclusive`、`replica_invalid` 和 `result_unknown` 等。投票节点可通过 `X-GDAC-Error-Code` 传递具体原因。旧服务缺少该字段时按 HTTP 状态归类。写请求已发出但响应丢失时，不自动改投另一入口。
 
 首版不提供重试策略、建议命令或完整的操作结果分类。请求回执查询与结构化调度诊断另议。
 

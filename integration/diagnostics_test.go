@@ -24,6 +24,20 @@ func (r *rig) cliExit(code int, args ...string) string {
 	if !ok || exit.ExitCode() != code || len(exit.Stderr) == 0 {
 		r.t.Fatalf("%v: expected exit %d, got %v, stdout %s", args, code, err, out)
 	}
+	if len(args) > 0 && args[0] == "--json" {
+		var payload struct {
+			Error struct {
+				Code    string
+				Message string
+			}
+		}
+		if err := json.Unmarshal(exit.Stderr, &payload); err != nil || payload.Error.Code == "" || payload.Error.Message == "" {
+			r.t.Fatalf("invalid diagnostic: %s", exit.Stderr)
+		}
+		if code == 1 && args[1] == "check" && payload.Error.Code != "no_match" {
+			r.t.Fatalf("wrong check code: %s", exit.Stderr)
+		}
+	}
 	return string(out)
 }
 
@@ -77,7 +91,7 @@ func TestVerifyExitStatusAndCheckT14(t *testing.T) {
 	}
 	const ref = "test/sample@1.0.0"
 	write("original")
-	r.cli("link", path, ref)
+	r.cli("package", "link", path, ref)
 	// A registration can become visible before the first hardware sample.
 	r.wait("n0", func(st api.Status) bool { return st.Health["n0"].Readiness == "ready" })
 	file := r.file("candidates.toml", `name="preview"
@@ -94,9 +108,9 @@ start=":"
 	if got := r.cli("check", file); !strings.Contains(got, "first="+ref+", second="+ref) {
 		t.Fatal("missing per-alias candidates", got)
 	}
-	r.cli("verify", ref)
+	r.cli("package", "verify", ref)
 	write("changed")
-	for _, args := range [][]string{{"verify", ref}, {"--json", "verify", ref}} {
+	for _, args := range [][]string{{"package", "verify", ref}, {"--json", "package", "verify", ref}} {
 		cmd := exec.Command(r.dir+"/gdac", args...)
 		cmd.Env = append(os.Environ(), "GDAC_HOME="+r.dir+"/deployment/client", "GORACE=halt_on_error=1 atexit_sleep_ms=0")
 		out, err := cmd.Output()
@@ -113,9 +127,9 @@ start=":"
 		t.Fatal("invalid replica still available", got)
 	}
 	// Pin returns the same replica type, but the pin operation succeeded.
-	r.cli("pin", ref, "true")
+	r.cli("package", "pin", ref)
 	write("original")
-	if got := r.cli("--json", "verify", ref); strings.Contains(got, `"invalid"`) {
+	if got := r.cli("--json", "package", "verify", ref); strings.Contains(got, `"invalid"`) {
 		t.Fatal("repaired replica still invalid", got)
 	}
 }
@@ -134,7 +148,7 @@ func TestPreflightTransfersAndStorageT08T14T22T30(t *testing.T) {
 		t.Fatal(err)
 	}
 	const ref = "audit/demo@1.0.0"
-	r.cli("import", path, ref)
+	r.cli("package", "import", path, ref)
 	const spec = `name="remote"
 [requires]
 ram="1 GiB"
@@ -165,12 +179,12 @@ start="cat inputs/input/value >outputs/result"
 	verify(1, "blocked", "missing_local", file)
 	verify(0, "transferable", "transfer", file, "--auto-transfer")
 	verify(0, "transferable", "transfer", auto)
-	r.cli("node", "rent", "auto-transfer", "off")
+	r.cli("node", "auto-transfer", "rent", "off")
 	verify(1, "blocked", "destination_disabled", auto)
-	r.cli("node", "rent", "auto-transfer", "on")
-	r.cli("allow-auto", ref, "false")
+	r.cli("node", "auto-transfer", "rent", "on")
+	r.cli("package", "allow-auto", ref, "false")
 	verify(1, "blocked", "package_disabled", auto)
-	r.cli("allow-auto", ref, "true")
+	r.cli("package", "allow-auto", ref, "true")
 	for _, pair := range [][2]string{{"--exclusive", "--exclusive-node"}, {"--exclusive-node", "--exclusive"}} {
 		for _, cmd := range []string{"check", "submit"} {
 			if msg := r.reject(cmd, file, pair[0], pair[1]); !strings.Contains(msg, "choose either") {
@@ -181,23 +195,23 @@ start="cat inputs/input/value >outputs/result"
 	if got := r.cliExit(2, "--json", "check", r.file("bad.toml", "[invalid")); got != "" {
 		t.Fatal(got)
 	}
-	if got := r.cliExit(1, "--request-id", "old-pin", "pin", ref, "true"); got != "" {
+	if got := r.cliExit(1, "--request-id", "old-pin", "package", "pin", ref); got != "" {
 		t.Fatal(got)
 	}
 	for _, args := range [][]string{
-		{"prune", ref, "--apply", "--dry-run"},
-		{"prune", ref, "--dry-run", "--apply"},
-		{"--node", "n0", "prune", ref, "--node", "rent", "--apply"},
-		{"prune", "--auto", "--apply", "--node", ""},
-		{"prune", "--auto", "--node", "--dry-run", "--apply"},
-		{"prune", "--node", "rent", "--auto", "--apply"},
+		{"package", "prune", ref, "--apply", "--dry-run"},
+		{"package", "prune", ref, "--dry-run", "--apply"},
+		{"--via", "n0", "package", "prune", ref, "--node", "rent", "--apply"},
+		{"package", "prune", "--auto", "--apply", "--node", ""},
+		{"package", "prune", "--auto", "--node", "--dry-run", "--apply"},
+		{"package", "prune", "--node", "rent", "--auto", "--apply"},
 	} {
 		r.reject(args...)
 	}
 	catalog := func(args ...string) control.Catalog {
 		t.Helper()
 		var c control.Catalog
-		out := r.cli(append([]string{"--json", "--node", "n0", "storage"}, args...)...)
+		out := r.cli(append([]string{"--json", "--via", "n0", "package", "list"}, args...)...)
 		if err := json.Unmarshal([]byte(out), &c); err != nil || c.Versions[ref] == nil {
 			t.Fatal(err, out)
 		}
@@ -211,16 +225,18 @@ start="cat inputs/input/value >outputs/result"
 	if got := strings.Fields(r.cli("--request-id", "run-once", "submit", file, "--auto-transfer"))[0]; got != id {
 		t.Fatal(got)
 	}
-	r.reject("--request-id", "run-once", "submit", file)
+	if msg := r.reject("--json", "--request-id", "run-once", "submit", file); !strings.Contains(msg, `"code":"request_id_conflict"`) || !strings.Contains(msg, `"request_id":"run-once"`) {
+		t.Fatal(msg)
+	}
 	r.wait("n0", func(s api.Status) bool { return s.Jobs[id].Result == control.Succeeded })
-	r.cli("allow-auto", ref, "false")
+	r.cli("package", "allow-auto", ref, "false")
 	verify(0, "ready", "local", file, "--name", "again")
 	c = catalog("--node", "rent")
 	if len(c.Versions[ref].Replicas) != 1 || c.Versions[ref].Replicas["rent"].Origin != "auto" || len(catalog().Versions[ref].Replicas) != 2 {
 		t.Fatal("wrong storage filter", c)
 	}
 	var done control.Transfer
-	out := r.cli("--json", "transfer", ref, "--to", "rent")
+	out := r.cli("--json", "package", "transfer", ref, "--to", "rent")
 	if err := json.Unmarshal([]byte(out), &done); err != nil || !done.Done || done.Error != "" || done.ID != "" {
 		t.Fatal(err, out)
 	}

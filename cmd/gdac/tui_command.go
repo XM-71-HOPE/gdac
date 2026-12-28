@@ -11,6 +11,8 @@ import (
 	"strings"
 	"unicode"
 
+	"gdac/internal/diagnostic"
+
 	"github.com/rivo/uniseg"
 )
 
@@ -74,26 +76,22 @@ func commandArgs(line string) ([]string, error) {
 	return args, nil
 }
 
-// Use the CLI flag parser so a gateway or --json cannot bypass a prompt.
-func commandConfirmation(args []string) string {
-	var opts commonOptions
-	rest, err := opts.parseFlags(args)
-	if err != nil || len(rest) == 0 {
-		return ""
-	}
-	if len(rest) == 2 && helpFlag(rest[1]) {
+func operationConfirmation(rest []string) string {
+	if len(rest) == 0 {
 		return ""
 	}
 	switch rest[0] {
-	case "kill", "cancel", "retry-cancel", "remove", "unlink":
+	case "kill", "cancel", "retry-cancel", "remove":
 		if len(rest) == 2 {
 			if rest[0] == "kill" {
 				return "kill"
 			}
 			return "yes"
 		}
+	case "rm", "unlink":
+		return "yes"
 	case "template":
-		if len(rest) == 3 && rest[1] == "remove" {
+		if len(rest) == 3 && rest[1] == "rm" {
 			return "yes"
 		}
 	case "leave", "stop", "access", "invite":
@@ -134,13 +132,17 @@ type commandResult struct {
 
 func dashboardCommand(ctx context.Context, home, node string, args []string, width int) commandResult {
 	var out commandOutput
-	opts := commonOptions{dir: home, node: node, fromTUI: true}
+	opts := commonOptions{dir: home, via: node, fromTUI: true}
 	err := opts.run(ctx, args, nil, &report{Writer: &out, width: width})
 	failed := err != nil && !errors.Is(err, flag.ErrHelp) && !errors.Is(err, errOutputLimit)
 	if failed && !errors.Is(err, errNoMatch) && !errors.Is(err, errInconclusive) {
 		out.buf.Reset()
 		out.truncated = false
-		_, _ = io.WriteString(&out, err.Error())
+		if opts.json {
+			writeDiagnostic(&out, err)
+		} else {
+			_, _ = io.WriteString(&out, err.Error())
+		}
 	}
 	text := strings.ToValidUTF8(strings.TrimSuffix(out.buf.String(), "\n"), "�")
 	if text == "" {
@@ -211,8 +213,12 @@ func (d *dashboard) commandInput(k rune) {
 		}
 		if b.confirm == "" {
 			var opts commonOptions
-			rest, err := opts.parseFlags(args)
-			if err != nil && !errors.Is(err, flag.ErrHelp) {
+			rest, err := opts.parseCommand(args)
+			if err != nil && diagnostic.Code(err, "") != "unknown_command" {
+				if diagnostic.Code(err, "") == "retired_syntax" {
+					b.result = &commandResult{output: err.Error(), failed: true}
+					return
+				}
 				// An invalid global flag can hide the command from the
 				// checks below. Leave it editable without recording it.
 				b.hint = err.Error()
@@ -223,7 +229,7 @@ func (d *dashboard) commandInput(k rune) {
 					*b = commandBar{index: len(d.historyLines), hint: err.Error()}
 					return
 				}
-				if rest[0] == "invite" && !(len(rest) == 2 && helpFlag(rest[1])) {
+				if rest[0] == "invite" {
 					var invite inviteOptions
 					if err := invite.parse(rest[1:], io.Discard); err != nil {
 						b.hint = err.Error()
@@ -239,7 +245,7 @@ func (d *dashboard) commandInput(k rune) {
 					}
 				}
 			}
-			b.confirm = commandConfirmation(args)
+			b.confirm = operationConfirmation(rest)
 			if b.confirm != "" {
 				return
 			}
@@ -256,7 +262,7 @@ func (d *dashboard) commandInput(k rune) {
 		}
 		b.index = len(d.historyLines)
 		b.confirm, b.hint, b.voter, b.answer = "", "", "", lineEditor{}
-		if editorCommand(args) && !(len(args) == 2 && helpFlag(args[1])) {
+		if editorCommand(args) && !helpFlag(args[len(args)-1]) {
 			if err := d.openEditor(args...); err != nil {
 				b.hint = err.Error()
 			} else {
@@ -268,6 +274,8 @@ func (d *dashboard) commandInput(k rune) {
 	case b.confirm != "":
 		b.hint = ""
 		b.answer.edit(k)
+	case k == '\t':
+		b.complete()
 	case k == keyUp || k == keyDown:
 		if b.index == len(d.historyLines) {
 			b.draft = string(b.text)
@@ -331,7 +339,7 @@ func (d *dashboard) drawCommand(lines []string, width int) {
 		hint = " Enter run  ↑↓ history  Esc back"
 	}
 	if width >= 70 {
-		hint = "  Enter run   ↑↓ history   ←→ move   Esc back   Type help for commands"
+		hint = "  Enter run   ↑↓ history   Tab complete   Esc back   Type help for commands"
 	}
 	switch {
 	case b.running:
@@ -415,4 +423,55 @@ func commandRows(output string, width int) []string {
 		rows = append(rows, cell(line[start:], width))
 	}
 	return rows
+}
+
+// Complete command words only. Never expand a path or reinterpret a quoted
+// argument in the command buffer.
+func (b *commandBar) complete() {
+	if b.cursor != len(b.text) {
+		return
+	}
+	line := string(b.text)
+	cut := strings.LastIndexAny(line, " \t") + 1
+	prefix := line[cut:]
+	parts, err := splitWords(line[:cut])
+	if len(parts) > 0 && parts[0] == "gdac" {
+		parts = parts[1:]
+	}
+	if err != nil {
+		return
+	}
+	for len(parts) > 0 && strings.HasPrefix(parts[0], "-") {
+		n := 1
+		switch parts[0] {
+		case "--via", "--dir", "--request-id":
+			n = 2
+		}
+		if len(parts) < n {
+			return
+		}
+		parts = parts[n:]
+	}
+	if len(parts) > 0 && parts[0] == "help" {
+		parts = parts[1:]
+	}
+	if len(parts) > 1 {
+		return
+	}
+	parent := ""
+	if len(parts) == 1 {
+		parent = parts[0]
+	}
+	var matches []string
+	for _, name := range commandNames(parent) {
+		if strings.HasPrefix(name, prefix) {
+			matches = append(matches, name)
+		}
+	}
+	b.hint = ""
+	if len(matches) == 1 {
+		b.setText(line[:cut] + matches[0] + " ")
+	} else {
+		b.hint = strings.Join(matches, "  ")
+	}
 }

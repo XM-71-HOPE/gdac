@@ -16,8 +16,18 @@ import (
 	"gdac/internal/api"
 	"gdac/internal/cluster"
 	"gdac/internal/control"
+	"gdac/internal/diagnostic"
 	"gdac/internal/identity"
 )
+
+// Preserve plain HTTP errors for existing clients. New clients can use the
+// code without parsing text (which may include user-supplied values).
+func writeAPIError(w http.ResponseWriter, err error, status int) {
+	if code := diagnostic.Code(err, ""); code != "" {
+		w.Header().Set(api.ErrorCodeHeader, code)
+	}
+	http.Error(w, err.Error(), status)
+}
 
 func respond(w http.ResponseWriter, v any) {
 	w.Header().Set("Content-Type", "application/json")
@@ -30,7 +40,7 @@ func readJSON(w http.ResponseWriter, r *http.Request, v any) bool {
 	// decoding so different descriptions cannot collapse to the same receipt.
 	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 256<<10))
 	if err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
+		writeAPIError(w, err, http.StatusBadRequest)
 		return false
 	}
 	if !utf8.Valid(body) {
@@ -40,7 +50,7 @@ func readJSON(w http.ResponseWriter, r *http.Request, v any) bool {
 	d := json.NewDecoder(bytes.NewReader(body))
 	d.DisallowUnknownFields()
 	if err := d.Decode(v); err != nil {
-		http.Error(w, err.Error(), 400)
+		writeAPIError(w, err, 400)
 		return false
 	}
 	if d.Decode(new(any)) != io.EOF {
@@ -119,12 +129,12 @@ func (s *server) status(w http.ResponseWriter, r *http.Request) {
 	}
 	st, err := control.Decode(v.State)
 	if err != nil {
-		http.Error(w, err.Error(), 500)
+		writeAPIError(w, err, 500)
 		return
 	}
 	f, err := fleet(v, st)
 	if err != nil {
-		http.Error(w, err.Error(), 500)
+		writeAPIError(w, err, 500)
 		return
 	}
 	if r.URL.Path == "/v1/snapshot" {
@@ -133,7 +143,7 @@ func (s *server) status(w http.ResponseWriter, r *http.Request) {
 	}
 	p, err := st.Preview(f)
 	if err != nil {
-		http.Error(w, err.Error(), 500)
+		writeAPIError(w, err, 500)
 		return
 	}
 	access := v.Network.Nodes[caller(r.Context())].Access
@@ -213,7 +223,7 @@ func (s *server) action(w http.ResponseWriter, r *http.Request) {
 		}
 		st, err := control.Decode(v.State)
 		if err != nil {
-			http.Error(w, err.Error(), 500)
+			writeAPIError(w, err, 500)
 			return
 		}
 		_, replay := st.Requests[a.RequestID]
@@ -242,13 +252,13 @@ func (s *server) action(w http.ResponseWriter, r *http.Request) {
 			j, err = st.Apply(a)
 		}
 		if err != nil {
-			http.Error(w, err.Error(), 409)
+			writeAPIError(w, err, 409)
 			return
 		}
 		if r.URL.Path == "/v1/check" {
 			f, err := fleet(v, st)
 			if err != nil {
-				http.Error(w, err.Error(), 500)
+				writeAPIError(w, err, 500)
 				return
 			}
 			report := preflight(v, st, j, f, time.Now().UnixMilli())
@@ -261,7 +271,7 @@ func (s *server) action(w http.ResponseWriter, r *http.Request) {
 		}
 		data, err := json.Marshal(st)
 		if err != nil {
-			http.Error(w, err.Error(), 500)
+			writeAPIError(w, err, 500)
 			return
 		}
 		if a.Node != nil {
@@ -296,7 +306,7 @@ func (s *server) logs(w http.ResponseWriter, r *http.Request) {
 	}
 	data, next, err := s.executor.Backend.LogsForCommand(id, offset)
 	if err != nil {
-		http.Error(w, err.Error(), 404)
+		writeAPIError(w, err, 404)
 		return
 	}
 	respond(w, api.Log{Data: data, Next: next})

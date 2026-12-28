@@ -11,6 +11,8 @@ import (
 	"maps"
 	"net"
 	"net/http"
+	"net/http/httptrace"
+	"regexp"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -19,6 +21,7 @@ import (
 	"gdac/internal/cluster"
 	"gdac/internal/config"
 	"gdac/internal/control"
+	"gdac/internal/diagnostic"
 	"gdac/internal/identity"
 	"gdac/internal/local"
 	"gdac/internal/scheduler"
@@ -81,6 +84,8 @@ func Open(dir string) (*Client, error) {
 	return c, nil
 }
 
+func (c *Client) DefaultEndpoint() string { return c.cfg.Default }
+
 func (c *Client) endpoints() map[string]string {
 	if p := c.known.Load(); p != nil {
 		return *p
@@ -106,7 +111,7 @@ func (c *Client) remember(out any) {
 		c.known.Store(&copy)
 		_ = local.Write(c.cache, copy)
 	}
-	// Entries are only transport hints for explicit --node requests. Never
+	// Entries are only transport hints for explicit --via requests. Never
 	// mix them into the voter set used for failover or the inner TLS peer.
 	if members != nil && c.relayCache != "" {
 		entries := make(map[string]string)
@@ -121,6 +126,10 @@ func (c *Client) remember(out any) {
 		}
 	}
 }
+
+const ErrorCodeHeader = "X-GDAC-Error-Code"
+
+var validErrorCode = regexp.MustCompile("^[a-z][a-z0-9_]{0,63}$")
 
 const CheckDetails = "/v1/check?details=1"
 
@@ -183,7 +192,7 @@ func (c *Client) call(ctx context.Context, node, path string, in, out any) error
 		}
 		if p := nodes[node]; p.Phase == cluster.Active {
 			if p.Kind() == cluster.Worker && !strings.HasPrefix(path, "/v1/logs/") && !strings.HasPrefix(path, "/v1/outputs/") {
-				return errors.New("worker does not provide a control endpoint")
+				return diagnostic.Errorf("unsupported_operation", "worker does not provide a control endpoint")
 			}
 			if p.Kind() == cluster.Entry {
 				return c.relay(ctx, node, p.API, path, in, out)
@@ -192,7 +201,7 @@ func (c *Client) call(ctx context.Context, node, path string, in, out any) error
 		}
 	}
 	if addr == "" {
-		return fmt.Errorf("%w: unknown endpoint %q", errUnavailable, node)
+		return diagnostic.Errorf("unavailable", "%w: unknown endpoint %q", errUnavailable, node)
 	}
 	return c.request(ctx, node, addr, path, in, out, nil)
 }
@@ -225,9 +234,20 @@ func (c *Client) request(ctx context.Context, node, addr, path string, in, out a
 	if err != nil {
 		return err
 	}
+	// A transport failure after sending a mutation gives no evidence that
+	// the action failed. Don't fall through to another voter on that basis.
+	var sent atomic.Bool
+	if mutating(path, in) {
+		req = req.WithContext(httptrace.WithClientTrace(req.Context(), &httptrace.ClientTrace{
+			WroteHeaders: func() { sent.Store(true) },
+		}))
+	}
 	resp, err := h.Do(req)
 	if err != nil {
-		return fmt.Errorf("%w: %w", errUnavailable, err)
+		if sent.Load() {
+			return unknownResult(err)
+		}
+		return diagnostic.Errorf("unavailable", "%w: %w", errUnavailable, err)
 	}
 	if output, ok := out.(*stream); ok && resp.StatusCode == http.StatusOK {
 		output.ReadCloser = resp.Body
@@ -236,19 +256,56 @@ func (c *Client) request(ctx context.Context, node, addr, path string, in, out a
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
 		b, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
-		if resp.StatusCode == 503 {
-			return fmt.Errorf("%w: %s", errUnavailable, bytes.TrimSpace(b))
+		code := resp.Header.Get(ErrorCodeHeader)
+		if !validErrorCode.MatchString(code) {
+			code = ""
 		}
-		if resp.StatusCode == http.StatusForbidden {
-			return fmt.Errorf("%w: %s", ErrForbidden, bytes.TrimSpace(b))
+		if code == "result_unknown" {
+			return unknownResult(errors.New(string(bytes.TrimSpace(b))))
 		}
-		return fmt.Errorf("%s: %s", resp.Status, bytes.TrimSpace(b))
+		err := fmt.Errorf("%s: %s", resp.Status, bytes.TrimSpace(b))
+		fallback := "service_error"
+		switch resp.StatusCode {
+		case http.StatusServiceUnavailable:
+			err = fmt.Errorf("%w: %s", errUnavailable, bytes.TrimSpace(b))
+			fallback = "unavailable"
+		case http.StatusForbidden:
+			err = fmt.Errorf("%w: %s", ErrForbidden, bytes.TrimSpace(b))
+			fallback = "forbidden"
+		case http.StatusBadRequest:
+			fallback = "invalid_argument"
+		case http.StatusNotFound:
+			fallback = "not_found"
+		case http.StatusConflict:
+			fallback = "conflict"
+		}
+		if code == "" {
+			code = fallback
+		}
+		return diagnostic.Wrap(code, err)
 	}
 	if err := json.NewDecoder(resp.Body).Decode(out); err != nil {
-		return err
+		if sent.Load() {
+			return unknownResult(err)
+		}
+		return diagnostic.Wrap("invalid_response", err)
 	}
 	c.remember(out)
 	return nil
+}
+
+func unknownResult(err error) error {
+	return diagnostic.Errorf("result_unknown", "request result unknown, check state before retrying: %w", err)
+}
+
+func mutating(path string, in any) bool {
+	if in == nil || path == "/v1/check" || path == CheckDetails || strings.HasPrefix(path, "/v1/worker/") || strings.HasPrefix(path, "/v1/entry/") {
+		return false
+	}
+	if a, ok := in.(StorageAction); ok {
+		return a.Kind != "storage" && ((a.Kind != "gc" && a.Kind != "prune") || a.Apply)
+	}
+	return true
 }
 
 type StorageAction struct {
@@ -261,6 +318,8 @@ type StorageAction struct {
 	UnusedSeconds int64  `json:"unused_seconds,omitempty"`
 	Apply         bool   `json:"apply,omitempty"`
 }
+
+const RemovedReplica = "removed replica"
 
 type Cleanup struct {
 	Ref    string `json:"ref"`
