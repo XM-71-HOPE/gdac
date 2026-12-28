@@ -531,9 +531,15 @@ dismisses old command output and shows **Access denied**. An in-flight
 command can still take effect, but its output is discarded. The dashboard
 never schedules work locally.
 
-Jobs opens on the live queue. The top line of counts covers all jobs closed
-in the last 24 hours, independent of the current filter. Filter changes affect
-only this dashboard session. They never dismiss results for another user.
+The header identifies the current scheduler. Jobs opens on the live queue.
+The counts above the divider cover all jobs closed in the last 24 hours,
+independent of the current filter. Filter changes affect only this dashboard
+session. They never dismiss results for another user.
+
+If there are no open jobs, press `a` to include closed jobs. If a search or
+filter hides all results, press `/` to edit the search or `f` to adjust filters.
+On an empty Jobs or Templates page, `n` creates a draft. Viewers can create
+local templates but cannot submit jobs.
 
 | Key | Action |
 | --- | --- |
@@ -541,7 +547,7 @@ only this dashboard session. They never dismiss results for another user.
 | Tab / Shift+Tab | Cycle through the views |
 | o | Open Overview or return to the last list |
 | g / n / a | In desktop Overview, focus GPUs, Nodes or Allocations |
-| Enter | Open actions for the selected job or node, or expand and restore the focused Overview panel |
+| Enter | Open the selected job or node menu, preview a template, or expand and restore the focused Overview panel |
 | ↑ / ↓ or k / j | Move the selection or scroll Overview |
 | l / → | Inspect the selected job or node. Press l again to close |
 | h / ← / Esc | Close details or return from Overview. Esc restores an expanded panel first |

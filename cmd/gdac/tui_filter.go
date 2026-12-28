@@ -222,8 +222,7 @@ func (d *dashboard) overlayFilter(lines []string, width int) {
 	d.overlayPanel(lines, d.panel(w, "Job filters", "", rows, memoryGroup{}), width, w)
 }
 
-// The stripe occupies the old rule row. Scope and counters have fixed slots,
-// independent of how many jobs match the local text search.
+// Scope and counters have fixed slots independent of the search results.
 func (d *dashboard) jobStripe(width int, now int64) string {
 	s := summarizeJobs(d.view, now)
 	q := d.query
@@ -256,9 +255,14 @@ func (d *dashboard) jobStripe(width int, now int64) string {
 	}
 	num := func(n, size int) string { return rightCell(fmt.Sprint(n), size) }
 	switch {
-	case width >= 72:
-		add(teal, "  f "+cell(scope, min(25, width-60)))
-		add(dim, "  Last 24h  ")
+	case width >= 76:
+		col := statusColumn(width)
+		add(teal, cell("  f "+scope, col-2))
+		label := "  Last 24h  "
+		if width-col < 51 {
+			label = "  24h "
+		}
+		add(dim, label)
 		success := dim
 		if good > 0 {
 			success = green
@@ -270,7 +274,11 @@ func (d *dashboard) jobStripe(width int, now int64) string {
 			add(dim, num(s.unknownTime, 5)+" undated")
 		}
 	case width >= 39:
-		add(teal, " f "+cell(scope, min(26, width-31)))
+		if width >= narrowWidth {
+			add(teal, cell("  f "+scope, statusColumn(width)-1))
+		} else {
+			add(teal, " f "+cell(scope, width-31))
+		}
 		add(dim, " 24h"+num(s.closed.total(), 4)+" closed")
 		add(style, num(bad, 4)+" failed")
 	default:

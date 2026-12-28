@@ -253,11 +253,12 @@ func TestActionOverlayPreservesDashboard(t *testing.T) {
 			!strings.Contains(frame, d.paint(highlight, cell("› a", 12))) {
 			t.Fatalf("lost the original selection or header: %s", frame)
 		}
-		d.view.Term = 57
-		if !strings.Contains(d.frame(120, 28), "Term 57") {
+		leader := d.view.Leader
+		d.view.Leader = "next"
+		if !strings.Contains(d.frame(120, 28), "Scheduler  next") {
 			t.Fatal("background is not live")
 		}
-		d.view.Term = 9
+		d.view.Leader = leader
 		d.input(27)
 		if d.frame(120, 28) != before {
 			t.Fatal("closing the menu changed the list or inspector")

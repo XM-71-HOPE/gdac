@@ -488,6 +488,14 @@ an existing destination.
 
 ## Additional end-to-end checks
 
+`TestListHeadersAndMenuHints`, `TestEmptyListMessages` and
+`TestEmptyJobFilters` exercise simulated terminal frames at 24–120 columns,
+including the 24×12 phone layout. They check the aligned scheduler and
+recent results, the Jobs divider and inspector, selection-specific key
+hints and the distinction between an empty queue and a filtered list.
+The local Templates page still offers creation when network access is
+read-only or denied. The PTY checks use isolated daemons and virtual GPUs.
+
 The [terminal design guide](docs/design/TERMINAL.md) records the interaction
 and reporting rules. Job description tests cover optional TOML, JSON and
 UTF-8 limits. The CLI and dashboard share text search, job identity and

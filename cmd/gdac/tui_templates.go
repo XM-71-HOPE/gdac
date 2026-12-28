@@ -173,8 +173,8 @@ func (d *dashboard) templateRows(width, height int) []string {
 	lines = append(lines, d.templateRow("", width))
 	for i := d.top; i < d.top+d.page; i++ {
 		switch {
-		case i == 0 && len(d.templates) == 0:
-			add(dim, "  No templates. n new")
+		case len(d.templates) == 0 && i < 2:
+			add(dim, d.emptyListRow(i, width))
 		case i >= len(d.templates):
 			add("", "")
 		default:
@@ -187,11 +187,13 @@ func (d *dashboard) templateRows(width, height int) []string {
 	} else {
 		add(amber, "  "+d.notice)
 	}
-	if width >= 60 {
+	if d.selected == "" {
+		d.emptyListKeys(width, add)
+	} else if width >= 60 {
 		add(dim, "  ↑↓ select  Tab view  r refresh  q quit"+d.commandKey(width, 40))
-		add("", "  Enter preview  n new  e edit  y copy  d remove")
+		add("", "  [Enter] Preview  n new  e edit  y copy  d remove")
 	} else {
-		add(dim, " jk move  Enter preview")
+		add(dim, "jk move [Enter] Preview")
 		add("", " n new  e edit  q quit")
 	}
 	return lines

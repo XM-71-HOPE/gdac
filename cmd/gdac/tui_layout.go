@@ -327,7 +327,16 @@ func (d *dashboard) message(width int) string {
 	return line
 }
 
+// Align the status and recent totals under Overview where space permits.
+func statusColumn(width int) int {
+	return min(31, width-27)
+}
+
 func (d *dashboard) heading(width, index, total int) []string {
+	leader := d.view.Leader
+	if leader == "" {
+		leader = "electing"
+	}
 	if width < narrowWidth {
 		tabs := ""
 		titles := []string{"1 Jobs", "2 Nodes", "3 Overview", "4 Templates"}
@@ -349,14 +358,14 @@ func (d *dashboard) heading(width, index, total int) []string {
 				tabs += d.paint(dim, " "+title+" ")
 			}
 		}
-		status := " Leader  " + d.view.Leader
+		status := " Scheduler  " + leader
 		style := dim
 		if d.offline == accessDenied {
 			style, status = coral, " "+accessDenied
 		} else if d.offline != "" {
 			style, status = coral, " Disconnected · "+d.offline
 		} else if d.view.Access == cluster.Viewer {
-			status = " Viewer · Leader " + d.view.Leader
+			status = " Viewer · " + leader
 		}
 		tabs += strings.Repeat(" ", spaces)
 		return []string{tabs, d.paint(style, cell(status, width))}
@@ -384,19 +393,9 @@ func (d *dashboard) heading(width, index, total int) []string {
 		}
 		header += gap
 	}
-	leader := d.view.Leader
-	if leader == "" {
-		leader = "electing"
-	}
-	info := "  Scheduler  " + cell(leader, min(24, width-34)) + "  Term " + cell(fmt.Sprint(d.view.Term), 7)
-	if width >= 64 {
-		if d.view.Access == cluster.Viewer {
-			info += "  Viewer"
-		} else {
-			info += "  Refresh 1s"
-		}
-	} else {
-		info += "  1s"
+	info := cell("  Scheduler  "+leader, statusColumn(width)-2) + "  Refresh 1s"
+	if d.view.Access == cluster.Viewer {
+		info += "    Viewer"
 	}
 	style := dim
 	if d.offline == accessDenied {
@@ -406,7 +405,7 @@ func (d *dashboard) heading(width, index, total int) []string {
 	}
 	if d.tab == overviewTab && width >= 93 {
 		size := min(49, width-slots)
-		status := "Scheduler  " + cell(leader, size-30) + "  Term " + cell(fmt.Sprint(d.view.Term), 7) + "   1s"
+		status := cell("Scheduler  "+leader, size-12) + "  Refresh 1s"
 		if d.offline == accessDenied {
 			status = accessDenied
 		} else if d.offline != "" {
@@ -483,16 +482,97 @@ func (d *dashboard) rowCells(row string, start, end int) string {
 	return out.String()
 }
 
+// A template is local. Creating one doesn't need permission to submit jobs.
+func (d *dashboard) emptyListMessage() (string, string) {
+	const create = "Press n to create one."
+	switch {
+	case d.tab == templatesTab:
+		return "No templates yet.", create
+	case d.view.Access == cluster.None:
+		return accessDenied, ""
+	case d.offline != "" && d.view.Leader == "":
+		return "Waiting for data.", ""
+	case d.tab == nodesTab:
+		return "No nodes available.", ""
+	case len(d.view.Jobs) == 0:
+		if d.writeRestriction() != "" {
+			return "No jobs yet.", ""
+		}
+		return "No jobs yet.", create
+	case d.filter != "":
+		return "No matching jobs.", "Press / to search."
+	case d.query.state != "" || d.query.node != "" || d.query.since != 0:
+		return "No matching jobs.", "Press f to filter."
+	case d.query.scope == "closed":
+		return "No closed jobs.", "Press a to show all."
+	default:
+		return "No open jobs.", "Press a to show all."
+	}
+}
+
+func (d *dashboard) emptyListRow(i, width int) string {
+	title, hint := d.emptyListMessage()
+	if hint != "" && 2+len(title)+1+len(hint) <= width {
+		title, hint = title+" "+hint, ""
+	}
+	indent := "  "
+	if len(hint)+len(indent) > width {
+		indent = " "
+	}
+	if i == 0 {
+		return indent + title
+	}
+	return indent + hint
+}
+
+func (d *dashboard) emptyListKeys(width int, line func(string, string)) {
+	help := " Tab view  q quit"
+	if width >= narrowWidth {
+		help = "  Tab view  o overview  q quit"
+	}
+	line(dim, help+d.commandKey(width, len(help)))
+	switch {
+	case d.tab == templatesTab:
+		if width >= narrowWidth {
+			line("", "  n new template  r refresh")
+		} else {
+			line("", " n new  r refresh")
+		}
+	case d.tab == nodesTab || d.view.Access == cluster.None:
+		line("", "")
+	case d.view.Access == cluster.Viewer && width >= narrowWidth:
+		line("", "  Read-only  f filters  "+cell(d.scopeKey(), 8)+"/ search")
+	case d.view.Access == cluster.Viewer:
+		line("", " f filter / find "+d.scopeKey())
+	case width >= narrowWidth && d.offline == "":
+		line("", "  n new job  s submit  f filters  "+cell(d.scopeKey(), 8)+"/ search")
+	case width >= 36 && d.offline == "":
+		line("", " n new  s submit  f filter  "+d.scopeKey())
+	default:
+		line("", " n new  f filter "+d.scopeKey())
+	}
+}
+
+func (d *dashboard) scopeKey() string {
+	if d.query.scope == "all" {
+		return "a open"
+	}
+	return "a all"
+}
+
 func (d *dashboard) listRows(width, height int) []string {
 	compact := height < 18
 	d.page = height - 10
+	if d.tab == jobsTab {
+		d.page-- // The scope and recent results have their own row.
+	}
 	if compact {
 		d.page += 2
 	}
 	ids := d.ids()
 	d.selectRow(ids, 0)
 	left, right := width, 0
-	if d.details {
+	if d.details && d.selected != "" {
 		right = inspectorWidth(width)
 		left = width - right - 1
 		if left < 37 {
@@ -509,9 +589,8 @@ func (d *dashboard) listRows(width, height int) []string {
 	}
 	if d.tab == jobsTab {
 		lines = append(lines, d.jobStripe(width, time.Now().UnixMilli()))
-	} else {
-		line(edge, rule("┬"))
 	}
+	line(edge, rule("┬"))
 	var panel []string
 	if right > 0 {
 		panel = d.inspector(right, d.page)
@@ -524,20 +603,8 @@ func (d *dashboard) listRows(width, height int) []string {
 				row = d.listRow("", left, width)
 			case i+d.top < len(ids):
 				row = d.listRow(ids[i+d.top], left, width)
-			case i == 0:
-				empty := "  No jobs yet. Press n to create one."
-				if d.view.Access == cluster.None {
-					empty = "  Access denied"
-				} else if d.tab == nodesTab {
-					empty = "  No nodes available."
-				} else if d.filter != "" || d.query != (jobQuery{}) {
-					empty = "  No match. f filters  / search"
-				} else if d.view.Access == cluster.Viewer && len(d.view.Jobs) == 0 {
-					empty = "  No jobs yet."
-				} else if len(d.view.Jobs) != 0 {
-					empty = "  No open jobs. a all"
-				}
-				row = d.paint(dim, cell(empty, left))
+			case len(ids) == 0 && i < 2:
+				row = d.paint(dim, cell(d.emptyListRow(i, left), left))
 			default:
 				row = strings.Repeat(" ", left)
 			}
@@ -591,9 +658,16 @@ func (d *dashboard) listRows(width, height int) []string {
 		line("", keys)
 		return lines
 	}
-	switchScope := "a all"
-	if d.query.scope == "all" {
-		switchScope = "a open"
+	if d.selected == "" {
+		d.emptyListKeys(width, line)
+		return lines
+	}
+	switchScope := d.scopeKey()
+	// Enter opens a menu for the selected row. Keep the key distinct
+	// from the menu name and omit selection-only hints on an empty list.
+	menu := "[Enter] Job menu"
+	if d.tab == nodesTab {
+		menu = "[Enter] Node menu"
 	}
 	if width < narrowWidth {
 		line(dim, " jk move l info  q quit"+d.commandKey(width, 23))
@@ -603,21 +677,23 @@ func (d *dashboard) listRows(width, height int) []string {
 		case d.details:
 			if d.view.Access == cluster.Viewer {
 				line("", " J/K scroll  h back")
+			} else if width >= 26 {
+				line("", " "+menu+"  h back")
 			} else {
-				line("", " Enter actions  h back")
+				line("", " [Enter] Menu  h back")
 			}
 		case d.view.Access == cluster.Viewer && d.tab == jobsTab:
 			line("", " f filter / find "+switchScope)
-		case d.view.Access == cluster.Viewer:
-			line("", " Enter settings 1 jobs")
 		case d.tab == nodesTab:
-			line("", " Enter actions  1 jobs")
+			line("", " "+menu)
+		case width >= 42:
+			line("", " "+menu+"  n new  f filter  "+switchScope)
+		case width >= 34:
+			line("", " "+menu+"  n new  f filter")
+		case width >= 27:
+			line("", " "+menu+"  f filter")
 		default:
-			if width >= 36 {
-				line("", " Enter menu  n new  f filter  "+switchScope)
-			} else {
-				line("", " Enter menu  f  "+switchScope)
-			}
+			line("", " [Enter] Menu  f filter")
 		}
 		return lines
 	}
@@ -640,24 +716,31 @@ func (d *dashboard) listRows(width, height int) []string {
 			mode = "v summary"
 		}
 		controls := "  J/K scroll  PgUp/Dn page  " + cell(mode, 11) + "h close"
-		if width >= 62 && d.view.Access != cluster.Viewer {
-			controls += "  Enter actions"
+		if len(controls)+2+len(menu) <= width && d.view.Access != cluster.Viewer {
+			controls += "  " + menu
 		}
 		line("", controls)
 	case d.view.Access == cluster.Viewer && d.tab == jobsTab:
 		line("", "  Read-only  f filters  "+cell(switchScope, 8)+"/ search")
 	case d.view.Access == cluster.Viewer:
-		line("", "  Read-only  Enter settings  l details")
+		line("", "  Read-only  "+menu+"  l details")
 	case d.tab == nodesTab:
-		line("", "  Enter actions  l or → inspect node")
+		line("", "  "+menu+"  l or → inspect node")
 	default:
-		if width >= 94 {
-			line("", "  Enter actions  n new  s submit  f filters  "+cell(switchScope, 8)+"p pause  r resume  c cancel  + priority")
-		} else if width >= 64 {
-			line("", "  Enter menu  n new  s submit  f filters  "+cell(switchScope, 8)+"+ priority")
-		} else {
-			line("", "  Enter menu  n new  f filters  "+cell(switchScope, 8)+"/ search")
+		keys := "  " + menu + "  n new"
+		if width >= 55 {
+			keys += "  s submit"
 		}
+		keys += "  f filters  " + cell(switchScope, 8)
+		if d.view.Jobs[d.selected].Result == "" {
+			if len(keys)+len("p pause  r resume  c cancel  + priority") <= width {
+				keys += "p pause  r resume  c cancel  "
+			}
+			if len(keys)+len("+ priority") <= width {
+				keys += "+ priority"
+			}
+		}
+		line("", strings.TrimRight(keys, " "))
 	}
 	return lines
 }

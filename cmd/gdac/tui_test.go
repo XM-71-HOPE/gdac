@@ -166,7 +166,7 @@ func TestDashboardAnchors(t *testing.T) {
 		}
 		after := checkedRows(t, &d, width, 24)
 		for i, fields := range map[int][]string{
-			0: {"Nodes", "Overview", " / "}, 1: {"Term", "Refresh"}, 4: {"running", "box", "Step"},
+			0: {"Nodes", "Overview", " / "}, 1: {"Scheduler", "Refresh"}, 2: {"24h", "succeeded"}, 5: {"running", "box", "Step"},
 			19: {"State", "running"}, 20: {"Node", "box"}, 22: {"Tab view", "q quit"},
 		} {
 			for _, field := range fields {
@@ -181,12 +181,124 @@ func TestDashboardAnchors(t *testing.T) {
 		}
 		d.input('l')
 		panel := checkedRows(t, &d, width, 24)
-		sameColumn(t, after[4], panel[4], "running")
+		sameColumn(t, after[5], panel[5], "running")
 		d.input('j')
 		next := checkedRows(t, &d, width, 24)
-		for r, field := range map[int]string{3: "Job details", 4: "│", 5: "State", 6: "Progress", 7: "Node", 19: "State", 20: "Node"} {
+		for r, field := range map[int]string{4: "Job details", 5: "│", 6: "State", 7: "Progress", 8: "Node", 19: "State", 20: "Node"} {
 			sameColumn(t, panel[r], next[r], field)
 		}
+	}
+}
+
+func TestListHeadersAndMenuHints(t *testing.T) {
+	for _, width := range []int{24, 38, 51, 56, 73, 80, 96, 120} {
+		for _, color := range []bool{true, false} {
+			d := dashboardFixture()
+			d.color = color
+			d.view.Leader = "fedodesk"
+			d.view.Term = 5
+			rows := checkedRows(t, &d, width, 29)
+			if strings.Contains(rows[1], "Term") || !strings.Contains(rows[1], "Scheduler  fedodesk") ||
+				!strings.Contains(rows[2], "24h") || rows[3] != strings.Repeat("─", width-1) ||
+				!strings.Contains(rows[4], "NAME") || !strings.Contains(rows[28], "[Enter]") || strings.Contains(rows[28], "…") {
+				t.Fatal("missing job heading, divider or menu", rows)
+			}
+			if width >= 51 {
+				counter := "24h"
+				if strings.Contains(rows[2], "Last 24h") {
+					counter = "Last 24h"
+				}
+				if strings.Index(rows[1], "Refresh") != strings.Index(rows[2], counter) || !strings.Contains(rows[28], "[Enter] Job menu") {
+					t.Fatal("misaligned status or missing job menu", rows)
+				}
+			}
+			if width >= 96 {
+				if strings.Index(rows[0], "3 Overview") != strings.Index(rows[1], "Refresh") {
+					t.Fatal("status does not line up with tabs", rows[:3])
+				}
+				d.input('l')
+				panel := checkedRows(t, &d, width, 29)
+				rule, _, joint := strings.Cut(panel[3], "┬")
+				body, _, divider := strings.Cut(panel[4], "│")
+				if !joint || !divider || uniseg.StringWidth(rule) != uniseg.StringWidth(body) {
+					t.Fatal("inspector not joined to divider", panel[3:5])
+				}
+				d.input('h')
+			}
+			d.input('2')
+			nodes := checkedRows(t, &d, width, 29)
+			if nodes[1] != rows[1] || !strings.Contains(nodes[28], "[Enter] Node menu") {
+				t.Fatal("inconsistent node heading or menu", nodes)
+			}
+			d.input('3')
+			if strings.Contains(d.frame(width, 29), "Term 5") {
+				t.Fatal("internal scheduler revision leaked into Overview")
+			}
+		}
+	}
+}
+
+func TestEmptyListMessages(t *testing.T) {
+	for _, size := range [][2]int{{24, 12}, {38, 32}, {51, 18}, {120, 29}} {
+		for _, color := range []bool{false, true} {
+			d := dashboardFixture()
+			d.home, d.color = t.TempDir(), color
+			d.view.Jobs = nil
+			check := func(title, hint string, create bool) {
+				t.Helper()
+				rows := checkedRows(t, &d, size[0], size[1])
+				body := strings.Join(strings.Fields(strings.Join(rows, " ")), " ")
+				if !strings.Contains(body, strings.TrimSpace(title+" "+hint)) ||
+					strings.Contains(body, "n new") != create || strings.Contains(body, "Press n") != create {
+					t.Fatalf("empty list %v: %s", size, body)
+				}
+				footer := strings.Join(rows[len(rows)-2:], " ")
+				for _, key := range []string{"Enter", "select", "pause", "priority", "edit", "remove"} {
+					if strings.Contains(footer, key) {
+						t.Fatalf("inapplicable shortcut %q: %s", key, footer)
+					}
+				}
+			}
+			check("No jobs yet.", "Press n to create one.", true)
+			d.view.Access = cluster.Viewer
+			check("No jobs yet.", "", false)
+			d.failedRefresh(api.ErrForbidden)
+			check(accessDenied, "", false)
+			d.input('4')
+			check("No templates yet.", "Press n to create one.", true)
+			d.offline, d.view.Access = "", cluster.Viewer
+			d.input('2')
+			check("No nodes available.", "", false)
+		}
+	}
+}
+
+func TestEmptyJobFilters(t *testing.T) {
+	d := dashboardFixture()
+	check := func(message string) {
+		t.Helper()
+		rows := checkedRows(t, &d, 24, 12)
+		if got := strings.TrimSpace(rows[5]) + " " + strings.TrimSpace(rows[6]); got != message {
+			t.Fatalf("got %q, want %q", got, message)
+		}
+	}
+	d.query.scope = "closed"
+	check("No closed jobs. Press a to show all.")
+	d.query = jobQuery{node: "missing"}
+	check("No matching jobs. Press f to filter.")
+	d.query = jobQuery{}
+	d.filter = "missing"
+	check("No matching jobs. Press / to search.")
+	d.filter = ""
+	d.frame(24, 12)
+	d.input('l')
+	for _, j := range d.view.Jobs {
+		j.Result = "succeeded"
+	}
+	check("No open jobs. Press a to show all.")
+	d.input('a')
+	if d.selected == "" {
+		t.Fatal("expected history after switching to all jobs")
 	}
 }
 
@@ -199,7 +311,7 @@ func TestInspectorNavigation(t *testing.T) {
 	}
 	d.input(keyPgDown)
 	d.frame(96, 24)
-	if d.scroll != 14 {
+	if d.scroll != d.page || d.page != 13 {
 		t.Fatal(d.scroll)
 	}
 	d.input('v')
@@ -365,7 +477,7 @@ func TestPortraitOverview(t *testing.T) {
 		t.Fatal("mobile detail scrolling failed")
 	}
 	d.input('u')
-	if !strings.Contains(checkedRows(t, &d, 38, 32)[3], "Job details") || d.scroll != 0 {
+	if !strings.Contains(checkedRows(t, &d, 38, 32)[4], "Job details") || d.scroll != 0 {
 		t.Fatal("mobile detail panel missing")
 	}
 	d.input('h')
