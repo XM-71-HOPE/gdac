@@ -2,6 +2,41 @@
 
 GDAC 的终端面向两类使用场景。人在工作站或手机 SSH 上查看集群、调整任务，脚本和 agent 在相同的权限下调用 CLI。两种入口共享字段含义、目标解析、校验和操作结果。具体命令和按键见[使用说明](../../README.md#help-and-terminal-reports)，对应测试见[开发记录](../../DEVELOPMENT.md#additional-end-to-end-checks)。
 
+## 命令分层与节点选择
+
+**已确认的目标语法，尚未实现。** 本节定义 CLI 和 TUI 命令栏共用的语法。下文的现有命令表和[使用说明](../../README.md)仍按当前客户端编写。
+
+**Job 是默认操作对象。** 提交、查询和控制任务直接用顶层命令，不要求再写一层 `job`，也不为每个动词维护两套并行语法。默认对象类型不代表默认选中某个任务。`pause JOB` 等操作仍须指定对象。`job JOB` 保留单任务查询的含义，任务名无需避开 `pause`、`cancel` 等动词。
+
+| 操作范围 | 目标语法示例（省略 `gdac`） |
+| --- | --- |
+| 本机服务和全局视图 | `init`、`start`、`stop`、`status`、`tui`、`plan --live` |
+| 任务 | `check FILE`、`submit FILE`、`jobs`、`job JOB`、`pause JOB`、`resume JOB`、`cancel JOB`、`logs JOB` |
+| 包和副本 | `package list`、`package transfer REF --to NODE`、`package rm REF --node NODE`、`package prune --node NODE --auto` |
+| 网络成员 | `network invite`、`network join`、`network leave`、`network remove NODE` |
+| 设备详情与设置 | `node inspect NODE`、`node sharing NODE on` |
+| 本地模板 | `template list`、`template show NAME`、`template edit NAME` |
+
+`package rm` 指定某台机器上的一份副本，`package prune` 按保护规则筛选可清理的副本，`network remove` 让成员退出网络。三者不互为别名。命令分组本身不授予远程删除、绕过副本保护或强制退网的能力。
+
+### 入口和目标
+
+- 全局 `--via NODE` 放在命令前，指定本次请求使用的 API 入口。省略时，客户端按该操作支持的连接规则选择入口。入口不改变调用者身份、任务放置条件或操作对象。
+- 命令内的 `--node NODE` 只表示该操作的节点范围。`jobs --node rent` 筛选最近一次执行位于 rent 的任务，`package list --node rent` 筛选 rent 的副本及相关传输。已有明确对象位置的命令直接使用位置参数或方向选项，如 `node inspect rent` 和 `package transfer REF --to rent`。
+- 显式入口不可用、目标不可达或组合不受支持时，报告错误。不能把目标改成入口，也不能把仅用于筛选的 Worker 当作控制端。省略筛选条件的目录查询仍返回整个可见目录。
+
+| 操作 | 现行语法 | 目标语法 |
+| --- | --- | --- |
+| 经 desk 查询 rent 上的任务 | `gdac --node desk jobs --node rent` | `gdac --via desk jobs --node rent` |
+| 经 desk 查询 rent 的副本和传输 | `gdac --node desk storage --node rent` | `gdac --via desk package list --node rent` |
+| 经 desk 查询全网目录 | `gdac --node desk storage` | `gdac --via desk package list` |
+
+### 自动化与迁移
+
+脚本可统一组装 `gdac --json --via ENTRY`，再追加命令和业务参数。切换入口只能改变连接路径。验收时用两个不同的入口查询同一目标，在相同权限、相同快照下比较结果。再固定入口、切换筛选目标，确认查询范围独立变化。写操作还要验证目标缺失或冲突时不会误操作入口。
+
+保留现有的 JSON、退出码、请求去重范围和 TUI 风险确认约定。帮助、补全、参数校验和确认提示都应按完整命令路径识别动作。旧全局 `--node` 的兼容期限另定，迁移时不得将其静默重解释为业务目标。自动化应按客户端支持的语法构造参数，不能全局替换所有 `--node`。
+
 ## 信息放在哪里
 
 | 用户想知道什么 | CLI | TUI |
@@ -53,7 +88,7 @@ Viewer 可以筛选、查看状态和调度计划。当前客户端权限来自�
 - `check` 重定向或用 `--json` 保留原节点到说明文字的映射。`--details` 选择含 `nodes` 的 JSON，节点有 `result`、`code`、`reason`，硬件通过后按输入别名提供 `inputs`。客户端不从旧服务的英文描述推断成功。
 - `--json job JOB`、`--json status JOB` 和 `--json jobs` 共享当前观察到的 `state`、可选的 `node` 和 `reason`，保留历史 `attempts`。完整网络快照保持原格式。`fetch` 的 JSON 回执包含 `job_id` 和 `directory`。`logs` 保持原始字节，拒绝 `--json`。
 - `--request-id` 只用于会记录请求回执的任务变更和节点策略变更。同 ID 不同参数应拒绝。对 `pin` 等不能去重的命令显式传入该选项时，在操作前拒绝。
-- 全局 `--node` 选择请求端点，`storage --node` 独立筛选目录。`prune` 只清理提供服务的投票节点，目标冲突须拒绝。清理默认为预览，`--dry-run` 与 `--apply` 互斥。`check` 和 `submit` 的两种独占范围互斥，单一选项仍可覆盖 TOML。
+- 当前客户端用全局 `--node` 选择请求端点，`storage --node` 独立筛选目录。新语法见[入口和目标](#入口和目标)。当前 `prune` 只清理提供服务的投票节点，目标冲突须拒绝。清理默认为预览，`--dry-run` 与 `--apply` 互斥。`check` 和 `submit` 的两种独占范围互斥，单一选项仍可覆盖 TOML。
 
 ## TUI 布局与交互
 

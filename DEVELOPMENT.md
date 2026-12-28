@@ -13,6 +13,14 @@ the release criteria. This page records what has actually been tested.
 | Package transfer, cleanup and isolated environments | T07 staging, T22 and T30 automatic transfers, T61 repair and T68 retention checks tested. Two-daemon TLS transfer, job input read, deduplication and protected cleanup exercised with a small local package. |
 | Terminal client and operations guide | English CLI and TUI, interactive selection, submission and controls. A separate pseudo-terminal smoke test reached a live daemon, switched views and verified terminal restoration on exit. |
 
+## CLI command grouping and endpoint selection
+
+The [command layout and routing decision](docs/design/TERMINAL.md#命令分层与节点选择)
+is design only. Offline help on client `eaac1fd` still shows the global
+`--node` and the separate `storage --node` filter. This build rejects
+`--via` and has no `package` command group. Keep automation on the existing
+syntax until its client supports the new grammar.
+
 ## Current-network preflight and automation
 
 Run `go test ./cmd/gdac ./internal/control ./integration -run 'TestCheckVerdicts|TestClientOptions|TestPreflight|TestWorkerWaitReasons|TestWorkerOutage|TestVerifyExitStatus'`.
