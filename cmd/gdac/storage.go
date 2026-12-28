@@ -48,21 +48,27 @@ func storage(ctx context.Context, c *api.Client, node string, args []string, out
 		}
 		a.Ref, a.Enabled = args[0], enabled
 	case "storage", "prune":
+		var mode string
+		target := oneOption(&a.Target)
 		for i := 0; i < len(args); i++ {
 			switch args[i] {
 			case "--auto":
 				a.Auto = true
-			case "--dry-run":
-				a.Apply = false
-			case "--apply":
-				a.Apply = true
+			case "--dry-run", "--apply":
+				if mode != "" && mode != args[i] {
+					return errors.New("choose either --dry-run or --apply")
+				}
+				mode = args[i]
+				a.Apply = mode == "--apply"
 			case "--node", "--unused-for":
 				i++
 				if i == len(args) {
 					return errors.New("missing option value")
 				}
 				if args[i-1] == "--node" {
-					node = args[i]
+					if err := target(args[i]); err != nil {
+						return fmt.Errorf("--node: %w", err)
+					}
 					continue
 				}
 				input := args[i]
@@ -92,6 +98,14 @@ func storage(ctx context.Context, c *api.Client, node string, args []string, out
 	if a.Kind == "storage" {
 		if a.Apply {
 			return errors.New("--apply is for prune and gc")
+		}
+	} else if a.Kind == "prune" {
+		// Cleanup acts on the serving node, never on a remote catalog row.
+		if a.Target != "" {
+			if node != "" && node != a.Target {
+				return errors.New("prune target must match the API endpoint")
+			}
+			node = a.Target
 		}
 		a.Target = node
 	}

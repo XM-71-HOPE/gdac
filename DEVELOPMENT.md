@@ -13,6 +13,29 @@ the release criteria. This page records what has actually been tested.
 | Package transfer, cleanup and isolated environments | T07 staging, T22 and T30 automatic transfers, T61 repair and T68 retention checks tested. Two-daemon TLS transfer, job input read, deduplication and protected cleanup exercised with a small local package. |
 | Terminal client and operations guide | English CLI and TUI, interactive selection, submission and controls. A separate pseudo-terminal smoke test reached a live daemon, switched views and verified terminal restoration on exit. |
 
+## Current-network preflight and automation
+
+Run `go test ./cmd/gdac ./internal/control ./integration -run 'TestCheckVerdicts|TestClientOptions|TestPreflight|TestWorkerWaitReasons|TestWorkerOutage|TestVerifyExitStatus'`.
+See the [preflight decision](docs/design/FILES_AND_ENVIRONMENT.md#静态预检的时间范围)
+and [CLI contract](docs/design/TERMINAL.md#cli-自动化约定).
+
+- T08, T14, T22 and T30 cover local compatibility, missing and invalid
+  inputs, multiple sources including an environment package, offline
+  sources, disabled policies, and CLI and TOML transfer opt-in. On loopback,
+  a compute voter and a Worker had zero jobs and transfers after the
+  previews. Submitting the same spec transferred the data and ran a real
+  shell command. Replaying the same submission returned the same ID.
+- T10, T13 and T65 check the JSON views during a Worker outage, retained
+  execution history, reconnection with one attempt and a JSON fetch receipt.
+  A separate loopback run requested 32 GiB with 16 GiB on the voter and
+  48 GiB on the Worker. The check returned 0 online, 1 with an unconfirmed
+  heartbeat, 1 offline and 0 after reconnection. No job was created.
+- The CLI tests reject conflicting cleanup and exclusivity options and
+  unsupported explicit request IDs. They also verify catalog filtering
+  through a voter and immediate completion for an existing copy. The PTY
+  smoke test checks the report on a negative verdict. These checks used
+  simulated GPU budgets, without a physical GPU workload.
+
 ## CLI layout and acknowledgements
 
 See [terminal reports](docs/design/TERMINAL.md#文案与-cli-输出).

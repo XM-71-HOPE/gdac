@@ -32,12 +32,12 @@ var helpGroups = []struct {
 		{"tui [--overview]", "Open the dashboard", "Press : for commands. In Jobs, press f to filter, a for all jobs and / to search.\nUse --overview to start on the resource page."},
 		{"status [JOB | --short | --shortstat]", "Summarize the fleet and the last 24 hours", "Use --short for a compact overview or --shortstat for one line.\nUse gdac jobs and gdac nodes for lists. gdac status JOB is an alias for gdac job JOB."},
 		{"jobs [options]", "List open jobs or filter past results", summaries + "\nScope: --open (default), --closed or -a / --all.\nFilters: --node NODE, --state STATE, --since 24h (or 7d).\nUse --search TEXT to match an ID, name or description, ignoring case.\nStates: " + strings.Join(openStates, ", ") + ", " + strings.Join(closedStates, ", ") + ".\nA terminal state or --since selects closed jobs. --since uses closure time.\nUse --sort closed for recent results, or --all --sort closed to include open jobs.\nOrder: --sort priority|submitted|closed, --order asc|desc, -n COUNT.\nExample: gdac jobs --state failed --since 24h"},
-		{"job JOB", "Inspect one job, including closed jobs", "Use the ID for a closed job."},
+		{"job JOB", "Inspect one job, including closed jobs", "Use the ID for a closed job. With --json, read state for current status and attempts for execution history."},
 		{"new [FILE | @TEMPLATE | --from JOB]", "Edit and preview a job before submitting", "Editor order: GDAC_EDITOR, VISUAL, EDITOR, vi\nCopying a job with --from requires Operator access."},
-		{"check FILE|@TEMPLATE [options]", "Check a job without submitting it", submitOptions + "\nChecks idle hardware and local package candidates. For current contention,\nsee gdac job JOB or gdac plan --live. A completed check exits 0 even if no node fits."},
+		{"check FILE|@TEMPLATE [options]", "Check a job without submitting it", submitOptions + "\nCheck confirmed online nodes at idle capacity. Prefer local inputs.\nWith --auto-transfer or auto_transfer=true, check possible sources too.\nNo files are copied, environments prepared or resources reserved.\nExit 0 for a match, 1 for no match, 2 for invalid or inconclusive checks.\nUse --details for JSON with results, reason codes and per-input sources.\nFor current contention, see gdac job JOB or gdac plan --live."},
 		{"submit FILE|@TEMPLATE [options]", "Submit a job from a file or template", submitOptions},
-		{"logs JOB [COMMAND_ID]", "Read output from a job command (Operator or higher)", "Defaults to the main command of the latest attempt."},
-		{"fetch JOB NEW_DIR", "Copy job outputs into a new directory (Operator or higher)", ""},
+		{"logs JOB [COMMAND_ID]", "Read output from a job command (Operator or higher)", "Raw output from the latest main command by default. Does not support --json."},
+		{"fetch JOB NEW_DIR", "Copy job outputs into a new directory (Operator or higher)", "Use gdac --json fetch JOB NEW_DIR for a job_id and directory receipt."},
 		{"plan [--json] <snapshot.json | - | --live>", "Simulate one scheduling round", "Read the network with --live, a file, or stdin with -. No jobs will run."},
 		{"snapshot", "Export the scheduler input as JSON", "Example: gdac snapshot > snapshot.json"},
 	}},
@@ -71,15 +71,15 @@ var helpGroups = []struct {
 		{"revoke [--dir DEPLOYMENT_DIR] NODE", "Update offline certificate revocation lists", "Run outside the TUI on the signing host. The default root is GDAC_ROOT.\nDistribute revoked.der to nodes and clients, then restart daemons.\nVoter membership is unchanged."},
 	}},
 	{"Packages and storage", []helpTopic{
-		{"storage [NAME@VERSION] [--node NODE] [--auto] [--unused-for 7d]", "Show package replicas and transfers", ""},
+		{"storage [NAME@VERSION] [--node NODE] [--auto] [--unused-for 7d]", "Show package replicas and transfers", "Use gdac --node VOTER storage --node WORKER to filter the catalog through a voter."},
 		{"link /node/path NAME@VERSION", "Register an external package directory", ""},
 		{"import /node/path NAME@VERSION", "Copy a package into managed storage", ""},
 		{"verify NAME@VERSION", "Check the contents of a local replica", "Exits 0 if verified, 1 on failure. On a mismatch, --json keeps the replica\nand its invalid field on stdout. Diagnostics go to stderr."},
 		{"unlink NAME@VERSION", "Remove a link to an external directory", ""},
-		{"transfer NAME@VERSION --to NODE", "Request a copy on another node", "Use gdac storage to check the transfer."},
-		{"pin NAME@VERSION true|false", "Protect a replica from cleanup", ""},
+		{"transfer NAME@VERSION --to NODE", "Request a copy on another node", "Check error and done before polling gdac storage by ID. An existing copy can finish immediately with an empty ID."},
+		{"pin NAME@VERSION true|false", "Protect a replica from cleanup", "Set true to protect the local copy, false to allow normal cleanup. No --request-id support."},
 		{"allow-auto NAME@VERSION true|false", "Set automatic transfer policy for a package", "Applies to every version of this package."},
-		{"prune [NAME@VERSION | --auto] [--node NODE] [--unused-for 7d] [--apply]", "Preview replica cleanup (--apply to remove)", "Review the preview before adding --apply. An explicit selection is required to apply."},
+		{"prune [NAME@VERSION | --auto] [--node NODE] [--unused-for 7d] [--apply]", "Preview replica cleanup (--apply to remove)", "Preview by default. Choose either --dry-run or --apply. Applying requires a selection. Cleanup runs on the serving voter only."},
 		{"gc [--apply]", "Preview instance cleanup (--apply to remove)", "Use gdac --node NODE gc to select a node. The default is a dry run."},
 	}},
 }
@@ -128,7 +128,9 @@ func showHelp(out io.Writer, args []string) error {
 	}
 	r.heading("GDAC Dispatches All Compute")
 	r.line(0, "", "Usage: gdac [client options] <command> [options]")
-	r.line(0, "2", "Client options: --dir CLIENT_DIR, --node NODE, --json, --request-id ID")
+	r.line(0, "2", "Client options: --dir CLIENT_DIR, --node NODE, --json")
+	r.line(0, "2", "Use gdac --version for the local client revision.")
+	r.line(0, "2", "Retry job or node policy changes with --request-id ID before the command.")
 	for _, group := range helpGroups {
 		fmt.Fprintln(r)
 		r.heading(group.title)

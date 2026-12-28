@@ -99,10 +99,22 @@ was assigned to B. `gdac status JOB` remains an alias for `gdac job JOB`.
 `status`, `jobs`, `nodes`, `network` and `templates` accept `-s` or `--short`
 for compact output and `--shortstat` for counts. Choose one output format.
 For scripts that previously read the table from `gdac status -s`, use
-`gdac jobs -a -s`. The top-level `--json` option preserves the original
-`status` and single-job schemas. `gdac --json jobs` returns an ordered array
-with the observed state, latest node and reason where available.
+`gdac jobs -a -s`. The full `gdac --json status` snapshot is unchanged.
+`gdac --json job JOB` and `gdac --json status JOB` retain the job fields
+and include the same observed `state`, optional `node` and optional `reason`
+as each row of `gdac --json jobs`. Check `state` for current status. A lost
+Worker can leave a running phase in `attempts` while `state` is `unknown`.
 `gdac --json nodes` returns a filtered array of node summaries.
+
+Use `gdac --version` or `gdac --json --version` for the local client revision
+without a daemon. Builds without VCS metadata report `devel`. Diagnostics
+go to stderr. Request help explicitly for text usage. Use `--json` with
+reports, job actions, node policy changes, membership listing, access
+changes, removal, storage operations and template lists.
+`gdac --json fetch JOB NEW_DIR` returns `job_id` and `directory` after copying.
+`logs` streams the original bytes. It rejects `--json`, as do interactive
+editing, the TUI, template operations other than listing, local setup,
+invitations, enrollment, recovery and offline revocation.
 
 In the terminal, `gdac jobs` keeps rows together and lists reasons below
 the table under **Diagnostics**. Match the job ID to the row above. Use
@@ -156,11 +168,51 @@ details, job IDs and preparation errors. Treat it as private.
 
 ### Diagnose a queued job
 
-Before submitting, run `gdac check FILE`. It checks each node's hardware
-as if idle and shows the local package candidates for each input alias.
-Candidates can change before dispatch. A completed check exits 0 even if
-no node matches. It does not prepare an environment, transfer files or
-reserve resources.
+Before submitting, run `gdac check FILE`. It considers only compute nodes
+and workers with a confirmed online heartbeat and evaluates their capacity
+as if idle. A busy 48 GiB GPU can fit a 32 GiB job. An offline 48 GiB GPU
+cannot. The report covers hardware and catalog entries. It does not verify
+file contents, prepare an environment, transfer files, run commands or
+reserve resources. Candidates can change before dispatch.
+
+| Exit | Meaning |
+| --- | --- |
+| 0 | At least one node fits with local inputs (`ready`) or with permitted transfers (`transferable`). |
+| 1 | No node fits. This includes an empty set of confirmed online execution nodes. |
+| 2 | Invalid job or options, a request failure, or no match with at least one unresolved hardware check (`unknown`). |
+
+Older clients exited 0 after printing any completed check. Update scripts
+that assume this behavior. Keep stdout on negative checks. A completed
+report is available even on exit 1 or an inconclusive hardware check.
+Invalid requests may produce only a diagnostic. Upgrade the serving daemon
+with the client for detailed checks.
+
+```sh
+gdac check job.toml --auto-transfer
+gdac --json check job.toml --auto-transfer --details
+```
+
+With `--auto-transfer` or TOML `auto_transfer = true`, local compatible
+versions still win. Each missing input, including the environment package,
+needs a compatible online source and permission from the destination
+and package. A dry run grants no permission to a later submission.
+Choose only one of `--exclusive` and `--exclusive-node` on check or submit.
+
+`--json` or redirection preserves the node-to-message map. Add `--details`
+to request JSON with `nodes[ID].result`, `code`, `reason` and, after an idle
+hardware match, `inputs[ALIAS]`. Each input records `name`, `constraint`,
+`code` and, when resolved, `version` and `source`. Input codes are `local`,
+`transfer`, `missing_local`, `destination_disabled`, `package_disabled` and
+`no_source`. The environment alias is `gdac-environment`. Treat a `blocked`
+node with `code=missing_inputs` as ineligible even if some inputs have
+sources. Use the codes in scripts and keep the reason for people.
+
+| Node result | Possible node codes |
+| --- | --- |
+| `ready` | `local` |
+| `transferable` | `transfer` |
+| `blocked` | `node_id`, `node_label`, `ram`, `vram`, `no_gpu`, `gpu_match`, `gpu_set`, `hardware`, `missing_inputs` |
+| `unknown` | `resource_unavailable`, `gpu_unverified` |
 
 After submitting, use `gdac job JOB` for one job or `gdac plan --live` for
 the whole queue. When no placement is possible, look for the reason next
@@ -289,12 +341,22 @@ books = { name = "datasets/books", version = ">=1.2.0, <2.0.0" }
 ```
 
 Use `gdac transfer datasets/books@1.4.0 --to NODE` for an explicit transfer.
-The command returns a transfer ID. Check `gdac storage` for completion.
+In the JSON reply, check `error` first and then `done`. An existing replica
+can return `done=true` with an empty ID. Only pending transfers need polling
+by ID in `gdac storage`. In `gdac --node desk storage --node rent`, the
+first node serves the request and the second filters replicas and transfers.
+Omit the second option to see the entire catalog.
+
+`gdac pin datasets/books@1.4.0 true` protects that node's replica from
+ordinary cleanup. Use `false` to remove the protection.
 `gdac submit job.toml --auto-transfer` allows the scheduler to fill a missing
 input on an otherwise idle node. Use `gdac allow-auto datasets/books@1.4.0 false`
 to disable automatic transfer of all versions of the package. Preview cleanup
 with `gdac prune --node NODE --auto --unused-for 7d`. Applying the preview
-requires repeating the selection with `--apply`. A writable external link
+requires repeating the selection with `--apply`. Combining `--apply` with
+`--dry-run` is an error. Cleanup runs on the selected voting host only.
+Worker catalog entries can be inspected, but remote Worker cleanup is
+unsupported. A writable external link
 alone cannot justify removing the last managed copy.
 
 ## Interactive dashboard
@@ -886,8 +948,13 @@ before changing a template. The size limit is 256 KiB.
 
 Run `gdac check @train`,
 then `gdac submit @train` or enter `@train` at the dashboard submission prompt.
-Each submission snapshots a new job. Supply a stable `--request-id` before
-the command when retrying an uncertain request.
+Each submission snapshots a new job. To retry an uncertain submission,
+reuse the original ID and parameters, for example
+`gdac --request-id run-17 submit @train`. Reusing the ID for a different
+action or payload fails. Explicit request IDs apply to job submission
+(including `new`), job edits and controls, and `node NODE KEY VALUE` changes.
+Storage operations such as `pin`, network administration and read-only
+commands reject explicit request IDs.
 
 Each job gets a permanent, random 32-digit hexadecimal ID. The table displays
 a unique prefix. Use the full ID for scripts and historical records.

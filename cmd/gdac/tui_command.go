@@ -77,7 +77,7 @@ func commandArgs(line string) ([]string, error) {
 // Use the CLI flag parser so a gateway or --json cannot bypass a prompt.
 func commandConfirmation(args []string) string {
 	var opts commonOptions
-	rest, err := opts.parseFlags(args, io.Discard)
+	rest, err := opts.parseFlags(args)
 	if err != nil || len(rest) == 0 {
 		return ""
 	}
@@ -137,7 +137,7 @@ func dashboardCommand(ctx context.Context, home, node string, args []string, wid
 	opts := commonOptions{dir: home, node: node, fromTUI: true}
 	err := opts.run(ctx, args, nil, &report{Writer: &out, width: width})
 	failed := err != nil && !errors.Is(err, flag.ErrHelp) && !errors.Is(err, errOutputLimit)
-	if failed {
+	if failed && !errors.Is(err, errNoMatch) && !errors.Is(err, errInconclusive) {
 		out.buf.Reset()
 		out.truncated = false
 		_, _ = io.WriteString(&out, err.Error())
@@ -211,7 +211,7 @@ func (d *dashboard) commandInput(k rune) {
 		}
 		if b.confirm == "" {
 			var opts commonOptions
-			rest, err := opts.parseFlags(args, io.Discard)
+			rest, err := opts.parseFlags(args)
 			if err != nil && !errors.Is(err, flag.ErrHelp) {
 				// An invalid global flag can hide the command from the
 				// checks below. Leave it editable without recording it.

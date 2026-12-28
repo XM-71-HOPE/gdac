@@ -149,6 +149,10 @@ func (s *server) storageAction(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if a.Kind == "prune" {
+		if a.Target != "" && a.Target != s.cfg.ID {
+			http.Error(w, "prune target must match the serving node", 400)
+			return
+		}
 		if a.Apply && !a.Auto && a.Ref == "" {
 			http.Error(w, "explicit cleanup selection required", 400)
 			return

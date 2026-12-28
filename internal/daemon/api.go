@@ -5,12 +5,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"log"
-	"maps"
 	"net/http"
-	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -181,6 +178,24 @@ func nodeHealth(v cluster.View, fleet control.Fleet, now int64) map[string]api.N
 	return out
 }
 
+func preflight(v cluster.View, st *control.State, j *control.Job, f control.Fleet, now int64) control.PreflightReport {
+	// A registration alone is not proof of current reachability. Sources
+	// need a heartbeat but do not need a working GPU or a compute role.
+	online := control.Fleet{}
+	for id, h := range nodeHealth(v, f, now) {
+		if h.Presence == "online" {
+			online[id] = f[id]
+		}
+	}
+	report := control.PreflightReport{Nodes: map[string]control.NodeCheck{}}
+	for id := range online {
+		if v.Network.Nodes[id].Kind().Executes() {
+			report.Nodes[id] = st.PreflightNode(j, id, online)
+		}
+	}
+	return report
+}
+
 func (s *server) action(w http.ResponseWriter, r *http.Request) {
 	var a control.Action
 	if !readJSON(w, r, &a) {
@@ -202,6 +217,10 @@ func (s *server) action(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		_, replay := st.Requests[a.RequestID]
+		if replay && r.URL.Path == "/v1/check" {
+			http.Error(w, "check requires a fresh request ID", 409)
+			return
+		}
 		if !replay && a.Kind == "retry-cancel" {
 			j, _ := control.ResolveJob(st.Jobs, a.Job)
 			if j != nil && j.Latest() != nil {
@@ -232,35 +251,12 @@ func (s *server) action(w http.ResponseWriter, r *http.Request) {
 				http.Error(w, err.Error(), 500)
 				return
 			}
-			report := map[string]string{}
-			for id, n := range f {
-				if n.Hardware.Unavailable != "" {
-					report[id] = n.Hardware.Unavailable
-					continue
-				}
-				inputs, err := st.CheckNode(j, n.Hardware)
-				if err != nil {
-					report[id] = err.Error()
-					continue
-				}
-				kind := j.Spec.Environment.Runtime
-				if kind == "" {
-					kind = "native"
-				}
-				if j.Spec.Environment.Package != "" {
-					kind = j.Spec.Environment.Package
-				}
-				message := "hardware matches"
-				if len(inputs) != 0 {
-					var candidates []string
-					for _, alias := range slices.Sorted(maps.Keys(inputs)) {
-						candidates = append(candidates, alias+"="+inputs[alias].Ref())
-					}
-					message += ". Catalog candidates: " + strings.Join(candidates, ", ")
-				}
-				report[id] = fmt.Sprintf("%s. Files and %s environment unverified", message, kind)
+			report := preflight(v, st, j, f, time.Now().UnixMilli())
+			if r.URL.Query().Get("details") == "1" {
+				respond(w, report)
+			} else {
+				respond(w, report.Messages())
 			}
-			respond(w, report)
 			return
 		}
 		data, err := json.Marshal(st)

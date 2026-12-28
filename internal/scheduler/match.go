@@ -47,19 +47,32 @@ func preference(n Node, cards []domain.GPU, p domain.Preference) int {
 	return score
 }
 
+// MatchError keeps the reason machine-readable without making clients
+// parse the text used in scheduling diagnostics.
+type MatchError struct {
+	Code    string
+	message string
+}
+
+func (e *MatchError) Error() string { return e.message }
+
+func mismatch(code, format string, args ...any) error {
+	return &MatchError{Code: code, message: fmt.Sprintf(format, args...)}
+}
+
 // visitSets checks the idle hardware, without current load. It never silently
 // shrinks an "all" or named request. A nil visitor only tests existence.
 func (n Node) visitSets(r domain.Requirements, visit func([]domain.GPU)) error {
 	if r.Node.ID != "" && n.ID != r.Node.ID {
-		return fmt.Errorf("requires node %q", r.Node.ID)
+		return mismatch("node_id", "requires node %q", r.Node.ID)
 	}
 	for _, label := range r.Node.Labels {
 		if !slices.Contains(n.Labels, label) {
-			return fmt.Errorf("missing node label %q", label)
+			return mismatch("node_label", "missing node label %q", label)
 		}
 	}
 	if r.RAM > n.RAM {
-		return fmt.Errorf("requires %s RAM, node has %s", r.RAM, n.RAM)
+		return mismatch("ram", "requires %s RAM, node has %s", r.RAM, n.RAM)
 	}
 	g := r.GPU
 	count := int(g.Count)
@@ -116,15 +129,15 @@ func (n Node) visitSets(r domain.Requirements, visit func([]domain.GPU)) error {
 	choose(0, nil)
 	if !found {
 		if largest < g.VRAM {
-			return fmt.Errorf("requires %s VRAM per GPU, largest GPU has %s", g.VRAM, largest)
+			return mismatch("vram", "requires %s VRAM per GPU, largest GPU has %s", g.VRAM, largest)
 		}
 		if unknown {
-			return fmt.Errorf("required GPU properties are unverified")
+			return mismatch("gpu_unverified", "required GPU properties are unverified")
 		}
 		if count == 1 {
-			return fmt.Errorf("no matching GPU")
+			return mismatch("gpu_match", "no matching GPU")
 		}
-		return fmt.Errorf("no matching set of %d GPUs", count)
+		return mismatch("gpu_set", "no matching set of %d GPUs", count)
 	}
 	return nil
 }
@@ -136,7 +149,7 @@ func (n Node) MatchesIdle(r domain.Requirements) error {
 		return err
 	}
 	if len(n.GPUs) == 0 {
-		return fmt.Errorf("no managed GPUs")
+		return mismatch("no_gpu", "no managed GPUs")
 	}
 	return n.visitSets(r, nil)
 }

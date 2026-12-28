@@ -198,6 +198,7 @@ interrupt="echo $GDAC_INTERRUPT_REASON; touch tmp/stop"
 resume="test ! -f tmp/stop && test -f outputs/checkpoint && echo resumed"
 finalize="echo done >outputs/final"
 `)
+	r.wait("n0", func(s api.Status) bool { return s.Health["n0"].Readiness == "ready" })
 	r.cli("check", file)
 	if st := r.wait("n0", func(s api.Status) bool { return true }); len(st.Jobs) != 0 {
 		t.Fatal("check submitted a job")

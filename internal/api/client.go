@@ -122,6 +122,8 @@ func (c *Client) remember(out any) {
 	}
 }
 
+const CheckDetails = "/v1/check?details=1"
+
 func (c *Client) Call(ctx context.Context, node, path string, in, out any) error {
 	if node != "" {
 		return c.call(ctx, node, path, in, out)
@@ -150,7 +152,7 @@ func (c *Client) Call(ctx context.Context, node, path string, in, out any) error
 	// the exact same request ID across attempts.
 	err := c.call(ctx, c.cfg.Default, path, in, out)
 	switch path {
-	case "/v1/snapshot", "/v1/status", "/v1/actions", "/v1/check", "/v1/network", "/v1/invite", "/v1/join", "/v1/remove", "/v1/access", "/v1/recover":
+	case "/v1/snapshot", "/v1/status", "/v1/actions", "/v1/check", CheckDetails, "/v1/network", "/v1/invite", "/v1/join", "/v1/remove", "/v1/access", "/v1/recover":
 	default:
 		return err
 	}

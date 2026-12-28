@@ -11,10 +11,28 @@ import (
 	"gdac/internal/control"
 )
 
+// Read stdout independently from diagnostics, including negative verdicts.
+func (r *rig) cliExit(code int, args ...string) string {
+	r.t.Helper()
+	cmd := exec.Command(r.dir+"/gdac", args...)
+	cmd.Env = append(os.Environ(), "GDAC_HOME="+r.dir+"/deployment/client", "GORACE=halt_on_error=1 atexit_sleep_ms=0")
+	out, err := cmd.Output()
+	if code == 0 && err == nil {
+		return string(out)
+	}
+	exit, ok := err.(*exec.ExitError)
+	if !ok || exit.ExitCode() != code || len(exit.Stderr) == 0 {
+		r.t.Fatalf("%v: expected exit %d, got %v, stdout %s", args, code, err, out)
+	}
+	return string(out)
+}
+
 func TestWorkerWaitReasonsT08T14(t *testing.T) {
 	r := newRig(t, 1)
 	r.enrollRole("rented", "worker", ports(t, 1)[0])
-	r.wait("n0", func(st api.Status) bool { return st.Fleet.Live("n0") && st.Fleet.Live("rented") })
+	r.wait("n0", func(st api.Status) bool {
+		return st.Health["n0"].Readiness == "ready" && st.Health["rented"].Readiness == "ready"
+	})
 	file := r.file("waiting.toml", `name="waiting"
 [requires]
 ram="1 GiB"
@@ -28,7 +46,7 @@ tiles={name="data/tiles",version=">=1.1.0, <2.0.0"}
 start=":"
 `)
 	var checks map[string]string
-	if err := json.Unmarshal([]byte(r.cli("--json", "check", file)), &checks); err != nil {
+	if err := json.Unmarshal([]byte(r.cliExit(1, "--json", "check", file)), &checks); err != nil {
 		t.Fatal(err)
 	}
 	if checks["n0"] != `requires node "rented"` || checks["rented"] != "missing data/tiles >=1.1.0, <2.0.0" {
@@ -61,7 +79,7 @@ func TestVerifyExitStatusAndCheckT14(t *testing.T) {
 	write("original")
 	r.cli("link", path, ref)
 	// A registration can become visible before the first hardware sample.
-	r.wait("n0", func(st api.Status) bool { return st.Fleet.Live("n0") })
+	r.wait("n0", func(st api.Status) bool { return st.Health["n0"].Readiness == "ready" })
 	file := r.file("candidates.toml", `name="preview"
 [requires]
 ram="1 GiB"
@@ -91,7 +109,7 @@ start=":"
 			t.Errorf("%v: expected invalid replica JSON, got %s (%v)", args, out, err)
 		}
 	}
-	if got := r.cli("check", file); !strings.Contains(got, "missing test/sample 1.0.0") {
+	if got := r.cliExit(1, "check", file); !strings.Contains(got, "missing test/sample 1.0.0") {
 		t.Fatal("invalid replica still available", got)
 	}
 	// Pin returns the same replica type, but the pin operation succeeded.
@@ -99,5 +117,111 @@ start=":"
 	write("original")
 	if got := r.cli("--json", "verify", ref); strings.Contains(got, `"invalid"`) {
 		t.Fatal("repaired replica still invalid", got)
+	}
+}
+
+func TestPreflightTransfersAndStorageT08T14T22T30(t *testing.T) {
+	r := newRig(t, 1)
+	r.enrollRole("rent", "worker", ports(t, 1)[0])
+	r.wait("n0", func(s api.Status) bool {
+		return s.Health["rent"].Readiness == "ready" && s.Health["n0"].Readiness == "ready"
+	})
+	path := r.dir + "/deployment/nodes/n0/inbox/demo"
+	if err := os.MkdirAll(path, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path+"/value", []byte("demo"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	const ref = "audit/demo@1.0.0"
+	r.cli("import", path, ref)
+	const spec = `name="remote"
+[requires]
+ram="1 GiB"
+[requires.node]
+id="rent"
+[requires.gpu]
+vram="8 GiB"
+[requires.package]
+input={name="audit/demo",version="1.0.0"}
+[commands]
+start="cat inputs/input/value >outputs/result"
+`
+	file := r.file("job.toml", spec)
+	auto := r.file("auto.toml", "auto_transfer=true\n"+spec)
+	verify := func(code int, result, why string, args ...string) {
+		t.Helper()
+		out := r.cliExit(code, append([]string{"--json", "check", "--details"}, args...)...)
+		var p control.PreflightReport
+		if err := json.Unmarshal([]byte(out), &p); err != nil {
+			t.Fatal(err, out)
+		}
+		n := p.Nodes["rent"]
+		i := n.Inputs["input"]
+		if n.Result != result || i.Code != why || i.Name != "audit/demo" || (result == "transferable" && (i.Source != "n0" || i.Version != "1.0.0" || !strings.Contains(n.Reason, "transfer from n0"))) {
+			t.Fatal(out)
+		}
+	}
+	verify(1, "blocked", "missing_local", file)
+	verify(0, "transferable", "transfer", file, "--auto-transfer")
+	verify(0, "transferable", "transfer", auto)
+	r.cli("node", "rent", "auto-transfer", "off")
+	verify(1, "blocked", "destination_disabled", auto)
+	r.cli("node", "rent", "auto-transfer", "on")
+	r.cli("allow-auto", ref, "false")
+	verify(1, "blocked", "package_disabled", auto)
+	r.cli("allow-auto", ref, "true")
+	for _, pair := range [][2]string{{"--exclusive", "--exclusive-node"}, {"--exclusive-node", "--exclusive"}} {
+		for _, cmd := range []string{"check", "submit"} {
+			if msg := r.reject(cmd, file, pair[0], pair[1]); !strings.Contains(msg, "choose either") {
+				t.Fatal(msg)
+			}
+		}
+	}
+	if got := r.cliExit(2, "--json", "check", r.file("bad.toml", "[invalid")); got != "" {
+		t.Fatal(got)
+	}
+	if got := r.cliExit(1, "--request-id", "old-pin", "pin", ref, "true"); got != "" {
+		t.Fatal(got)
+	}
+	for _, args := range [][]string{
+		{"prune", ref, "--apply", "--dry-run"},
+		{"prune", ref, "--dry-run", "--apply"},
+		{"--node", "n0", "prune", ref, "--node", "rent", "--apply"},
+		{"prune", "--auto", "--apply", "--node", ""},
+		{"prune", "--auto", "--node", "--dry-run", "--apply"},
+		{"prune", "--node", "rent", "--auto", "--apply"},
+	} {
+		r.reject(args...)
+	}
+	catalog := func(args ...string) control.Catalog {
+		t.Helper()
+		var c control.Catalog
+		out := r.cli(append([]string{"--json", "--node", "n0", "storage"}, args...)...)
+		if err := json.Unmarshal([]byte(out), &c); err != nil || c.Versions[ref] == nil {
+			t.Fatal(err, out)
+		}
+		return c
+	}
+	c := catalog()
+	if len(c.Transfers) != 0 || c.Versions[ref].Replicas["n0"].Pinned || len(c.Versions[ref].Replicas) != 1 || len(r.wait("n0", func(s api.Status) bool { return true }).Jobs) != 0 {
+		t.Fatal("preflight or rejected flags changed network state", c)
+	}
+	id := strings.Fields(r.cli("--request-id", "run-once", "submit", file, "--auto-transfer"))[0]
+	if got := strings.Fields(r.cli("--request-id", "run-once", "submit", file, "--auto-transfer"))[0]; got != id {
+		t.Fatal(got)
+	}
+	r.reject("--request-id", "run-once", "submit", file)
+	r.wait("n0", func(s api.Status) bool { return s.Jobs[id].Result == control.Succeeded })
+	r.cli("allow-auto", ref, "false")
+	verify(0, "ready", "local", file, "--name", "again")
+	c = catalog("--node", "rent")
+	if len(c.Versions[ref].Replicas) != 1 || c.Versions[ref].Replicas["rent"].Origin != "auto" || len(catalog().Versions[ref].Replicas) != 2 {
+		t.Fatal("wrong storage filter", c)
+	}
+	var done control.Transfer
+	out := r.cli("--json", "transfer", ref, "--to", "rent")
+	if err := json.Unmarshal([]byte(out), &done); err != nil || !done.Done || done.Error != "" || done.ID != "" {
+		t.Fatal(err, out)
 	}
 }

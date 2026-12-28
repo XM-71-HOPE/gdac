@@ -1,6 +1,7 @@
 package integration
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
 	"strings"
@@ -93,15 +94,40 @@ finalize="echo done >outputs/result"
 	if got := r.cli("logs", id); got != "ready\n" {
 		t.Fatal(got)
 	}
+	// Idle fit remains true while a job is using this worker.
+	preview := []string{"check", job, "--name", "future"}
+	if got := r.cli(preview...); !strings.Contains(got, "input=test@1.0.0") {
+		t.Fatal(got)
+	}
 	r.stop("rented")
 	waiting := r.wait("n0", func(s api.Status) bool { return s.Health["rented"].Presence == "unconfirmed" })
 	if h := waiting.Health["rented"]; h.LastSeenAt == 0 || h.Readiness != "unavailable" ||
 		waiting.Jobs[id].Allocation == nil || waiting.Jobs[id].Result != "" || len(waiting.Jobs[id].Attempts) != 1 {
 		t.Fatal("missed heartbeat lost execution state", h)
 	}
+	if got := r.cliExit(1, preview...); strings.Contains(got, "hardware matches") {
+		t.Fatal("used a stale heartbeat", got)
+	}
 	st = r.wait("n0", func(s api.Status) bool { _, ok := s.Fleet["rented"]; return !ok })
 	if !strings.Contains(r.cli("status"), "unknown") {
 		t.Fatal("lost execution should display unknown")
+	}
+	for _, cmd := range []string{"job", "status", "jobs"} {
+		args := []string{"--json", cmd}
+		if cmd != "jobs" {
+			args = append(args, id)
+		}
+		data := r.cli(args...)
+		if cmd != "jobs" {
+			data = "[" + data + "]"
+		}
+		var rows []struct {
+			control.Job
+			State, Reason, Node string
+		}
+		if err := json.Unmarshal([]byte(data), &rows); err != nil || len(rows) != 1 || rows[0].State != "unknown" || rows[0].Reason != "node offline" || rows[0].Node != "rented" || len(rows[0].Attempts) != 1 {
+			t.Fatal(cmd, err, data)
+		}
 	}
 	if st.Jobs[id].Allocation == nil || len(st.Jobs[id].Attempts) != 1 || st.Jobs[id].ClosedAt != 0 {
 		t.Fatal("lost or closed the disconnected worker's job")
@@ -131,7 +157,11 @@ start="echo local"
 		!n.Hardware.Backfill || strings.Join(n.Hardware.Labels, ",") != "training" {
 		t.Fatal("worker lost policy or retention safeguards after restart", n)
 	}
-	r.cli("fetch", id, r.dir+"/result")
+	var receipt map[string]string
+	result := r.cli("--json", "fetch", id, r.dir+"/result")
+	if err := json.Unmarshal([]byte(result), &receipt); err != nil || receipt["job_id"] != id || receipt["directory"] != r.dir+"/result" {
+		t.Fatal(err, result)
+	}
 	if b, err := os.ReadFile(r.dir + "/result/count"); err != nil || string(b) != "start\n" {
 		t.Fatal("duplicate execution", string(b), err)
 	}

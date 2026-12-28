@@ -280,7 +280,7 @@ start = "python -c 'import sys; assert sys.prefix != sys.base_prefix' && echo ve
             'name = "waiting"\ndescription = "Template note"\n[requires]\nram = "1 GiB"\n[requires.gpu]\nvram = "32 GiB"\n'
             '[commands]\nstart = "exit 1"\n'
         )
-        assert "Check override" in terminal_output("check", "@waiting", "--description=Check override")
+        assert "Check override" in terminal_output("check", "@waiting", "--description=Check override", exit_code=1)
         cli("submit", "@waiting", "--description", "Run 17")
         waiting, = json.loads(cli("--json", "jobs", "--state", "queued"))
         assert waiting["spec"]["name"] == "waiting" and waiting["state"] == "queued" and "node" not in waiting

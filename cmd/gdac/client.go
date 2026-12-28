@@ -104,37 +104,60 @@ func initialize(args []string, out io.Writer) error {
 }
 
 type commonOptions struct {
-	node    string
-	dir     string
-	json    bool
-	request string
-	fromTUI bool
+	node        string
+	dir         string
+	json        bool
+	request     string
+	fromTUI     bool
+	showVersion bool
 }
 
-func (o *commonOptions) parseFlags(args []string, out io.Writer) ([]string, error) {
+func (o *commonOptions) parseFlags(args []string) ([]string, error) {
 	flags := flag.NewFlagSet("gdac", flag.ContinueOnError)
-	flags.SetOutput(out)
-	flags.Usage = func() { _ = showHelp(out, nil) }
+	flags.SetOutput(io.Discard)
 	flags.StringVar(&o.dir, "dir", o.dir, "client credentials directory")
-	flags.StringVar(&o.node, "node", o.node, "API endpoint to contact")
+	flags.Func("node", "API endpoint to contact", oneOption(&o.node))
+	flags.BoolVar(&o.showVersion, "version", false, "show client revision")
 	flags.BoolVar(&o.json, "json", false, "print JSON")
-	flags.StringVar(&o.request, "request-id", config.ID(), "idempotency key")
+	flags.Func("request-id", "idempotency key", oneOption(&o.request))
 	if err := flags.Parse(args); err != nil {
 		return nil, err
 	}
 	return flags.Args(), nil
 }
 
-func (o commonOptions) remote(ctx context.Context, args []string, in io.Reader, out io.Writer) error {
-	args, err := o.parseFlags(args, out)
+func (o commonOptions) remote(ctx context.Context, args []string, in io.Reader, out io.Writer) (err error) {
+	args, err = o.parseFlags(args)
+	if errors.Is(err, flag.ErrHelp) {
+		return showHelp(out, nil)
+	}
 	if err != nil {
 		return err
+	}
+	if o.showVersion {
+		if len(args) > 0 || o.request != "" {
+			return errors.New("usage: gdac [--json] --version")
+		}
+		return version(out, o.json)
 	}
 	if len(args) == 0 {
 		return errors.New("missing command")
 	}
 	if len(args) == 2 && helpFlag(args[1]) {
 		return showHelp(out, args[:1])
+	}
+	if args[0] == "check" {
+		defer func() {
+			if err != nil {
+				err = checkError{err}
+			}
+		}()
+	}
+	if err := o.validateOptions(args); err != nil {
+		return err
+	}
+	if o.request == "" {
+		o.request = config.ID()
 	}
 	if o.fromTUI {
 		if err := standaloneOnly(args); err != nil {
@@ -297,6 +320,9 @@ func (o commonOptions) remote(ctx context.Context, args []string, in io.Reader, 
 			if err := c.Fetch(ctx, j.Latest().Node, j.ID, args[2]); err != nil {
 				return err
 			}
+			if o.json {
+				return printJSON(out, map[string]string{"job_id": j.ID, "directory": args[2]})
+			}
 			if v != nil {
 				v.receipt("Fetched "+shortID(st.Jobs, j.ID), [2]string{"To", args[2]})
 				return nil
@@ -313,6 +339,7 @@ func (o commonOptions) remote(ctx context.Context, args []string, in io.Reader, 
 			return errors.New("expected a job TOML file")
 		}
 		var file string
+		var details bool
 		var opts domain.Spec
 		var name, description *string
 		for i := 1; i < len(args); i++ {
@@ -333,10 +360,20 @@ func (o commonOptions) remote(ctx context.Context, args []string, in io.Reader, 
 				continue
 			}
 			switch args[i] {
-			case "--exclusive":
-				opts.Requires.GPU.Exclusive = domain.ExclusiveGPU
-			case "--exclusive-node":
-				opts.Requires.GPU.Exclusive = domain.ExclusiveNode
+			case "--exclusive", "--exclusive-node":
+				scope := domain.ExclusiveGPU
+				if args[i] == "--exclusive-node" {
+					scope = domain.ExclusiveNode
+				}
+				if old := opts.Requires.GPU.Exclusive; old != "" && old != scope {
+					return errors.New("choose either --exclusive or --exclusive-node")
+				}
+				opts.Requires.GPU.Exclusive = scope
+			case "--details":
+				if args[0] != "check" {
+					return errors.New("--details is only for check")
+				}
+				details = true
 			case "--auto-transfer":
 				opts.AutoTransfer = true
 			case "--require", "--when":
@@ -381,25 +418,7 @@ func (o commonOptions) remote(ctx context.Context, args []string, in io.Reader, 
 		spec.When = append(spec.When, opts.When...)
 		a.Kind, a.Spec = "submit", &spec
 		if args[0] == "check" {
-			var report map[string]string
-			if err := c.Call(ctx, o.node, "/v1/check", a, &report); err != nil {
-				return err
-			}
-			if v != nil && !o.json {
-				v.heading("Job check · " + spec.Name)
-				if len(report) == 0 {
-					v.line(2, "", "No nodes reported.")
-				}
-				var checks []reportRow
-				for _, id := range slices.Sorted(maps.Keys(report)) {
-					checks = append(checks, row(id, report[id]))
-				}
-				v.table([]string{"Node", "Result"}, checks, true)
-				v.description(spec.Description)
-				v.hint("dry run only, no job submitted")
-				return nil
-			}
-			return printJSON(out, report)
+			return o.check(ctx, c, a, details, out)
 		}
 	case "describe":
 		a.Job, a.Description = args[1], args[2]
@@ -466,13 +485,20 @@ func printJSON(w io.Writer, v any) error {
 	return enc.Encode(v)
 }
 
-// List results include the observed state used by filters, including unknown
-// execution after a disconnect. Single-job JSON keeps the existing wire shape.
+// Embed the raw attempts alongside the state currently visible to the operator.
 type jobRow struct {
 	*control.Job
 	State  string `json:"state"`
 	Node   string `json:"node,omitempty"`
 	Reason string `json:"reason,omitempty"`
+}
+
+func observedJob(st api.Status, j *control.Job) jobRow {
+	node, state, reason := jobLine(st, j)
+	if j.Latest() == nil {
+		node = ""
+	}
+	return jobRow{j, state, node, reason}
 }
 
 // Only the fleet overview and node views need the separate role directory.
@@ -513,7 +539,7 @@ func (o commonOptions) inspect(ctx context.Context, args []string, out io.Writer
 			return err
 		}
 		if o.json {
-			return printJSON(out, j)
+			return printJSON(out, observedJob(st, j))
 		}
 		r.job(st, j)
 	case verb == "jobs":
@@ -521,12 +547,7 @@ func (o commonOptions) inspect(ctx context.Context, args []string, out io.Writer
 		if o.json {
 			jobs := make([]jobRow, 0, len(ids))
 			for _, id := range ids {
-				j := st.Jobs[id]
-				node, state, reason := jobLine(st, j)
-				if j.Latest() == nil {
-					node = ""
-				}
-				jobs = append(jobs, jobRow{j, state, node, reason})
+				jobs = append(jobs, observedJob(st, st.Jobs[id]))
 			}
 			return printJSON(out, jobs)
 		}

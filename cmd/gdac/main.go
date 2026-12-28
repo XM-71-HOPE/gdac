@@ -24,7 +24,7 @@ func main() {
 		} else {
 			fmt.Fprintln(os.Stderr, "gdac:", err)
 		}
-		os.Exit(1)
+		os.Exit(exitCode(err))
 	}
 }
 
@@ -101,14 +101,14 @@ func (o commonOptions) simulate(ctx context.Context, args []string, in io.Reader
 	f.SetOutput(io.Discard)
 	live := f.Bool("live", false, "read the current scheduler input from GDAC")
 	asJSON := f.Bool("json", o.json, "print the complete target graph")
-	f.Usage = func() {
-		fmt.Fprintln(out, "Usage: gdac plan [--json] <snapshot.json|-|--live>\nRead the network, a file or stdin (-). No jobs will run.")
-	}
 	if err := f.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
-			return nil
+			return showHelp(out, []string{"plan"})
 		}
 		return err
+	}
+	if o.json && !*asJSON {
+		return errors.New("conflicting --json options")
 	}
 	if *live {
 		if f.NArg() != 0 {
