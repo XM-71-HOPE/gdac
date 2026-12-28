@@ -551,8 +551,20 @@ func (o commonOptions) inspect(ctx context.Context, args []string, out io.Writer
 	return nil
 }
 
+func nodeHealth(st api.Status, id string) api.NodeHealth {
+	if _, ok := st.Fleet[id]; !ok {
+		return api.NodeHealth{Presence: "offline"}
+	}
+	h := st.Health[id]
+	if h.Presence == "" {
+		// Older servers expose registrations but cannot confirm a heartbeat.
+		return api.NodeHealth{Presence: "unconfirmed"}
+	}
+	return h
+}
+
 func progress(st api.Status, j *control.Job) string {
-	if a := j.Latest(); a != nil {
+	if a := j.Latest(); a != nil && nodeHealth(st, a.Node).Presence == "online" {
 		if p := st.Fleet[a.Node].Progress[a.ID]; p != "" {
 			return clean(p)
 		}
@@ -624,8 +636,13 @@ func jobLine(st api.Status, j *control.Job) (string, string, string) {
 	}
 	if a := j.Latest(); a != nil {
 		node = a.Node
-		if _, online := st.Fleet[node]; !online && !a.Released && j.Result == "" {
-			state, why = "unknown", "node offline"
+		if !a.Released && j.Result == "" {
+			switch nodeHealth(st, node).Presence {
+			case "offline":
+				state, why = "unknown", "node offline"
+			case "unconfirmed":
+				state, why = "unknown", "node heartbeat unconfirmed"
+			}
 		}
 		if a.Uncertain != "" {
 			why = a.Uncertain

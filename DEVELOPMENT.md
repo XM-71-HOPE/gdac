@@ -13,6 +13,47 @@ the release criteria. This page records what has actually been tested.
 | Package transfer, cleanup and isolated environments | T07 staging, T22 and T30 automatic transfers, T61 repair and T68 retention checks tested. Two-daemon TLS transfer, job input read, deduplication and protected cleanup exercised with a small local package. |
 | Terminal client and operations guide | English CLI and TUI, interactive selection, submission and controls. A separate pseudo-terminal smoke test reached a live daemon, switched views and verified terminal restoration on exit. |
 
+## Node presence and execution readiness
+
+See the [design](docs/design/DESIGN.md#节点在线与算力就绪) and
+[terminal behavior](docs/design/TERMINAL.md#信息放在哪里).
+Run `go test ./internal/cluster ./integration ./cmd/gdac -run 'Heartbeat|QuorumAndRecovery|WorkerOutage|VotingOnlyMembership|PhoneAndRevocation|JobDiagnostics'`.
+
+- The storage tests check registration and term changes, heartbeat age,
+  clock skew and a concurrent scheduling commit. A heartbeat alone does
+  not invalidate the registration revision used by a pending commit.
+- T10 and T65 restart a voter with a Worker and Entry registration still
+  on disk. Their old registrations are unconfirmed, then expire. Starting
+  both daemons again restores presence. T65a checks a running Worker's
+  allocation survives the unconfirmed and offline stages. T65b checks that
+  two voting-only hosts can take over without contributing compute capacity.
+- A failing test double for `nvidia-smi` leaves a Compute node online with
+  unavailable resources. No physical GPU or driver failure was involved.
+- Terminal tests cover CLI filters, JSON fields, stable short output,
+  legacy registrations, phone layouts, ambiguous job references and
+  exclusive resource requirements. T72 drops previous and in-flight
+  command output on loss of access. The offline PTY check used the built
+  binaries and a temporary network.
+
+A separate six-daemon loopback replay used two Compute nodes, one Voter,
+one Worker and two Entries. GPU budgets were virtual (16, 24 and 40 GiB).
+After a 20-second full stop, the first Compute node had relinquished its
+lease and five old registrations remained. Sampled counts were as follows.
+
+| Seconds after restart | Registrations | Old sessions | Online | Ready |
+| --- | --- | --- | --- | --- |
+| 0.47 | 6 | 5 | 0 | 0 |
+| 1.10 | 6 | 3 | 3 | 1 |
+| 7.60 | 4 | 0 | 4 | 1 |
+| 8.39 | 6 | 0 | 4 | 2 |
+| 8.55 | 6 | 0 | 6 | 3 |
+
+Every sampled old session was unconfirmed. These timings describe one run.
+They do not establish a recovery deadline or a guarantee about WAN latency.
+The full `go test ./...`, `GDAC_RACE_DAEMONS=1 go test -race ./...`,
+`go vet ./...`, `make build` and offline `integration/terminal.py` checks
+passed for this change.
+
 ## Waiting reasons and package verification
 
 Run `go test ./internal/control ./integration -run 'TestWaitingReasons|TestMissingPreparation|TestRepairOwnAllocation|TestWorkerWaitReasons|TestVerifyExitStatus'`.

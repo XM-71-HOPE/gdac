@@ -67,12 +67,11 @@ func (counts stateCounts) total() int {
 func (r *report) overview(d *dashboard, mode reportMode, now int64) {
 	f := d.fleetCapacity()
 	s := summarizeJobs(d.view, now)
-	nodes := stateCounts{}
-	for _, n := range f.nodes {
-		nodes[n.state]++
+	head := fmt.Sprintf("%d/%d online", f.online, len(f.nodes))
+	if f.unconfirmed > 0 {
+		head += fmt.Sprintf(", %d unconfirmed", f.unconfirmed)
 	}
-	connected := len(f.nodes) - nodes["offline"]
-	head := fmt.Sprintf("%d/%d connected, %d ready, %s", connected, len(f.nodes), f.ready, counted(len(f.cards), "GPU"))
+	head += fmt.Sprintf(", %d ready, %s", f.ready, counted(len(f.cards), "GPU"))
 	live := fmt.Sprintf("%d open", s.open.total())
 	last := fmt.Sprintf("%d closed in 24h", s.closed.total())
 	if mode == statReport {
@@ -118,7 +117,7 @@ func (r *report) overview(d *dashboard, mode reportMode, now int64) {
 	}
 	var alerts []string
 	for _, n := range f.nodes {
-		if n.state == "offline" || n.state == "unavailable" {
+		if n.state == "offline" || n.state == "unavailable" || n.state == "unconfirmed" {
 			line := n.id + "  " + n.state
 			if n.reason != "" {
 				line += "  " + n.reason
@@ -150,6 +149,7 @@ func (r *report) overview(d *dashboard, mode reportMode, now int64) {
 }
 
 type nodeRow struct {
+	api.NodeHealth
 	ID       string       `json:"id"`
 	Role     string       `json:"role"`
 	State    string       `json:"state"`
@@ -172,14 +172,16 @@ func (d *dashboard) nodeRows(q nodeQuery) []nodeRow {
 	rows := []nodeRow{}
 	for _, id := range d.nodeIDs() {
 		role, state := d.nodeStatus(id)
-		if q.role != "" && role != q.role || q.state != "" && state != q.state {
+		h := nodeHealth(d.view, id)
+		if q.role != "" && role != q.role || q.state != "" && state != q.state ||
+			q.presence != "" && h.Presence != q.presence || q.readiness != "" && h.Readiness != q.readiness {
 			continue
 		}
-		n := nodeRow{ID: id, Role: role, State: state, Leader: d.view.Leader == id, Endpoint: d.view.Endpoints[id]}
+		n := nodeRow{ID: id, Role: role, State: state, NodeHealth: h, Reason: d.nodeReason(id), Leader: d.view.Leader == id, Endpoint: d.view.Endpoints[id]}
 		if state == "ready" || state == "unavailable" {
-			h := d.view.Fleet[id].Hardware
-			n.GPUs, n.RAM, n.Reason, n.Running = len(h.GPUs), h.RAM, h.Unavailable, running[id]
-			for _, g := range h.GPUs {
+			hw := d.view.Fleet[id].Hardware
+			n.GPUs, n.RAM, n.Running = len(hw.GPUs), hw.RAM, running[id]
+			for _, g := range hw.GPUs {
 				n.VRAM += g.VRAM
 			}
 			if n.Reason == "" {
@@ -192,10 +194,13 @@ func (d *dashboard) nodeRows(q nodeQuery) []nodeRow {
 }
 
 func (r *report) nodes(nodes []nodeRow, mode reportMode) {
-	counts := stateCounts{}
+	presence, resources := stateCounts{}, stateCounts{}
 	var rows []reportRow
 	for _, n := range nodes {
-		counts[n.State]++
+		presence[n.Presence]++
+		if n.Readiness != "" {
+			resources[n.Readiness]++
+		}
 		item := row(n.ID, n.Role, n.State)
 		if mode == fullReport {
 			leader := ""
@@ -203,24 +208,36 @@ func (r *report) nodes(nodes []nodeRow, mode reportMode) {
 				leader = "yes"
 			}
 			gpus, vram, ram, running := "", "", "", ""
-			if n.State == "ready" || n.State == "unavailable" {
-				gpus, vram, ram, running = fmt.Sprint(n.GPUs), n.VRAM.String(), n.RAM.String(), fmt.Sprint(n.Running)
+			if n.State == "ready" {
+				gpus, vram, ram = fmt.Sprint(n.GPUs), n.VRAM.String(), n.RAM.String()
 			}
-			item.cells = append(item.cells, leader, gpus, vram, ram, running)
+			if n.State == "ready" || n.State == "unavailable" {
+				running = fmt.Sprint(n.Running)
+			}
+			item.cells = []string{n.ID, n.Role, n.Presence, n.Readiness, leader, gpus, vram, ram, running}
 			item.note = n.Reason
 		}
 		rows = append(rows, item)
-	}
-	if mode == statReport {
-		r.totals(counted(len(rows), "node"), counts)
-		return
 	}
 	if mode == shortReport {
 		r.table([]string{"Node", "Role", "State"}, rows, false)
 		return
 	}
-	r.totals(fmt.Sprintf("Nodes (%d)", len(rows)), counts)
-	r.table([]string{"Node", "Role", "State", "Leader", "GPUs", "VRAM", "Host RAM", "Running"}, rows, true)
+	title := counted(len(rows), "node")
+	if mode == fullReport {
+		title = fmt.Sprintf("Nodes (%d)", len(rows))
+	}
+	if len(presence) > 0 {
+		title += "  " + presence.format(nil)
+	}
+	if len(resources) > 0 {
+		title += " · " + resources.format(nil)
+	}
+	r.heading(title)
+	if mode == statReport {
+		return
+	}
+	r.table([]string{"Node", "Role", "Presence", "Resources", "Leader", "GPUs", "VRAM", "Host RAM", "Running"}, rows, true)
 	if len(rows) == 0 {
 		r.line(2, "", "No matching nodes.")
 	} else {
@@ -261,7 +278,11 @@ func (d *dashboard) nodeDetail(id string) (nodeDetail, error) {
 
 func (r *report) node(st api.Status, n nodeDetail) {
 	r.heading("Node " + n.ID)
-	r.fields([2]string{"Role", n.Role}, [2]string{"Access", string(n.Access)}, [2]string{"State", n.State}, [2]string{"Leader", yes(n.Leader)}, [2]string{"Endpoint", n.Endpoint}, [2]string{"Reason", n.Reason})
+	var seen string
+	if n.LastSeenAt > 0 {
+		seen = time.UnixMilli(n.LastSeenAt).Format(time.RFC3339)
+	}
+	r.fields([2]string{"Role", n.Role}, [2]string{"Access", string(n.Access)}, [2]string{"Presence", n.Presence}, [2]string{"Readiness", n.Readiness}, [2]string{"Last seen", seen}, [2]string{"Leader", yes(n.Leader)}, [2]string{"Endpoint", n.Endpoint}, [2]string{"Reason", n.Reason})
 	if n.Facts != nil && (n.State == "ready" || n.State == "unavailable") {
 		h := n.Hardware
 		var sample, usedRAM, peakRAM string

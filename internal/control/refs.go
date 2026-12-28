@@ -40,7 +40,7 @@ func ResolveJob(jobs map[string]*Job, ref string) (*Job, error) {
 		byID := !nameOnly && (id == key || len(id) == 32 && strings.HasPrefix(id, key))
 		if key != "" && (byName || byID) {
 			if found != nil {
-				return nil, fmt.Errorf("ambiguous job %q, use a full ID or @name", ref)
+				return nil, fmt.Errorf("ambiguous job %q, use a full ID, '#prefix' or @name", ref)
 			}
 			found = j
 		}

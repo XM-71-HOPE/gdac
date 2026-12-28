@@ -63,7 +63,7 @@ func jobStyle(state string) string {
 		return green
 	case "failed", "unknown", "offline", "unavailable":
 		return coral
-	case "paused", "preempted", "interrupting", "cancelling":
+	case "paused", "preempted", "interrupting", "cancelling", "unconfirmed":
 		return amber
 	case "succeeded", "cancelled":
 		return dim
@@ -71,6 +71,8 @@ func jobStyle(state string) string {
 	return ""
 }
 
+// The compact state remains the short report / --state / narrow-screen
+// summary. Only confirmed online nodes can be summarized by readiness.
 func (d *dashboard) nodeStatus(id string) (role, state string) {
 	role = "unknown"
 	if m, ok := d.members[id]; ok {
@@ -78,19 +80,23 @@ func (d *dashboard) nodeStatus(id string) (role, state string) {
 	} else if id == d.view.Leader || len(d.view.Fleet[id].Hardware.GPUs) > 0 {
 		role = "compute"
 	}
-	n, online := d.view.Fleet[id]
-	switch {
-	case !online:
-		return role, "offline"
-	case role == "entry" || role == "voter":
-		return role, "online"
-	case n.Hardware.Unavailable != "":
-		return role, "unavailable"
-	case role == "unknown":
-		return role, "online"
-	default:
-		return role, "ready"
+	h := nodeHealth(d.view, id)
+	if h.Presence == "online" && h.Readiness != "" {
+		return role, h.Readiness
 	}
+	return role, h.Presence
+}
+
+func (d *dashboard) nodeReason(id string) string {
+	if h := nodeHealth(d.view, id); h.Presence == "unconfirmed" {
+		if d.view.Health == nil {
+			return "Daemon does not report heartbeats"
+		}
+		return "Waiting for a fresh heartbeat"
+	} else if h.Readiness == "unavailable" {
+		return d.view.Fleet[id].Hardware.Unavailable
+	}
+	return ""
 }
 
 // The frame reserves the last terminal column, leaving 50 cells at 51 columns.
@@ -127,24 +133,40 @@ func (d *dashboard) listRow(id string, width, full int) string {
 	}
 	if d.tab == nodesTab {
 		name, role, state, gpus, ram, api := "NODE", "ROLE", "STATE", "GPUs", "HOST RAM", "ENDPOINT"
+		presence, readiness := "PRESENCE", "RESOURCES"
 		if id != "" {
 			name = id
 			role, state = d.nodeStatus(id)
+			h := nodeHealth(d.view, id)
+			presence, readiness = h.Presence, h.Readiness
+			if readiness == "" {
+				readiness = "—"
+			}
 			style = jobStyle(state)
 			n := d.view.Fleet[id].Hardware
 			gpus, ram = "-", "-"
-			if (role == "compute" || role == "worker") && state != "offline" {
+			if state == "ready" {
 				gpus, ram = fmt.Sprint(len(n.GPUs)), n.RAM.String()
 			}
 			api = d.view.Endpoints[id]
 		}
-		if full < narrowWidth {
+		if width < 36 {
 			column(name, remaining-12)
 			column(state, 12)
 		} else {
-			column(name, min(22, leading-24))
-			column(role, 9)
-			column(state, 13)
+			if full < narrowWidth {
+				column(name, remaining-24)
+			} else {
+				column(name, min(22, max(14, leading-35)))
+				column(role, 9)
+			}
+			if remaining < 24 {
+				// A side-by-side inspector covers the resources column.
+				column(state, remaining)
+			} else {
+				column(presence, 12)
+				column(readiness, 12)
+			}
 			if remaining >= 5 {
 				number(gpus, 6)
 			}
@@ -229,7 +251,7 @@ func (d *dashboard) summary(width int) (string, string) {
 		role, state := d.nodeStatus(d.selected)
 		n := d.view.Fleet[d.selected].Hardware
 		shared, backfill, ram, gpus := "—", "—", "—", "—"
-		if (role == "compute" || role == "worker") && state != "offline" {
+		if state == "ready" {
 			shared, backfill, ram, gpus = yes(n.Concurrent), yes(n.Backfill), n.RAM.String(), fmt.Sprint(len(n.GPUs))
 		}
 		return fields("Node", d.selected, "State", state, "GPUs", gpus, "Sharing", shared),
@@ -251,9 +273,8 @@ func (d *dashboard) reason() string {
 		return ""
 	}
 	if d.tab == nodesTab {
-		_, state := d.nodeStatus(d.selected)
-		if state == "unavailable" {
-			return d.view.Fleet[d.selected].Hardware.Unavailable
+		if why := d.nodeReason(d.selected); why != "" {
+			return why
 		}
 		return d.view.Plan.Nodes[d.selected].Blocked
 	}

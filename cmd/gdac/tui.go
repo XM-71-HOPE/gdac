@@ -202,7 +202,7 @@ func (d *dashboard) switchTab(tab dashboardTab) {
 	}
 }
 
-const readOnlyNotice = "Viewer access is read-only"
+const readOnlyNotice = "Viewer: read-only"
 const accessDenied = "Access denied"
 
 func (d *dashboard) writeRestriction() string {
@@ -221,6 +221,16 @@ func (d *dashboard) failedRefresh(err error) {
 	if errors.Is(err, api.ErrForbidden) {
 		// A definitive denial isn't a transient disconnect. Drop the
 		// privileged snapshot and stop offering controls for stale jobs.
+		if d.view.Access != cluster.None && d.command != nil {
+			// Discard prior output, including results still on the way. Keep
+			// the running command slot until its one response is consumed.
+			if d.command.running {
+				d.command.discard = true
+				d.command.hidden = true
+			} else if d.command.result != nil {
+				d.command = nil
+			}
+		}
 		d.offline = accessDenied
 		d.view = api.Status{Access: cluster.None}
 		d.members, d.history, d.menu = nil, nil, nil
@@ -631,7 +641,7 @@ func tui(c *api.Client, node, home string, out io.Writer, start dashboardTab) er
 		case <-resize:
 			screen = terminalScreen{}
 		case result := <-results:
-			d.command.running, d.command.result = false, &result
+			d.finishCommand(result)
 			if d.tab == templatesTab {
 				d.reloadTemplates()
 			}

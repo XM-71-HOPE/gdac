@@ -134,7 +134,7 @@ func (q jobQuery) ids(st api.Status, search string, now int64) []string {
 	return ids
 }
 
-type nodeQuery struct{ role, state string }
+type nodeQuery struct{ role, state, presence, readiness string }
 
 type listOptions struct {
 	job    jobQuery
@@ -168,6 +168,8 @@ func parseList(args []string, asJSON bool) (listOptions, error) {
 	} else {
 		f.StringVar(&opts.node.role, "role", "", "")
 		f.StringVar(&opts.node.state, "state", "", "")
+		f.StringVar(&opts.node.presence, "presence", "", "")
+		f.StringVar(&opts.node.readiness, "readiness", "", "")
 	}
 	if err := f.Parse(args[1:]); err != nil {
 		return opts, err
@@ -197,8 +199,17 @@ func parseList(args []string, asJSON bool) (listOptions, error) {
 		if !slices.Contains([]string{"", "compute", "worker", "voter", "entry"}, opts.node.role) {
 			return opts, errors.New("choose compute, worker, voter or entry for --role")
 		}
-		if !slices.Contains([]string{"", "ready", "online", "offline", "unavailable"}, opts.node.state) {
-			return opts, errors.New("choose ready, online, offline or unavailable for --state")
+		if !slices.Contains([]string{"", "ready", "online", "offline", "unavailable", "unconfirmed"}, opts.node.state) {
+			return opts, errors.New("choose ready, online, unconfirmed, offline or unavailable for --state")
+		}
+		if !slices.Contains([]string{"", "online", "unconfirmed", "offline"}, opts.node.presence) {
+			return opts, errors.New("choose online, unconfirmed or offline for --presence")
+		}
+		if !slices.Contains([]string{"", "ready", "unavailable"}, opts.node.readiness) {
+			return opts, errors.New("choose ready or unavailable for --readiness")
+		}
+		if opts.node.state != "" && (opts.node.presence != "" || opts.node.readiness != "") {
+			return opts, errors.New("use --state alone or combine --presence and --readiness")
 		}
 		return opts, nil
 	}
@@ -220,8 +231,14 @@ func parseList(args []string, asJSON bool) (listOptions, error) {
 	if q.state != "" && !terminal && !live {
 		return opts, fmt.Errorf("unknown job state %q. See gdac help jobs", q.state)
 	}
-	if open && (terminal || q.since > 0) || live && (closed || q.since > 0) {
-		return opts, errors.New("incompatible job filters. --since uses the job closure time")
+	if open && terminal {
+		return opts, fmt.Errorf("%s is a closed state. Remove --open", q.state)
+	}
+	if live && closed {
+		return opts, fmt.Errorf("%s is an open state. Remove --closed", q.state)
+	}
+	if q.since > 0 && (open || live) {
+		return opts, errors.New("--since requires closed jobs with a closure time")
 	}
 	if q.sort == "closed" && (open || live) {
 		return opts, errors.New("open jobs have no closure time. Use --sort priority or --sort submitted")

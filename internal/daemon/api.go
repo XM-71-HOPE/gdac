@@ -151,7 +151,34 @@ func (s *server) status(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	respond(w, api.Status{Members: v.Network.Nodes, Access: access, Gateways: v.Network.Gateways(), Endpoints: v.Network.Endpoints(), Leader: v.Leader, Term: v.Term, Jobs: st.Jobs, Fleet: f, Plan: p})
+	respond(w, api.Status{Members: v.Network.Nodes, Health: nodeHealth(v, f, time.Now().UnixMilli()), Access: access, Gateways: v.Network.Gateways(), Endpoints: v.Network.Endpoints(), Leader: v.Leader, Term: v.Term, Jobs: st.Jobs, Fleet: f, Plan: p})
+}
+
+// Keep presence out of the scheduler. Registration, resource checks and
+// execution evidence retain their existing meanings even during an election.
+func nodeHealth(v cluster.View, fleet control.Fleet, now int64) map[string]api.NodeHealth {
+	out := make(map[string]api.NodeHealth, len(v.Network.Nodes))
+	for id, member := range v.Network.Nodes {
+		if member.Phase != cluster.Active {
+			continue
+		}
+		h := api.NodeHealth{Presence: "offline"}
+		if _, ok := fleet[id]; ok {
+			h.Presence = "unconfirmed"
+			h.LastSeenAt = v.LastSeen(id)
+			if v.Confirmed(id, now) {
+				h.Presence = "online"
+			}
+			if member.Kind().Executes() {
+				h.Readiness = "unavailable"
+				if h.Presence == "online" && fleet.Live(id) {
+					h.Readiness = "ready"
+				}
+			}
+		}
+		out[id] = h
+	}
+	return out
 }
 
 func (s *server) action(w http.ResponseWriter, r *http.Request) {

@@ -78,3 +78,14 @@ func TestDescriptionValidation(t *testing.T) {
 		}
 	}
 }
+
+func TestPreemptionOptions(t *testing.T) {
+	options := "can_preempt = false\npreemptible = false\n"
+	s, err := ParseSpec([]byte(options + sample))
+	if err != nil || s.CanPreempt == nil || *s.CanPreempt || s.Preemptible == nil || *s.Preemptible {
+		t.Fatal(s, err)
+	}
+	if _, err := ParseSpec([]byte(sample + "[preemption]\n" + options)); err == nil || !strings.Contains(err.Error(), "top level") {
+		t.Fatal(err)
+	}
+}

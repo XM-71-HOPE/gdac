@@ -91,6 +91,9 @@ func ParseNamedSpec(data []byte, name *string) (Spec, error) {
 	if err := toml.Unmarshal(data, &raw); err != nil {
 		return Spec{}, err
 	}
+	if _, ok := raw["preemption"]; ok {
+		return Spec{}, errors.New("unknown job table [preemption]. Put can_preempt and preemptible at the top level before the first TOML table")
+	}
 	if name != nil {
 		raw["name"] = *name
 	}

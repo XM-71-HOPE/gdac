@@ -236,7 +236,7 @@ start = "python -c 'import sys; assert sys.prefix != sys.base_prefix' && echo ve
         assert terminal_output("status", color=True, term="dumb") == plain
         assert json.loads(terminal_output("--json", "status", color=True))["jobs"][job_id]
         assert "Job terminal-smoke" in terminal_output("status", job_id[:8])
-        assert cli("status", "--shortstat") == "1/1 connected, 1 ready, 1 GPU · 0 open · 1 closed in 24h\n"
+        assert cli("status", "--shortstat") == "1/1 online, 1 ready, 1 GPU · 0 open · 1 closed in 24h\n"
         assert cli("--json", "job", job_id[:8]) == cli("--json", "status", job_id)
         assert json.loads(cli("--json", "jobs")) == []
         closed, = json.loads(cli("--json", "jobs", "--closed"))
@@ -250,6 +250,9 @@ start = "python -c 'import sys; assert sys.prefix != sys.base_prefix' && echo ve
         assert cli("nodes", "--role", "compute", "--state", "ready", "-s").split() == ["local", "compute", "ready"]
         node_info = json.loads(cli("--json", "node", "local"))
         assert node_info["id"] == "local" and node_info["role"] == "compute" and node_info["hardware"]["backfill"]
+        assert node_info["presence"] == "online" and node_info["readiness"] == "ready" and node_info["last_seen_at"] > 0
+        filtered, = json.loads(cli("--json", "nodes", "--presence", "online", "--readiness", "ready"))
+        assert filtered["id"] == "local" and filtered["state"] == "ready"
         assert "virtual-0" in terminal_output("node", "local")
         assert cli("templates", "--short") == "@smoke\n"
         assert "VRAM/GPU" in terminal_output("templates")
@@ -454,7 +457,9 @@ path.write_text(text)
             cli("access", "observer", "viewer")
             expect(master, b"Viewer")
             os.write(master, b"\r")
-            expect(master, b"Viewer access is read-only")
+            expect(master, b"Viewer: read-only")
+            os.write(master, b":nodes --presence online\r")
+            expect(master, b"Presence")
             cli("access", "observer", "none")
             expect(master, b"Access denied")
             cli("access", "observer", "operator")

@@ -106,6 +106,12 @@ func TestQuorumAndRecoveryT10T16T65(t *testing.T) {
 		t.Fatalf("stale node edit: %v", err)
 	}
 	v = read(0)
+	if err := b.Heartbeat(ctx, v); err != nil {
+		t.Fatal(err)
+	}
+	if seen := read(0); !seen.Confirmed("b", time.Now().UnixMilli()) || v.Active["b"].revision != seen.Active["b"].revision {
+		t.Fatal("heartbeat failed to confirm b independently of the scheduling snapshot")
+	}
 	if err := a.Commit(ctx, v, []byte("grant-1")); err != nil {
 		t.Fatal(err)
 	}

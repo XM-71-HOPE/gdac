@@ -36,7 +36,7 @@ Use `gdac help` for the command index. Both `gdac help start` and
 daemon. The same help is available with `:help start` in the dashboard.
 
 ```sh
-gdac status                          # Connected nodes, ready capacity and job counts
+gdac status                          # Confirmed nodes, ready capacity and job counts
 gdac status --shortstat              # One line for a quick check
 gdac jobs                            # Open jobs, highest priority first
 gdac jobs --state failed --since 24h # Failures in a rolling 24-hour window
@@ -46,18 +46,41 @@ gdac jobs -a -s                      # All jobs, one compact row each
 gdac job 8e66baf5                    # One job by ID prefix or open name
 gdac nodes                           # Roles, availability, GPUs, memory and running jobs
 gdac nodes --role worker --state offline
+gdac nodes --presence unconfirmed     # Registered, waiting for a fresh heartbeat
+gdac nodes --presence online --readiness unavailable
 gdac node fedodesk                   # Devices, assignments and node settings
 gdac network -s                      # Membership, including pending invitations
 gdac --json status                   # Complete status snapshot, including history
 ```
 
-The overview counts connected nodes across all roles. Capacity includes only
-ready execution nodes. `Used` comes from the hardware sample. `Plan peak` is
-the scheduler preview, including commitments to preempted jobs awaiting
-automatic recovery. Missing measurements leave an empty column out of the report.
-Use `gdac nodes` for availability. A connected entry or voting-only node is
-`online`. A connected execution node is `ready` or `unavailable`. A ready
-node can still be busy. Use `gdac network` for enrollment and membership.
+Use `gdac network` for enrollment. An `active` member can be offline.
+Use `gdac nodes` for two independent checks.
+
+- **Presence** covers every role. The control plane recently heard from an
+  `online` node. An `unconfirmed` node still has a registration but lacks
+  a fresh heartbeat in the current control store term. An `offline` node
+  has no current registration. After a restart or election, wait for fresh
+  reports before counting nodes. A client disconnect leaves the TUI on its
+  last snapshot.
+- **Resources** applies to registered compute nodes and workers. A node can
+  be `online` and `unavailable` during a driver failure. Unconfirmed nodes
+  also show unavailable resources. A `ready` node can still be busy. Use
+  `gdac plan --live` for a specific scheduling preview.
+
+The overview counts only confirmed online nodes and includes capacity only
+from ready execution nodes. `Used` comes from the hardware sample. `Plan peak`
+includes commitments to preempted jobs awaiting automatic recovery. A missed
+heartbeat never releases a reservation. Heartbeats are recorded about every
+two seconds and expire from the online count after four seconds. Keep voter
+clocks synchronized. Registration cleanup may take longer.
+
+For scripts, `gdac --json status` includes `health[NODE]` with `presence`,
+optional `readiness` and optional `last_seen_at` (Unix milliseconds).
+`gdac nodes -s` and `--state` retain the compact state. This shows
+`offline` or `unconfirmed` first, otherwise the execution node's readiness
+or `online` for other roles. Use `--presence online` to include all roles.
+Upgrade both the CLI and voting daemons. A new CLI reports registrations
+from a daemon without heartbeat support as `unconfirmed`.
 
 `gdac jobs` accepts `--open` (default), `--closed` or `--all`. Open jobs
 include pauses and unconfirmed execution. Closed jobs include successes,
@@ -272,8 +295,10 @@ Run `gdac tui` with Viewer access or higher to start in Jobs, or use
 `gdac tui --overview` to open the resource monitor directly. For a phone
 with SSH access, use an interactive terminal on the client host. The
 dashboard refreshes once per second. A disconnected banner marks the last
-snapshot. If the voter denies access, GDAC clears the network snapshot
-and shows **Access denied**. The dashboard never schedules work locally.
+snapshot. If the voter denies access, GDAC clears the network snapshot,
+dismisses old command output and shows **Access denied**. An in-flight
+command can still take effect, but its output is discarded. The dashboard
+never schedules work locally.
 
 Jobs opens on the live queue. The top line of counts covers all jobs closed
 in the last 24 hours, independent of the current filter. Filter changes affect

@@ -232,7 +232,14 @@ func (d *dashboard) jobStripe(width int, now int64) string {
 		scope = q.state
 	}
 	if q.since != 0 {
-		scope += " " + windowText(q.since)
+		window := windowText(q.since)
+		if width < 39 && q.state == "" && len(scope)+len(window)+1 > width-17 {
+			scope = window
+		} else if width < 50 {
+			scope = window + " " + scope
+		} else {
+			scope += " " + window
+		}
 	}
 	if q.node != "" {
 		scope += " @" + q.node

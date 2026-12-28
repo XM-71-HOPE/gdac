@@ -60,7 +60,7 @@ var helpGroups = []struct {
 	}},
 	{"Network and nodes", []helpTopic{
 		{"network [--short | --shortstat]", "List members, roles, access and endpoints", summaries + "\nThe command gdac network create is an alias for gdac init."},
-		{"nodes [--role ROLE] [--state STATE] [--short | --shortstat]", "List nodes with live availability and resources", summaries + "\nRoles: compute, worker, voter, entry. States: ready, online, unavailable, offline.\nReady includes busy compute nodes and workers. Online denotes connected voters and entries."},
+		{"nodes [--role ROLE] [--presence STATE] [--readiness STATE] [--short | --shortstat]", "List nodes with live availability and resources", summaries + "\nRoles: compute, worker, voter, entry.\n--presence online|unconfirmed|offline checks communication across all roles.\n--readiness ready|unavailable checks registered execution nodes. Ready can include busy GPUs.\nExample: gdac nodes --presence online --readiness unavailable\nAlternatively, --state matches the compact state in -s: offline, unconfirmed,\nready, unavailable, or online for nodes without a compute role."},
 		{"node NODE [SETTING VALUE]", "Inspect a node or edit its compute settings", "Settings: sharing on|off, backfill on|off, auto-transfer on|off, labels LIST.\nUse a comma-separated list, or an empty string to clear the labels."},
 		{"access NODE LEVEL", "Set a device's client access (Admin only)", "Levels: none, viewer, operator, admin. This does not change voting rights."},
 		{"recover --out NEW_FILE [--file CODE_FILE]", "Use a recovery code to become an Admin", "Run outside the TUI without --node. Read the current code from a private file or stdin. Save the replacement before submitting. Never pass a code on the command line."},
@@ -149,4 +149,4 @@ func showHelp(out io.Writer, args []string) error {
 	return nil
 }
 
-const jobReference = "JOB accepts a full ID, a unique prefix or an open job name."
+const jobReference = "JOB accepts a full ID, a unique prefix or an open job name. Use @name for names only or '#prefix' for IDs only. Quote the # in a shell."

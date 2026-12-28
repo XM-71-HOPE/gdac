@@ -46,7 +46,7 @@ func stateInk(state string) string {
 		return "32"
 	case "failed", "offline", "unknown", "unavailable", "invalid", "removed":
 		return "31"
-	case "paused", "preempted", "queued", "invited", "interrupting", "cancelling", "pending":
+	case "paused", "preempted", "queued", "invited", "interrupting", "cancelling", "pending", "unconfirmed":
 		return "33"
 	}
 	return ""
@@ -104,7 +104,7 @@ func (r *report) fields(pairs ...[2]string) {
 			continue
 		}
 		code := ""
-		if p[0] == "State" {
+		if p[0] == "State" || p[0] == "Presence" || p[0] == "Readiness" || p[0] == "Resources" {
 			code = stateInk(p[1])
 		}
 		if r.width > 0 && width+4+uniseg.StringWidth(safeText(p[1])) > r.width {
@@ -170,7 +170,7 @@ func (r *report) table(labels []string, rows []reportRow, header bool) {
 			code := ""
 			if head {
 				code = "2"
-			} else if labels[i] == "State" {
+			} else if labels[i] == "State" || labels[i] == "Presence" || labels[i] == "Resources" {
 				code = stateInk(text)
 			}
 			gap := strings.Repeat(" ", max(0, w-uniseg.StringWidth(text)))

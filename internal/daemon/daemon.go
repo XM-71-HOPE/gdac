@@ -258,6 +258,9 @@ func (s *server) tick(parent context.Context) error {
 	if self.Phase != cluster.Active {
 		return cluster.ErrNoSession
 	}
+	if err := s.session.Heartbeat(ctx, v); err != nil {
+		return err
+	}
 	if _, ok := v.Network.Tickets[s.cfg.ID]; ok {
 		delete(v.Network.Tickets, s.cfg.ID)
 		return s.session.UpdateNetwork(ctx, v)

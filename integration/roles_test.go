@@ -94,6 +94,11 @@ finalize="echo done >outputs/result"
 		t.Fatal(got)
 	}
 	r.stop("rented")
+	waiting := r.wait("n0", func(s api.Status) bool { return s.Health["rented"].Presence == "unconfirmed" })
+	if h := waiting.Health["rented"]; h.LastSeenAt == 0 || h.Readiness != "unavailable" ||
+		waiting.Jobs[id].Allocation == nil || waiting.Jobs[id].Result != "" || len(waiting.Jobs[id].Attempts) != 1 {
+		t.Fatal("missed heartbeat lost execution state", h)
+	}
 	st = r.wait("n0", func(s api.Status) bool { _, ok := s.Fleet["rented"]; return !ok })
 	if !strings.Contains(r.cli("status"), "unknown") {
 		t.Fatal("lost execution should display unknown")
@@ -153,13 +158,15 @@ func TestVotingOnlyMembership(t *testing.T) {
 	})
 	r.stop("n0")
 	s := r.wait("vote0", func(s api.Status) bool {
-		return strings.HasPrefix(s.Leader, "vote") && len(s.Fleet) == 3 && s.Fleet.Live("rented")
+		return strings.HasPrefix(s.Leader, "vote") && len(s.Fleet) == 3 && s.Fleet.Live("rented") &&
+			s.Health["vote0"].Presence == "online" && s.Health["vote1"].Presence == "online" &&
+			s.Health["rented"].Readiness == "ready"
 	})
 	for id, n := range s.Fleet {
 		if id == "rented" {
 			continue
 		}
-		if len(n.Hardware.GPUs) != 0 || n.Hardware.Unavailable == "" || n.Policy != nil {
+		if len(n.Hardware.GPUs) != 0 || n.Hardware.Unavailable == "" || n.Policy != nil || s.Health[id].Readiness != "" {
 			t.Fatal("voter advertised compute")
 		}
 	}

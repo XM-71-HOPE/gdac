@@ -66,9 +66,10 @@ func dashboardFixture() dashboard {
 		Allocation: &scheduler.Allocation{VRAM: map[string]domain.Bytes{"gpu-a": 12 * gb}, RAM: 8 * gb},
 	}
 	st := api.Status{Leader: "box", Term: 9, Endpoints: map[string]string{"box": "https://box:123", "entry": "https://entry:123", "lost": "https://lost:123"},
-		Jobs:  map[string]*control.Job{"a": j, "b": {ID: "b", Spec: domain.Spec{Name: "第二个 🐈"}}},
-		Fleet: control.Fleet{"box": {SampledAt: 1000, Hardware: n, Progress: map[string]string{"attempt": "Step 9"}}, "entry": {Hardware: scheduler.Node{Unavailable: "stale resource sample"}}},
-		Plan:  scheduler.Plan{Nodes: map[string]scheduler.NodePlan{"box": {Peak: scheduler.Usage{RAM: 8 * gb, VRAM: map[string]domain.Bytes{"gpu-a": 12 * gb}}}}},
+		Health: map[string]api.NodeHealth{"box": {Presence: "online", Readiness: "ready"}, "entry": {Presence: "online"}, "lost": {Presence: "offline"}},
+		Jobs:   map[string]*control.Job{"a": j, "b": {ID: "b", Spec: domain.Spec{Name: "第二个 🐈"}}},
+		Fleet:  control.Fleet{"box": {SampledAt: 1000, Hardware: n, Progress: map[string]string{"attempt": "Step 9"}}, "entry": {Hardware: scheduler.Node{Unavailable: "stale resource sample"}}},
+		Plan:   scheduler.Plan{Nodes: map[string]scheduler.NodePlan{"box": {Peak: scheduler.Usage{RAM: 8 * gb, VRAM: map[string]domain.Bytes{"gpu-a": 12 * gb}}}}},
 	}
 	d := dashboard{view: st, members: map[string]cluster.Participant{"entry": {Phase: cluster.Active}}}
 	d.recordSamples(st)
@@ -394,6 +395,7 @@ func TestDispatchShareAcrossTime(t *testing.T) {
 	a.Latest().Main.Phase = control.Exited
 	b.Latest().Uncertain = "lost"
 	d.view.Fleet["other"] = d.view.Fleet["box"]
+	d.view.Health["other"] = d.view.Health["box"]
 	d.observeDispatch(at.Add(2 * time.Second))
 	d.observeDispatch(at.Add(3 * time.Second))
 	m, span := d.dispatch.average()
@@ -423,7 +425,8 @@ func TestDispatchWindowBoundary(t *testing.T) {
 func multiCardDashboard() dashboard {
 	const gb = domain.GiB
 	d := dashboard{tab: overviewTab, view: api.Status{Leader: "lab-a", Term: 4,
-		Fleet: control.Fleet{"portal": {}}, Jobs: map[string]*control.Job{},
+		Health: map[string]api.NodeHealth{"portal": {Presence: "online"}},
+		Fleet:  control.Fleet{"portal": {}}, Jobs: map[string]*control.Job{},
 		Plan: scheduler.Plan{Nodes: map[string]scheduler.NodePlan{}}},
 		members: map[string]cluster.Participant{"portal": {Phase: cluster.Active}}}
 	type device struct {
@@ -449,6 +452,7 @@ func multiCardDashboard() dashboard {
 			peak.VRAM[key] = domain.Bytes(c.claim) * gb
 		}
 		d.view.Fleet[h.id] = control.Facts{Hardware: n, Progress: map[string]string{}}
+		d.view.Health[h.id] = api.NodeHealth{Presence: "online", Readiness: "ready"}
 		d.view.Plan.Nodes[h.id] = scheduler.NodePlan{Peak: peak}
 	}
 	job := func(name, node, card, progress string, vram, ram int) {
@@ -720,6 +724,35 @@ func TestAccessChangedInDashboardT72(t *testing.T) {
 		frame := strings.Join(checkedRows(t, &d, w, 24), "\n")
 		if !strings.Contains(frame, accessDenied) || strings.Contains(frame, "CQA") || strings.Contains(frame, "Disconnected") {
 			t.Fatal("incorrect access banner", frame)
+		}
+	}
+}
+
+func TestPhoneAndRevocationT72(t *testing.T) {
+	d := dashboardFixture()
+	d.view.Access = cluster.Viewer
+	d.selected = "a"
+	d.input('+')
+	if frame := d.frame(24, 12); !strings.Contains(frame, "read-only") {
+		t.Fatal(frame)
+	}
+	d.query = jobQuery{scope: "closed", since: 30 * time.Minute}
+	if frame := d.frame(24, 12); !strings.Contains(frame, "30m") || !strings.Contains(frame, "24h") {
+		t.Fatal(frame)
+	}
+	for _, running := range []bool{true, false} {
+		d.view.Access = cluster.Viewer
+		d.command = &commandBar{running: true}
+		result := commandResult{output: "old snapshot"}
+		if !running {
+			d.finishCommand(result)
+		}
+		d.failedRefresh(api.ErrForbidden)
+		if running {
+			d.finishCommand(result)
+		}
+		if d.command != nil || strings.Contains(d.frame(80, 24), "old snapshot") {
+			t.Fatal("command survived revocation")
 		}
 	}
 }

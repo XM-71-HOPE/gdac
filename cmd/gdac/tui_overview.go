@@ -32,7 +32,7 @@ func percent(value, total domain.Bytes) int {
 func (d *dashboard) recordSamples(st api.Status) {
 	next := map[cardKey]samples{}
 	for id, facts := range st.Fleet {
-		if facts.Hardware.Unavailable != "" || facts.SampledAt <= 0 {
+		if st.Health[id].Readiness != "ready" || facts.Hardware.Unavailable != "" || facts.SampledAt <= 0 {
 			continue
 		}
 		for _, g := range facts.Hardware.GPUs {
@@ -122,6 +122,7 @@ type claimReading struct {
 }
 
 type fleetSummary struct {
+	online, unconfirmed    int
 	nodes                  []nodeReading
 	cards                  []cardReading
 	claims                 []claimReading
@@ -137,9 +138,12 @@ func (d *dashboard) fleetCapacity() fleetSummary {
 		facts := d.view.Fleet[id]
 		n := facts.Hardware
 		role, state := d.nodeStatus(id)
-		item := nodeReading{id: id, role: role, state: state}
-		if state == "unavailable" {
-			item.reason = n.Unavailable
+		item := nodeReading{id: id, role: role, state: state, reason: d.nodeReason(id)}
+		switch nodeHealth(d.view, id).Presence {
+		case "online":
+			fleet.online++
+		case "unconfirmed":
+			fleet.unconfirmed++
 		}
 		if state == "ready" {
 			fleet.ready++
@@ -273,7 +277,11 @@ func (d *dashboard) compactResources(w int, f fleetSummary) ([]string, []string)
 	if len(f.cards) <= 1 {
 		dispatch()
 	}
-	section(fmt.Sprintf("Nodes · %d ready", f.ready))
+	summary := fmt.Sprintf("Nodes · %d ready", f.ready)
+	if w >= 36 {
+		summary += fmt.Sprintf(" · %d/%d online", f.online, len(f.nodes))
+	}
+	section(summary)
 	for _, n := range f.nodes {
 		line(jobStyle(n.state), stateRow(n.id, n.state))
 		if n.state == "ready" {

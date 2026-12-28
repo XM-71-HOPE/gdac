@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"gdac/internal/api"
 	"gdac/internal/cluster"
 	"gdac/internal/control"
 	"gdac/internal/domain"
@@ -115,6 +116,8 @@ func TestFleetViews(t *testing.T) {
 	d.members["lost"] = cluster.Participant{Role: cluster.Worker, Phase: cluster.Active}
 	d.members["vote"] = cluster.Participant{Role: cluster.Voter, Phase: cluster.Active}
 	d.view.Fleet["vote"] = d.view.Fleet["box"]
+	d.view.Health["vote"] = api.NodeHealth{Presence: "online"}
+	d.view.Health["spare"] = api.NodeHealth{Presence: "online", Readiness: "unavailable"}
 	d.members["spare"] = cluster.Participant{Role: cluster.Worker, Phase: cluster.Active}
 	d.view.Fleet["spare"] = control.Facts{Hardware: scheduler.Node{Unavailable: "stale sample", RAM: 1000 * domain.GiB}}
 	d.view.Jobs["c"].Allocation = &scheduler.Allocation{}
@@ -122,6 +125,7 @@ func TestFleetViews(t *testing.T) {
 	for _, tt := range []struct{ args, want string }{
 		{"nodes", "box entry lost spare vote"}, {"nodes --state ready", "box"},
 		{"nodes --role voter", "vote"}, {"nodes --state online", "entry vote"},
+		{"nodes --presence online", "box entry spare vote"}, {"nodes --presence online --readiness unavailable", "spare"},
 		{"nodes --role worker --state offline", "lost"}, {"nodes --state unavailable", "spare"},
 	} {
 		opts, err := parseList(strings.Fields(tt.args), false)
@@ -150,7 +154,7 @@ func TestFleetViews(t *testing.T) {
 	var b bytes.Buffer
 	r := &report{Writer: &b, width: 99}
 	r.overview(&d, fullReport, now)
-	for _, marker := range []string{"4/5 connected, 1 ready, 1 GPU", "64.0", "Last 24h (3)", "Open jobs (2)", "lost  offline", "stale sample", "unknown closure time", "jobs --state failed", "holding resources"} {
+	for _, marker := range []string{"4/5 online, 1 ready, 1 GPU", "64.0", "Last 24h (3)", "Open jobs (2)", "lost  offline", "stale sample", "unknown closure time", "jobs --state failed", "holding resources"} {
 		if !strings.Contains(b.String(), marker) {
 			t.Error(marker, b.String())
 		}
@@ -199,4 +203,70 @@ func TestDashboardFilter(t *testing.T) {
 	check("")
 	typeKeys(&d, "/\x15\r")
 	check("ab")
+}
+
+func TestNodeHeartbeatViews(t *testing.T) {
+	d := dashboardFixture()
+	d.view.Health["box"] = api.NodeHealth{Presence: "unconfirmed", Readiness: "unavailable", LastSeenAt: 10_000}
+	d.recordSamples(d.view)
+	f := d.fleetCapacity()
+	if f.online != 1 || f.unconfirmed != 1 || f.ready != 0 || len(f.cards) != 0 || len(d.history) != 0 {
+		t.Fatal("unconfirmed samples counted as ready", f)
+	}
+	n, err := d.nodeDetail("box")
+	if err != nil || n.State != "unconfirmed" || n.LastSeenAt != 10_000 || !strings.Contains(n.Reason, "heartbeat") {
+		t.Fatal(n, err)
+	}
+	j := d.view.Jobs["a"]
+	if _, state, _ := jobLine(d.view, j); state != "unknown" || progress(d.view, j) != "unknown" || j.Status() != "running" {
+		t.Fatal("display prediction leaked into job state")
+	}
+	opts, err := parseList([]string{"nodes", "--presence", "unconfirmed"}, false)
+	if err != nil || len(d.nodeRows(opts.node)) != 1 {
+		t.Fatal(opts, err)
+	}
+	for _, bad := range []string{"nodes --presence ready", "nodes --readiness online", "nodes --state ready --presence online"} {
+		if _, err := parseList(strings.Fields(bad), false); err == nil {
+			t.Fatal("accepted", bad)
+		}
+	}
+	d.tab = nodesTab
+	for _, width := range []int{24, 38, 51, 65, 88, 132} {
+		d.details = false
+		rows := checkedRows(t, &d, width, 24)
+		if !strings.Contains(rows[4], "unconfirmed") || width >= 38 && !strings.Contains(rows[4], "unavailable") {
+			t.Fatal(rows[3:6])
+		}
+		d.details = true
+		shown := strings.Join(checkedRows(t, &d, width, 24), "\n")
+		if !strings.Contains(shown, "Last seen") || !strings.Contains(shown, "unconfirmed") {
+			t.Fatal(shown)
+		}
+	}
+	d.view.Health = nil
+	if n, err := d.nodeDetail("box"); err != nil || n.State != "unconfirmed" || n.Readiness != "" || !strings.Contains(n.Reason, "Daemon") {
+		t.Fatal("legacy registration was treated as fresh", n, err)
+	}
+}
+
+func TestJobDiagnostics(t *testing.T) {
+	if _, err := parseList([]string{"jobs", "--closed", "--state", "running"}, false); err == nil || strings.Contains(err.Error(), "--since") || !strings.Contains(err.Error(), "running") {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"job", "cancel"} {
+		var buf bytes.Buffer
+		if err := showHelp(&buf, []string{name}); err != nil || !strings.Contains(buf.String(), "@name") || !strings.Contains(buf.String(), "'#prefix'") {
+			t.Fatal(name, err, buf.String())
+		}
+	}
+	d := dashboardFixture()
+	for scope, expected := range map[domain.Exclusive]string{domain.Shared: "shared", domain.ExclusiveNode: "node exclusive", domain.ExclusiveGPU: "gpu exclusive"} {
+		var buf bytes.Buffer
+		j := d.view.Jobs["a"]
+		j.Spec.Requires.GPU.Exclusive = scope
+		(&report{Writer: &buf}).job(d.view, j)
+		if !strings.Contains(buf.String(), expected) {
+			t.Fatal(buf.String())
+		}
+	}
 }

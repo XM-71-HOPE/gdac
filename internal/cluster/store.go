@@ -27,10 +27,11 @@ import (
 )
 
 const (
-	prefix       = "/gdac/v1/"
-	leaderKey    = prefix + "leader"
-	stateKey     = prefix + "state"
-	activePrefix = prefix + "active/"
+	prefix          = "/gdac/v1/"
+	leaderKey       = prefix + "leader"
+	stateKey        = prefix + "state"
+	activePrefix    = prefix + "active/"
+	heartbeatPrefix = prefix + "heartbeat/"
 )
 
 var (
@@ -253,6 +254,8 @@ type View struct {
 	Revision   int64
 	State      []byte
 	Active     map[string]Presence
+	raftTerm   uint64
+	beats      map[string]heartbeat
 }
 
 func (s *Store) Read(ctx context.Context) (View, error) {
@@ -260,7 +263,7 @@ func (s *Store) Read(ctx context.Context) (View, error) {
 	if err != nil {
 		return View{}, err
 	}
-	v := View{Active: map[string]Presence{}}
+	v := View{Active: map[string]Presence{}, raftTerm: r.Header.RaftTerm, beats: map[string]heartbeat{}}
 	for _, kv := range r.Kvs {
 		k := string(kv.Key)
 		switch k {
@@ -276,6 +279,12 @@ func (s *Store) Read(ctx context.Context) (View, error) {
 		default:
 			if id, ok := strings.CutPrefix(k, activePrefix); ok {
 				v.Active[id] = Presence{Data: kv.Value, revision: kv.ModRevision, lease: client.LeaseID(kv.Lease)}
+			} else if id, ok := strings.CutPrefix(k, heartbeatPrefix); ok {
+				var b heartbeat
+				if json.Unmarshal(kv.Value, &b) == nil {
+					b.lease = client.LeaseID(kv.Lease)
+					v.beats[id] = b
+				}
 			}
 		}
 	}
@@ -361,6 +370,12 @@ func (s *Session) RecordRemote(ctx context.Context, v View, id string, facts, st
 		}
 	}
 	var ops []client.Op
+	// The gateway, never the remote host, timestamps validated polls. An
+	// entry can replace its relay session without waiting for lease expiry.
+	now := time.Now().UnixMilli()
+	if !live || v.heartbeatDue(id, now) || (p.Kind() == Entry && !bytes.Equal(old.Data, facts)) {
+		ops = append(ops, v.heartbeatOp(id, lease, now))
+	}
 	if !bytes.Equal(old.Data, facts) {
 		ops = append(ops, client.OpPut(key, string(facts), client.WithLease(lease)))
 	}

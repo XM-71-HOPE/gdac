@@ -159,6 +159,7 @@ type commandBar struct {
 	answer          lineEditor
 	pending         []string
 	running, hidden bool
+	discard         bool
 	result          *commandResult
 	top, page       int
 	wrapWidth       int
@@ -167,6 +168,14 @@ type commandBar struct {
 
 func (d *dashboard) openCommand() {
 	d.command = &commandBar{index: len(d.historyLines)}
+}
+
+func (d *dashboard) finishCommand(result commandResult) {
+	if d.command.discard {
+		d.command = nil
+		return
+	}
+	d.command.running, d.command.result = false, &result
 }
 
 func (d *dashboard) commandInput(k rune) {

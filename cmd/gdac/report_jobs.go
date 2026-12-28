@@ -9,6 +9,7 @@ import (
 	"gdac/internal/api"
 	"gdac/internal/cluster"
 	"gdac/internal/control"
+	"gdac/internal/domain"
 	"gdac/internal/scheduler"
 )
 
@@ -103,6 +104,13 @@ func (r *report) description(text string) {
 	}
 }
 
+func jobAccess(scope domain.Exclusive) string {
+	if scope == "" || scope == domain.Shared {
+		return "shared"
+	}
+	return string(scope) + " exclusive"
+}
+
 func (r *report) job(st api.Status, j *control.Job) {
 	node, state, why := jobLine(st, j)
 	fields := describeSpec(j.Spec)
@@ -116,7 +124,7 @@ func (r *report) job(st api.Status, j *control.Job) {
 	r.description(j.Spec.Description)
 	fmt.Fprintln(r)
 	r.heading("Requirements")
-	r.fields([2]string{"GPUs", fields.count}, [2]string{"VRAM/GPU", fields.vram}, [2]string{"Host RAM", fields.ram}, [2]string{"Environment", fields.environment})
+	r.fields([2]string{"GPUs", fields.count}, [2]string{"VRAM/GPU", fields.vram}, [2]string{"Host RAM", fields.ram}, [2]string{"Access", jobAccess(j.Spec.Requires.GPU.Exclusive)}, [2]string{"Environment", fields.environment})
 	if j.Latest() != nil {
 		fmt.Fprintln(r)
 		r.hint(fmt.Sprintf(`use "gdac logs %s" for command output`, shortID(st.Jobs, j.ID)))

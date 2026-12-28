@@ -303,7 +303,7 @@ func (d *dashboard) nodePanel(w int, f fleetSummary, v tableWindow) []string {
 	if len(f.nodes) == 0 {
 		rows = append(rows, d.paint(dim, cell("Waiting for registered nodes", inner)))
 	}
-	return d.tablePanel(w, "Nodes", fmt.Sprintf("%d ready", f.ready), rows, grid.memoryGroup(w), v)
+	return d.tablePanel(w, "Nodes", fmt.Sprintf("%d ready   %d/%d online", f.ready, f.online, len(f.nodes)), rows, grid.memoryGroup(w), v)
 }
 
 func (d *dashboard) allocationPanel(w int, f fleetSummary, v tableWindow) []string {

@@ -31,10 +31,10 @@ func (s *detailSheet) field(label string, value any) {
 		text = "—"
 	}
 	style := ""
-	if label == "State" {
+	if label == "State" || label == "Presence" || label == "Resources" {
 		style = jobStyle(text)
 	}
-	const labelWidth = 14
+	labelWidth := min(14, s.width-11)
 	s.lines = append(s.lines, s.d.paint(dim, cell("  "+label, labelWidth))+s.d.paint(style, cell(text, s.width-labelWidth)))
 }
 
@@ -74,10 +74,6 @@ func (s *detailSheet) job(j *control.Job) {
 	} else if len(g.Cards) > 0 {
 		cards = fmt.Sprint(len(g.Cards))
 	}
-	access := "shared"
-	if g.Exclusive != "" && g.Exclusive != domain.Shared {
-		access = string(g.Exclusive) + " exclusive"
-	}
 	runtime := j.Spec.Environment.Runtime
 	if runtime == "" {
 		runtime = "native"
@@ -105,7 +101,7 @@ func (s *detailSheet) job(j *control.Job) {
 	s.field("GPUs", cards)
 	s.field("VRAM / GPU", g.VRAM)
 	s.field("Host RAM", r.RAM)
-	s.field("Access", access)
+	s.field("Access", jobAccess(g.Exclusive))
 	s.field("Environment", runtime)
 	s.section("Scheduling")
 	s.field("Queue order", j.Sequence)
@@ -176,19 +172,29 @@ func (s *detailSheet) job(j *control.Job) {
 
 func (s *detailSheet) node(id string) {
 	d := s.d
-	facts, online := d.view.Fleet[id]
+	facts, registered := d.view.Fleet[id]
 	n := facts.Hardware
-	role, state := d.nodeStatus(id)
+	role, _ := d.nodeStatus(id)
+	h := nodeHealth(d.view, id)
 	plan, planned := d.view.Plan.Nodes[id]
 	s.line(teal, id)
-	s.field("State", state)
+	s.field("Presence", h.Presence)
+	if h.Readiness != "" {
+		s.field("Resources", h.Readiness)
+	}
+	if h.LastSeenAt > 0 {
+		s.field("Last seen", time.UnixMilli(h.LastSeenAt).Format("15:04:05 MST"))
+	}
+	if why := d.nodeReason(id); why != "" {
+		s.wrap(why)
+	}
 	s.field("Role", role)
 	if access := d.members[id].Access; access.Valid() {
 		s.field("Access", access)
 	}
 	s.field("Leader", yes(id == d.view.Leader))
 	s.field("Endpoint", d.view.Endpoints[id])
-	if !online {
+	if !registered {
 		s.line(amber, "Waiting for node registration")
 		return
 	}
@@ -205,7 +211,7 @@ func (s *detailSheet) node(id string) {
 	s.field("GPUs", len(n.GPUs))
 	s.field("Host RAM", n.RAM)
 	usedRAM := ""
-	if n.External.VRAM != nil && n.Unavailable == "" {
+	if n.External.VRAM != nil && h.Readiness == "ready" {
 		usedRAM = n.External.RAM.String()
 	}
 	s.field("RAM used", usedRAM)
@@ -223,12 +229,14 @@ func (s *detailSheet) node(id string) {
 		if planned {
 			peak = plan.Peak.VRAM[g.UUID].String()
 		}
-		if v, ok := n.External.VRAM[g.UUID]; ok && n.Unavailable == "" {
+		if v, ok := n.External.VRAM[g.UUID]; ok && h.Readiness == "ready" {
 			used = v.String()
 		}
 		s.field("Plan peak", peak)
 		s.field("Used", used)
-		s.field("Busy", usage(g))
+		if h.Readiness == "ready" {
+			s.field("Busy", usage(g))
+		}
 		s.field("Name", g.Name)
 		s.field("Vendor", g.Vendor)
 		s.field("Labels", strings.Join(g.Labels, ", "))
@@ -244,10 +252,6 @@ func (s *detailSheet) node(id string) {
 		sample = time.UnixMilli(facts.SampledAt).Format("15:04:05 MST")
 	}
 	s.field("Sample", sample)
-	if n.Unavailable != "" {
-		s.section("Unavailable")
-		s.wrap(n.Unavailable)
-	}
 	if plan.Blocked != "" {
 		s.section("Blocked")
 		s.wrap(plan.Blocked)
@@ -285,7 +289,7 @@ func (d *dashboard) inspector(width, rows int) []string {
 		} else {
 			id := d.selected
 			role, state := d.nodeStatus(id)
-			fields := map[string]any{"id": id, "role": role, "state": state, "endpoint": d.view.Endpoints[id]}
+			fields := map[string]any{"id": id, "role": role, "state": state, "health": nodeHealth(d.view, id), "endpoint": d.view.Endpoints[id]}
 			record = fields
 			if facts, ok := d.view.Fleet[id]; ok {
 				fields["facts"] = facts

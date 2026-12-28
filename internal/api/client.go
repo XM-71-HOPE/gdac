@@ -26,6 +26,7 @@ import (
 
 type Status struct {
 	Members   map[string]cluster.Participant `json:"members,omitempty"`
+	Health    map[string]NodeHealth          `json:"health,omitempty"`
 	Access    cluster.Access                 `json:"access,omitempty"`
 	Gateways  map[string]string              `json:"gateways,omitempty"`
 	Endpoints map[string]string              `json:"endpoints,omitempty"`
@@ -34,6 +35,14 @@ type Status struct {
 	Jobs      map[string]*control.Job        `json:"jobs"`
 	Fleet     control.Fleet                  `json:"fleet"`
 	Plan      scheduler.Plan                 `json:"preview"`
+}
+
+// NodeHealth is a display snapshot from a voter. Missing readiness means
+// there is no execution role or no registration to sample.
+type NodeHealth struct {
+	Presence   string `json:"presence"`
+	Readiness  string `json:"readiness,omitempty"`
+	LastSeenAt int64  `json:"last_seen_at,omitempty"` // Unix milliseconds
 }
 
 type Log struct {

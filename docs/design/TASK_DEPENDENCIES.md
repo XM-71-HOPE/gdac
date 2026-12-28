@@ -125,8 +125,6 @@ GDAC 跟踪受管进程、资源预留和下一次派发时的实际可用量。
 
 ```toml
 priority = "max"
-
-[preemption]
 can_preempt = false
 preemptible = false
 ```
