@@ -1,4 +1,4 @@
 interface:
   display_name: "GDAC"
-  short_description: "Diagnose and manage jobs on GDAC networks"
-  default_prompt: "Use $gdac to explain why my training job is waiting without changing the queue."
+  short_description: "Schedule GPU and CPU jobs and diagnose the GDAC queue"
+  default_prompt: "Use $gdac to turn my training command into a job and check it without submitting."

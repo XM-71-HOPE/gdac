@@ -5,6 +5,7 @@ import { readFileSync } from 'node:fs';
 const read = path => readFileSync(new URL(path, import.meta.url), 'utf8');
 for (const [file, source] of [
   ['SKILL.md', 'skills/gdac/SKILL.md'],
+  ['host-policy.md', 'skills/host-policy.md'],
   ['gdac.md', 'tldr/pages/linux/gdac.md'],
   ['LICENSE.txt', 'LICENSE'],
 ]) {
