@@ -10,6 +10,7 @@ import (
 
 	"gdac/internal/api"
 	"gdac/internal/control"
+	"gdac/internal/domain"
 )
 
 func parseNodeLabels(text string) *[]string {
@@ -44,6 +45,12 @@ func nodePolicy(ctx context.Context, c *api.Client, o commonOptions, args []stri
 		case "preparation-lookahead":
 			e.PreparationLookahead = &n
 		}
+	case "storage-limit":
+		var size domain.Bytes
+		if args[3] != "unlimited" && (size.UnmarshalText([]byte(args[3])) != nil || size <= 0) {
+			return errors.New("expected unlimited or a positive storage size such as 200GiB")
+		}
+		e.StorageLimit = new(int64(size))
 	case "instance-retention":
 		e.InstanceRetention = args[3]
 	case "sharing", "backfill", "auto-transfer", "auto-gc":
@@ -75,6 +82,8 @@ func nodePolicy(ctx context.Context, c *api.Client, o commonOptions, args []stri
 	if v := terminalReport(out); v != nil {
 		setting := [2]string{args[2], clean(args[3])}
 		switch {
+		case e.StorageLimit != nil && saved.StorageLimit != nil:
+			setting = [2]string{"Storage limit", displayLimit(saved.StorageLimit)}
 		case e.Concurrent != nil && saved.Concurrent != nil:
 			setting = [2]string{"Sharing", onOff(*saved.Concurrent)}
 		case e.Backfill != nil && saved.Backfill != nil:

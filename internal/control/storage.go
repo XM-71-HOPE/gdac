@@ -14,6 +14,7 @@ type StorageOperation struct {
 }
 
 type StorageReport struct {
+	ErrorCode                  string             `json:"error_code,omitempty"`
 	Next                       string             `json:",omitempty"`
 	Integrity                  packages.Integrity `json:",omitempty"`
 	ID, Digest, Error, Invalid string

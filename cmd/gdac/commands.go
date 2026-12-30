@@ -112,6 +112,15 @@ func (o *commonOptions) parseCommand(args []string) ([]string, error) {
 	switch root {
 	case "node":
 		switch action {
+		case "storage":
+			if len(tail) == 2 && tail[1] == "--json" {
+				o.json = true
+				tail = tail[:1]
+			}
+			if len(tail) != 1 || !identity.ValidName(tail[0]) {
+				return nil, errors.New("usage: gdac node storage NODE")
+			}
+			return []string{"node-storage", tail[0]}, nil
 		case "roots":
 			if len(tail) == 0 {
 				return []string{"help", "node", "roots"}, nil
@@ -175,7 +184,7 @@ func (o *commonOptions) parseCommand(args []string) ([]string, error) {
 
 func nodeSetting(word string) bool {
 	switch word {
-	case "labels", "sharing", "auto-transfer", "backfill", "max-cpu-only-jobs", "max-parallel-preparations", "preparation-lookahead", "auto-gc", "instance-retention":
+	case "labels", "sharing", "auto-transfer", "backfill", "max-cpu-only-jobs", "max-parallel-preparations", "preparation-lookahead", "auto-gc", "instance-retention", "storage-limit":
 		return true
 	}
 	return false
@@ -328,6 +337,8 @@ func commandNames(parent string) []string {
 
 func publicName(op string) string {
 	switch op {
+	case "node-storage":
+		return "node storage"
 	case "network":
 		return "network list"
 	case "forget-node":

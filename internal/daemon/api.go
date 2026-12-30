@@ -75,6 +75,7 @@ func (s *server) routes() http.Handler {
 	mux.HandleFunc("GET /v1/status", s.require(cluster.Viewer, s.status))
 	mux.HandleFunc("GET /v1/snapshot", s.require(cluster.Viewer, s.status))
 	mux.HandleFunc("GET /v1/exports/{digest}", s.exportPackage)
+	mux.HandleFunc("GET /v1/storage-usage", s.require(cluster.Operator, s.showUsage))
 	mux.HandleFunc("GET /v1/package-roots", s.require(cluster.Operator, s.showRoots))
 	mux.HandleFunc("GET /v1/outputs/{id}", s.require(cluster.Operator, s.outputs))
 	mux.HandleFunc("GET /v1/outputs/{id}/subtree", s.require(cluster.Operator, s.outputs))
@@ -92,7 +93,7 @@ func (s *server) routes() http.Handler {
 			s.peer(w, r)
 			return
 		}
-		exporting := r.Method == "GET" && (strings.HasPrefix(r.URL.Path, "/v1/exports/") || r.URL.Path == "/v1/package-roots")
+		exporting := r.Method == "GET" && (strings.HasPrefix(r.URL.Path, "/v1/exports/") || r.URL.Path == "/v1/package-roots" || r.URL.Path == "/v1/storage-usage")
 		if s.cfg.Kind() == cluster.Entry && !exporting {
 			s.relay(w, r)
 			return
@@ -266,6 +267,11 @@ func (s *server) action(w http.ResponseWriter, r *http.Request) {
 			f, readErr := fleet(v, st)
 			if readErr != nil {
 				http.Error(w, readErr.Error(), 500)
+				return
+			}
+			if !replay && a.Node != nil && a.Node.StorageLimit != nil &&
+				(v.Network.Nodes[a.Node.ID].Phase != cluster.Active || !v.Confirmed(a.Node.ID, time.Now().UnixMilli()) || f[a.Node.ID].TransferUnavailable) {
+				writeAPIError(w, errors.New("choose a confirmed online storage node"), 409)
 				return
 			}
 			err = st.ApplyNodePolicy(a, f)

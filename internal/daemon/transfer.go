@@ -19,6 +19,7 @@ import (
 	"gdac/internal/api"
 	"gdac/internal/config"
 	"gdac/internal/control"
+	"gdac/internal/diagnostic"
 	"gdac/internal/identity"
 	"gdac/internal/local"
 	"gdac/internal/packages"
@@ -182,7 +183,7 @@ func (s *server) receive(ctx context.Context, t control.Transfer) error {
 	if _, _, err = m.IdentifyForRegistration(); err != nil {
 		return err
 	}
-	err = s.storage.Receive(m, t.Digest, func(i int, _ packages.Entry) (io.ReadCloser, error) {
+	err = s.storage.ReceiveContext(ctx, m, t.Digest, func(i int, _ packages.Entry) (io.ReadCloser, error) {
 		return s.peerGet(ctx, t.Source, "file/"+t.ID+"?entry="+strconv.Itoa(i))
 	})
 	if err != nil {
@@ -353,6 +354,7 @@ func finishCopy(st *control.State, t *control.Transfer, err error) {
 	}
 	if err != nil {
 		t.Error = err.Error()
+		t.ErrorCode = diagnostic.Code(err, "")
 		if j := st.Jobs[t.Job]; j != nil && j.Result == "" {
 			if j.Rejected == nil {
 				j.Rejected = map[string]string{}

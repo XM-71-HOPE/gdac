@@ -19,6 +19,7 @@ import (
 // A non-voter can report results only for its own granted work. A transfer
 // is acknowledged by its destination, never by its source.
 type storageReports struct {
+	TransferErrorCode       string                 `json:",omitempty"`
 	Storage                 *control.StorageReport `json:",omitempty"`
 	Transfer, TransferError string
 }
@@ -31,6 +32,9 @@ func (p storageReports) apply(st *control.State, id, session string) bool {
 		var err error
 		if p.TransferError != "" {
 			err = errors.New(safeStorageText(p.TransferError))
+			if p.TransferErrorCode == limitExceeded {
+				err = diagnostic.Wrap(limitExceeded, err)
+			}
 		}
 		finishCopy(st, t, err)
 		return true
@@ -47,6 +51,7 @@ func (s *server) remoteStorageTick(parent context.Context, reply remoteView) {
 		s.pending.Transfer = s.finished.id
 		if s.finished.err != nil {
 			s.pending.TransferError = safeStorageText(s.finished.err.Error())
+			s.pending.TransferErrorCode = diagnostic.Code(s.finished.err, "")
 		}
 	}
 }
@@ -104,6 +109,9 @@ func (s *server) remoteOperation(ctx context.Context, node string, op *control.S
 				if v.Network.Nodes[node].Kind() == cluster.Entry {
 					code = "entry_storage_failed"
 				}
+				if r.ErrorCode == limitExceeded && op.Kind == "import" {
+					code = limitExceeded
+				}
 				return nil, diagnostic.Errorf(code, "node %s: %s", node, r.Error)
 			}
 			return r, nil
@@ -147,6 +155,9 @@ func observeStorage(st *control.State, node, session string, r *control.StorageR
 		return
 	case r.Error != "":
 		result.Error = safeStorageText(r.Error)
+		if op.Kind == "import" && r.ErrorCode == limitExceeded {
+			result.ErrorCode = limitExceeded
+		}
 	case op.Kind == "scan" || op.Kind == "link" || op.Kind == "import":
 		if !packages.DigestOK(r.Digest) || r.Size < 0 || op.Digest != "" && r.Digest != op.Digest {
 			result.Error = "unexpected package digest or size"
@@ -229,7 +240,7 @@ func (s *server) runStorage(ctx context.Context, op control.StorageOperation) co
 	var err error
 	switch op.Kind {
 	case "scan", "link", "import":
-		r.Digest, r.Size, err = s.stagePackage(op.Kind, op.Path, op.Digest)
+		r.Digest, r.Size, err = s.stagePackage(ctx, op.Kind, op.Path, op.Digest)
 	case "verify":
 		path := s.storage.Path(op.Digest)
 		if op.OutputJob != "" {
@@ -267,11 +278,12 @@ func (s *server) runStorage(ctx context.Context, op control.StorageOperation) co
 	}
 	if err != nil {
 		r.Error = safeStorageText(err.Error())
+		r.ErrorCode = diagnostic.Code(err, "")
 	}
 	return r
 }
 
-func (s *server) stagePackage(kind, path, expected string) (string, int64, error) {
+func (s *server) stagePackage(ctx context.Context, kind, path, expected string) (string, int64, error) {
 	if !s.permitted(path) {
 		return "", 0, errors.New("expected an absolute path under the node inbox or an approved link root")
 	}
@@ -290,7 +302,7 @@ func (s *server) stagePackage(kind, path, expected string) (string, int64, error
 		return digest, size, nil
 	}
 	if kind == "import" {
-		if err := s.storage.Import(path, m, digest); err != nil {
+		if err := s.storage.ImportContext(ctx, path, m, digest); err != nil {
 			return "", 0, err
 		}
 	}

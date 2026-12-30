@@ -1,6 +1,7 @@
 package packages
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -9,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+	"syscall"
 
 	"gdac/internal/local"
 	"golang.org/x/sys/unix"
@@ -16,7 +18,11 @@ import (
 
 type Store struct {
 	Root string
-	mu   sync.Mutex
+
+	// Called under the same lock as repair and installation. Never cache
+	// the limit or a usage snapshot across concurrent import/transfer calls.
+	Admit func(context.Context, int64) error
+	mu    sync.Mutex
 }
 
 func (s *Store) Path(digest string) string {
@@ -78,12 +84,20 @@ func Verify(path, digest string) error {
 type Fetch func(index int, e Entry) (io.ReadCloser, error)
 
 func (s *Store) Import(path string, m Manifest, digest string) error {
-	return s.Receive(m, digest, func(_ int, e Entry) (io.ReadCloser, error) { return OpenFile(path, e) })
+	return s.ImportContext(context.Background(), path, m, digest)
+}
+
+func (s *Store) ImportContext(ctx context.Context, path string, m Manifest, digest string) error {
+	return s.ReceiveContext(ctx, m, digest, func(_ int, e Entry) (io.ReadCloser, error) { return OpenFile(path, e) })
 }
 
 // Receive exposes content only after the entire staged tree passes a second
 // scan. An interrupted fetch leaves verified files for the next attempt.
 func (s *Store) Receive(m Manifest, digest string, fetch Fetch) error {
+	return s.ReceiveContext(context.Background(), m, digest, fetch)
+}
+
+func (s *Store) ReceiveContext(ctx context.Context, m Manifest, digest string, fetch Fetch) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	actual, _, err := m.Identify()
@@ -110,16 +124,26 @@ func (s *Store) Receive(m Manifest, digest string, fetch Fetch) error {
 	var missing []int
 	for i, e := range m {
 		if e.Dir {
-			if err := root.MkdirAll(e.Path, 0700); err != nil {
-				return err
-			}
 			continue
 		}
 		if intact(staging, e) {
 			continue
 		}
 		missing = append(missing, i)
-		need += e.Size
+		// receiveFile unlinks an incomplete staging file before replacing
+		// it. Credit at most its own payload, never a link to another copy.
+		extra := e.Size
+		if info, err := root.Lstat(e.Path); err == nil && info.Mode().IsRegular() {
+			if st, ok := info.Sys().(*syscall.Stat_t); ok && st.Nlink == 1 {
+				extra -= min(extra, info.Size())
+			}
+		}
+		need += extra
+	}
+	if s.Admit != nil && need > 0 {
+		if err := s.Admit(ctx, need); err != nil {
+			return err
+		}
 	}
 	var stat unix.Statfs_t
 	if err := unix.Statfs(staging, &stat); err != nil {
@@ -128,6 +152,13 @@ func (s *Store) Receive(m Manifest, digest string, fetch Fetch) error {
 	free := stat.Bavail * uint64(stat.Bsize)
 	if uint64(need) > free {
 		return fmt.Errorf("insufficient disk space: need %d more bytes", uint64(need)-free)
+	}
+	for _, e := range m {
+		if e.Dir {
+			if err := root.MkdirAll(e.Path, 0700); err != nil {
+				return err
+			}
+		}
 	}
 	for _, i := range missing {
 		e := m[i]

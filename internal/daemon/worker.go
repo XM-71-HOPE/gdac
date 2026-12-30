@@ -230,6 +230,11 @@ func candidate(st *control.State, j *control.Job, id string, f control.Fleet) bo
 // A peer lookup may authorize reads, but must never deliver a new operation.
 func storageView(st *control.State, v cluster.View, id, session string) remoteView {
 	out := remoteView{Gateways: v.Network.Gateways(), Peers: map[string]cluster.Participant{}}
+	// A storage read may fetch this host's own limit. Never send a
+	// detached participant other nodes' policies or the control ledger.
+	if session == "" {
+		out.State.NodePolicies = map[string]control.NodePolicy{id: {StorageLimit: st.NodePolicies[id].StorageLimit}}
+	}
 	if op := st.Storage[id]; session != "" && op != nil && op.Result == nil && op.Session == session {
 		out.Storage = op
 	}

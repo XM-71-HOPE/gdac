@@ -372,7 +372,7 @@ func newServer(dir string, cfg config.Node, boot string) *server {
 	ex := executor.Executor{Backend: runtime.Backend{Root: filepath.Join(dir, "work"), Node: cfg.ID}}
 	s := &server{boot: boot, cfg: cfg, dir: dir, executor: ex, preparing: map[string]control.Preparation{}, completed: make(chan prepared, 64)}
 	s.executor.Session = config.ID()
-	s.storage = &packages.Store{Root: filepath.Join(dir, "packages")}
+	s.storage = &packages.Store{Root: filepath.Join(dir, "packages"), Admit: s.admitStorage}
 	s.copies = make(chan copyResult, 1)
 	s.checks = map[string]chan error{}
 	s.executor.Inputs = s.paths

@@ -49,14 +49,15 @@ type Version struct {
 }
 
 type Transfer struct {
-	ID     string `json:"id"`
-	Ref    string `json:"ref"`
-	Digest string `json:"digest"`
-	Source string `json:"source"`
-	Target string `json:"target"`
-	Job    string `json:"job,omitempty"`
-	Done   bool   `json:"done"`
-	Error  string `json:"error,omitempty"`
+	ErrorCode string `json:"error_code,omitempty"`
+	ID        string `json:"id"`
+	Ref       string `json:"ref"`
+	Digest    string `json:"digest"`
+	Source    string `json:"source"`
+	Target    string `json:"target"`
+	Job       string `json:"job,omitempty"`
+	Done      bool   `json:"done"`
+	Error     string `json:"error,omitempty"`
 }
 
 type Protection struct {

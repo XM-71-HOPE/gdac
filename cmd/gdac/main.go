@@ -83,6 +83,8 @@ func (o *commonOptions) run(ctx context.Context, args []string, in io.Reader, ou
 		o.request = config.ID()
 	}
 	switch args[0] {
+	case "node-storage":
+		return o.storageUsage(ctx, args[1], out)
 	case "roots":
 		return o.roots(ctx, args[1:], out)
 	case "revoke":

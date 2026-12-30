@@ -72,7 +72,7 @@ func (s *server) require(level cluster.Access, next http.HandlerFunc) http.Handl
 			// must get a fresh authorization from a voter before each read.
 			var allow bool
 			path := "/v1/worker/authorize"
-			if r.URL.Path == "/v1/package-roots" {
+			if r.URL.Path == "/v1/package-roots" || r.URL.Path == "/v1/storage-usage" {
 				path = "/v1/worker/authorize-roots"
 			}
 			if err := remote.Call(ctx, "", path, id, &allow); err != nil {

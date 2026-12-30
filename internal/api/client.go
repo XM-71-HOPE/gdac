@@ -218,7 +218,7 @@ func (c *Client) request(ctx context.Context, node, addr, path string, in, out a
 		tr.DialContext = dial
 	}
 	h := http.Client{Transport: tr, Timeout: 15 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-	if path == "/v1/worker/publication" || path == "/v1/storage" || strings.HasPrefix(path, "/v1/outputs/") || strings.HasPrefix(path, "/v1/exports/") {
+	if path == "/v1/worker/publication" || path == "/v1/storage" || path == "/v1/storage-usage" || strings.HasPrefix(path, "/v1/outputs/") || strings.HasPrefix(path, "/v1/exports/") {
 		h.Timeout = 24 * time.Hour
 	}
 	method := http.MethodGet
@@ -314,7 +314,7 @@ func mutating(path string, in any) bool {
 		return false
 	}
 	if a, ok := in.(StorageAction); ok {
-		return a.Kind != "storage" && a.Kind != "roots" && ((a.Kind != "gc" && a.Kind != "prune" && a.Kind != "forget") || a.Apply)
+		return a.Kind != "storage" && a.Kind != "roots" && a.Kind != "usage" && ((a.Kind != "gc" && a.Kind != "prune" && a.Kind != "forget") || a.Apply)
 	}
 	return true
 }

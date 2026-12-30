@@ -56,7 +56,7 @@ var helpGroups = []struct {
 	}},
 	{"Nodes and management", []helpTopic{
 		{"nodes [--role ROLE] [--presence STATE] [--readiness STATE] [--short | --shortstat]", "List nodes with live availability and resources", summaries + "\nRoles: compute, worker, voter, entry.\n--presence online|unconfirmed|offline checks communication across all roles.\n--readiness ready|unavailable checks registered execution nodes. Ready can include busy GPUs.\nExample: gdac nodes --presence online --readiness unavailable\nAlternatively, --state matches the compact state in -s: offline, unconfirmed,\nready, unavailable, or online for nodes without a compute role."},
-		{"node COMMAND", "Inspect a node or change compute settings", "If the node ID is also a setting, separate it with --. Example: gdac node sharing -- labels on."},
+		{"node COMMAND", "Inspect a node or change compute and storage settings", "If the node ID is also a setting, separate it with --. Example: gdac node sharing -- labels on."},
 		{"network COMMAND", "Manage membership, access and enrollment", ""},
 		{"package COMMAND", "Manage packages, replicas and transfers", ""},
 		{"template COMMAND", "Manage local job templates", ""},
@@ -75,6 +75,8 @@ var subcommands = map[string][]helpTopic{
 		{"preparation-lookahead NODE COUNT", "Limit additional queued jobs to prepare (default 1)", ""},
 		{"auto-gc NODE on|off", "Clean up eligible job environments automatically (default on)", ""},
 		{"instance-retention NODE DURATION", "Retain eligible environments before auto-GC (default 7d)", ""},
+		{"storage NODE", "Inspect managed storage and available space", "gdac [--json] [--via VOTER] node storage NODE\nOperator access required. Uses the same target routing as node roots list.\nCounts regular file lengths in packages and work once per inode. Excludes external links, inbox, manifests and control data. Available is the smaller of filesystem free space and the remaining soft budget.\nExample: gdac --json node storage rent"},
+		{"storage-limit NODE SIZE|unlimited", "Set the soft limit for incoming package data", "Operator access required on the network. Applies to an online Compute, Voter, Worker or Entry. Default: unlimited. Use positive integer bytes or KiB, MiB, GiB, TiB.\nChecks new import and transfer data at the destination. Jobs, outputs and environment creation may exceed this limit. No automatic deletion or interruption.\nExamples: gdac node storage-limit rent 200GiB\n          gdac node storage-limit rent unlimited"},
 		{"roots list | add PATH | remove PATH [--force]", "Query or edit Package Roots", "gdac [--json] [--via VOTER] node roots list [--node NODE]\n" + replicaTarget + "\nRequires Operator access. Run edits locally, outside the TUI.\ngdac node roots add PATH [--dir NODE_DIR]\ngdac node roots remove PATH [--force] [--dir NODE_DIR]\nChanges apply immediately. Removal requires a reachable voter and an online node.\nUse --force to revoke access without deleting links or files.\nAfter restoring access, run gdac package verify for affected links.\nExample: gdac --via desk node roots list --node rent\nOn rent: gdac node roots add /mnt/data"},
 		{"gc NODE [--dry-run | --apply | --pin ID | --unpin ID]", "Preview or apply cleanup of unused environment instances", "Select a voting host or an online worker."},
 	},

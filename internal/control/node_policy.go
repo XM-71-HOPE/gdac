@@ -16,6 +16,7 @@ import (
 // Only explicitly edited fields override the node's own configuration.
 // A non-nil, empty label list clears all node labels.
 type NodePolicy struct {
+	StorageLimit            *int64    `json:"storage_limit_bytes,omitempty"`
 	MaxCPUOnlyJobs          *int      `json:"max_cpu_only_jobs,omitempty"`
 	MaxParallelPreparations *int      `json:"max_parallel_preparations,omitempty"`
 	PreparationLookahead    *int      `json:"preparation_lookahead,omitempty"`
@@ -69,8 +70,17 @@ func (s *State) ApplyNodePolicy(a Action, f Fleet) error {
 		return nil
 	}
 	n, ok := f[e.ID]
-	if !ok || n.Policy == nil || n.Session == "" {
-		return errors.New("choose an online compute node")
+	if !ok || n.Session == "" {
+		return errors.New("choose an online node")
+	}
+	if n.Policy == nil {
+		// Entry and Voter may only change the storage limit.
+		other := e.NodePolicy
+		other.StorageLimit = nil
+		other.Revision = 0
+		if e.StorageLimit == nil || other != (NodePolicy{}) {
+			return errors.New("choose an online compute node")
+		}
 	}
 	p := s.NodePolicies[e.ID]
 	// A TUI toggle depends on the displayed value. Absolute CLI assignments
@@ -78,7 +88,13 @@ func (s *State) ApplyNodePolicy(a Action, f Fleet) error {
 	if e.Session != "" && (n.Session != e.Session || p.Revision != e.Revision) {
 		return errors.New("node settings changed, review and try again")
 	}
-	if e.Concurrent == nil && e.Backfill == nil && e.AcceptAutoTransfer == nil && e.Labels == nil && e.MaxCPUOnlyJobs == nil && e.MaxParallelPreparations == nil && e.PreparationLookahead == nil && e.AutoGC == nil && e.InstanceRetention == "" {
+	if e.StorageLimit != nil {
+		if *e.StorageLimit < 0 {
+			return errors.New("storage limit must be nonnegative")
+		}
+		p.StorageLimit = e.StorageLimit
+	}
+	if e.StorageLimit == nil && e.Concurrent == nil && e.Backfill == nil && e.AcceptAutoTransfer == nil && e.Labels == nil && e.MaxCPUOnlyJobs == nil && e.MaxParallelPreparations == nil && e.PreparationLookahead == nil && e.AutoGC == nil && e.InstanceRetention == "" {
 		return errors.New("no node settings supplied")
 	}
 	if e.MaxCPUOnlyJobs != nil {

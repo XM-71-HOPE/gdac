@@ -16,6 +16,7 @@ import (
 	"gdac/internal/cluster"
 	"gdac/internal/config"
 	"gdac/internal/control"
+	"gdac/internal/diagnostic"
 	"gdac/internal/local"
 	"gdac/internal/packages"
 )
@@ -153,6 +154,18 @@ func (s *server) storageAction(w http.ResponseWriter, r *http.Request) {
 			}
 			node, remote = a.Target, a.Target
 		}
+		if a.Kind == "usage" {
+			if !v.Confirmed(node, time.Now().UnixMilli()) {
+				writeAPIError(w, diagnostic.Errorf("storage_unavailable", "cannot confirm storage on an offline or unconfirmed node"), 409)
+				return
+			}
+			if remote != "" {
+				respond(w, api.StorageUsage{Node: node, Endpoint: v.Network.Nodes[node].API})
+				return
+			}
+			s.showUsage(w, r.WithContext(ctx))
+			return
+		}
 		if a.Kind == "roots" {
 			if !v.Confirmed(node, time.Now().UnixMilli()) {
 				http.Error(w, "cannot confirm package roots on an offline or unconfirmed node", 409)
@@ -268,7 +281,7 @@ func (s *server) storageAction(w http.ResponseWriter, r *http.Request) {
 			}
 		} else {
 			var err error
-			digest, size, err = s.stagePackage(a.Kind, a.Path, a.ExpectedDigest)
+			digest, size, err = s.stagePackage(ctx, a.Kind, a.Path, a.ExpectedDigest)
 			if err != nil {
 				writeAPIError(w, err, 409)
 				return
