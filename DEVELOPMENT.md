@@ -680,6 +680,29 @@ These tests simulate renumbering across a manual restart. Live DHCP,
 public networks, multi-interface routing and automatic listener rebinding
 were not tested. The current daemon binds one resolved IP at startup.
 
+### T77 shutdown and restart
+
+Both Go jobs in Actions run `52688335583` at `a6aa0f3` reported three
+directory lock conflicts before the second round timed out waiting for
+`127.0.0.12`. The test waited for Bubblewrap to exit while the daemon
+inside its PID namespace still held `daemon.lock`. T77 now checks that
+each exclusive lock can be acquired and released before reusing the
+directories. The daemon still rejects a second owner immediately.
+
+Local probes found the lock busy immediately after all 12 wrapper exits
+across two runs, one each with Bubblewrap 0.13.1 and Ubuntu's
+`0.11.1-1ubuntu0.3`. A temporary Go test overlay delayed shutdown by
+500 ms. It reproduced all three conflicts and the missing listener before
+the fix and passed afterward.
+
+With the Ubuntu binary, T77 passed three consecutive runs on two CPUs
+in each CI configuration (Go 1.26.12 and Go 1.27.5 with `-race`).
+Both full suites passed 282 top-level tests each, including 43 integration
+tests. Only the opt-in NVIDIA probe skipped. Both versions passed
+`go vet ./...`. T76 and T77 also passed with Bubblewrap 0.13.1 and
+`GDAC_RACE_DAEMONS=1` on Go 1.27.5 with `-race`. These were isolated
+local tests. A hosted run of the fix is still pending.
+
 ## Device access and trusted voting hosts
 
 T71–75 use real local daemons, mTLS, a temporary deployment and simulated

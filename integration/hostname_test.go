@@ -15,6 +15,7 @@ import (
 	"gdac/internal/config"
 	"gdac/internal/identity"
 	"gdac/internal/local"
+	"golang.org/x/sys/unix"
 )
 
 // T76: exercise the public CLI and real TLS listeners, including a full
@@ -200,5 +201,30 @@ func TestVoterIPChangeT77(t *testing.T) {
 		for _, n := range nodes {
 			r.stop(n.ID)
 		}
+		for _, n := range nodes {
+			waitVoterUnlock(t, root+"/nodes/"+n.ID)
+		}
+	}
+}
+
+// The rig waits for bwrap, but gdacd inside the PID namespace owns the
+// directory lock. Confirm all voters stopped before reusing their data.
+func waitVoterUnlock(t *testing.T, dir string) {
+	t.Helper()
+	f, err := os.OpenFile(dir+"/daemon.lock", os.O_RDWR|unix.O_NOFOLLOW, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		err := unix.Flock(int(f.Fd()), unix.LOCK_EX|unix.LOCK_NB)
+		if err == nil {
+			return
+		}
+		if err != unix.EWOULDBLOCK || time.Now().After(deadline) {
+			t.Fatalf("waiting for %s to be released after bwrap exited: %v", f.Name(), err)
+		}
+		time.Sleep(10 * time.Millisecond)
 	}
 }
