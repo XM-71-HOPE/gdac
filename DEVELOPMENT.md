@@ -13,6 +13,19 @@ the release criteria. This page records what has actually been tested.
 | Package transfer, cleanup and isolated environments | T07 staging, T22 and T30 automatic transfers, T61 repair and T68 retention checks tested. Two-daemon TLS transfer, job input read, deduplication and protected cleanup exercised with a small local package. |
 | Terminal client and operations guide | English CLI and TUI, interactive selection, submission and controls. A separate pseudo-terminal smoke test reached a live daemon, switched views and verified terminal restoration on exit. |
 
+## Attempt scratch cleanup after Alpha 3 (T89–T89c)
+
+The [cleanup rules](docs/design/FILES_AND_ENVIRONMENT.md#临时目录的生命周期)
+and [acceptance cases](docs/design/DESIGN_REVIEW.md#验收计划) describe
+planned behavior. Source review at `322c0cc` confirmed that Native and
+venv use a per-attempt directory under `sessions/`. Docker puts scratch
+under the instance. The executor calls `CloseSession` before recording
+release. A forgotten attempt can satisfy `Settled()` without a confirmed
+exit. Neither event alone proves that scratch can be removed.
+
+This review checked the design against the code. The new cleanup cases
+await implementation and execution. No live files were removed.
+
 ## Alpha 3 release checks
 
 The initial candidate at `afdcda1` included the H and L dashboard
