@@ -13,10 +13,18 @@ you can use it for the introductory exercises.
 
 ## Build from source
 
-Use Linux with Go 1.26 or later and Make. In a fresh Git clone, select
-the tag before building. If you have already extracted the source for
-that tag, skip the first line. Start in the directory containing
-`go.mod` and `examples/`. The first build may download Go modules.
+Use Linux with Go 1.26 or later and Make. If you need a fresh checkout,
+clone the repository first.
+
+```sh
+git clone https://github.com/XM-71-HOPE/gdac.git
+cd gdac
+```
+
+In a clean clone, select the release tag before building. If you've already
+extracted the Alpha 3 source archive, skip `git switch`. Start in the
+directory containing `go.mod` and `examples/`. The first build may download
+Go modules.
 
 ```sh
 git switch --detach v0.1.0-alpha.3

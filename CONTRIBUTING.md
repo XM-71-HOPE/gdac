@@ -33,6 +33,10 @@ The integration tests start real processes on loopback with virtual GPU
 budgets. A passing run gives no evidence about physical GPUs or a live
 Docker engine.
 
+After all three checks pass, the release repository can
+[deploy the documentation](website/README.md#publish-to-github-pages)
+from `main`. Pull requests only run the checks.
+
 ## User documentation
 
 See the [documentation guide](website/README.md) to preview the English

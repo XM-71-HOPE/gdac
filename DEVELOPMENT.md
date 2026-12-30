@@ -77,8 +77,30 @@ rejected an intentionally unformatted file in a temporary repository.
   checks, 25 offline examples, six loopback exercises and the
   pseudo-terminal test with Node.js 26.13.1 and Go 1.27.5.
 
-The tests used virtual GPU budgets and real local processes. The first
-GitHub run still needs to confirm setup on the hosted Ubuntu image.
+The tests used virtual GPU budgets and real local processes. In the
+[first hosted run](https://github.com/XM-71-HOPE/gdac/actions/runs/52688335583)
+at `a6aa0f3`, Docs passed. Go and Race both failed when T77 restarted
+daemons before the old directory locks were free.
+
+## GitHub Pages preflight
+
+The [publishing guide](website/README.md#publish-to-github-pages) covers
+the release tag and the opt-in deployment from public `main`. In a temporary
+clone of `a6aa0f3` with the Pages changes, `actionlint` 1.7.12 accepted
+the workflow. A local check exercised the upload and deployment conditions
+with different events, refs, repositories, visibility and switch values.
+
+- The build passed on Node.js 26.13.1. Loopback HTTP served 29 pages,
+  the 404 page and 20 other paths under `/gdac/`. The four downloads
+  matched their sources. The site check rejected a misplaced asset,
+  an incorrect canonical URL, a bad sitemap entry and a stray symlink.
+- All 25 offline examples, six loopback exercises and the pseudo-terminal
+  test passed on Go 1.27.5 with simulated GPU capacity.
+- A separate local clone built Alpha 3 at `322c0cc`. The client revision
+  matched the tag. The offline recovery plan and 25 Alpha 3 examples passed.
+
+These checks did not upload an artifact or deploy the site. The first
+hosted deployment still needs verification.
 
 ## Security reporting before public release
 

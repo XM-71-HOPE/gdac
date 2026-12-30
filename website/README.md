@@ -24,14 +24,44 @@ npm run preview -- --host 127.0.0.1
 ```
 
 The build validates internal links and headings and generates a Pagefind
-index. The project path is `/gdac/`. We leave the public origin unset until
-publication, so the local build reports that it skipped the sitemap. Only
-`dist/` is site output. Keep it, `.astro/` and `node_modules/` out of Git.
+index. Canonical URLs and the sitemap use `https://xm-71-hope.github.io/gdac/`
+even in local builds. Only `dist/` is site output. Keep it, `.astro/` and
+`node_modules/` out of Git.
+
+## Publish to GitHub Pages
+
+Publishing is off by default. Before the first deployment, check that the
+release tag in [Installation](src/content/docs/installation.md#build-from-source)
+is available on GitHub and points to the tested commit. Compare the two
+IDs from the repository root.
+
+```sh
+git rev-parse 'refs/tags/v0.1.0-alpha.3^{commit}'
+git ls-remote --exit-code origin 'refs/tags/v0.1.0-alpha.3^{}'
+```
+
+When the repository is public and the site is ready for readers, a
+maintainer can enable [GitHub Pages with Actions](https://docs.github.com/en/pages/getting-started-with-github-pages/using-custom-workflows-with-github-pages).
+
+1. In **Settings → Pages**, set **Source** to **GitHub Actions**.
+2. In **Settings → Environments**, restrict the `github-pages` environment
+   to deployments from the `main` branch.
+3. In **Settings → Secrets and variables → Actions → Variables**, add
+   the repository variable `GDAC_PAGES_ENABLED` with the value `true`.
+4. In **Actions → CI**, choose **Run workflow** on `main`. Follow the
+   deployment URL and check Installation, search and the skill download.
+
+Each subsequent push to `main` runs the same [workflow](../.github/workflows/ci.yml).
+The Docs job uploads `website/dist/` from its tested build. Deployment
+waits for Go, Race and Docs to pass. Only the deployment job gets Pages
+and OIDC write permissions. Private repositories, forks and pull requests
+skip both upload and deployment. Removing the variable stops future
+deployments. The existing site stays online until you unpublish it.
 
 ## Test the exercises
 
-Run `npm run check` to build the site, compare the downloads with their
-sources and exercise the documentation against the CLI. The offline tests
+Run `npm run check` to build the site, check project paths and the sitemap,
+compare downloads with their sources and exercise the CLI. The offline tests
 check the command index, migration diagnostics, TOML examples, lifecycle
 states and scheduling decisions. Template parsing uses a temporary client
 directory. You need Linux, Make, Go 1.26 or later and `sed`.

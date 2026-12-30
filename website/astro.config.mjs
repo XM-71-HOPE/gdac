@@ -3,6 +3,7 @@ import starlight from '@astrojs/starlight';
 import linksValidator from 'starlight-links-validator';
 
 export default defineConfig({
+  site: 'https://xm-71-hope.github.io',
   base: '/gdac',
   // Also serve raw .md and .txt downloads without a trailing slash in dev.
   trailingSlash: 'ignore',
