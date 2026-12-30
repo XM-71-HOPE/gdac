@@ -2,7 +2,7 @@
 
 See the [project overview](README.md) for a short introduction and documentation links.
 
-GDAC schedules GPU jobs across Linux nodes. It can interrupt cooperative
+GDAC schedules GPU and CPU-only jobs on Linux GPU hosts. It can interrupt cooperative
 training jobs, run higher-priority work and restore the original jobs in
 order. A majority of voting members elects a scheduler. Executors keep local evidence
 so that a new scheduler can reconcile work after a crash.
@@ -30,6 +30,32 @@ gdac help
 For a checkout-only build use `make build` and
 `export PATH="$PWD/bin:$PATH"` in the current shell. The CLI locates
 `gdacd` beside its own executable when you run `gdac start`.
+
+## Upgrade a network
+
+**Run one release across the whole network.** This includes Compute,
+Voter, Worker and Entry nodes. Use the matching CLI. For development
+builds, distribute the same build to every host. GDAC does not support
+rolling upgrades. An older voter can discard publication reservations
+or write job records that newer voters cannot read, even if it never
+becomes leader.
+
+1. Check the release notes for storage and credential changes. For
+   [credentials older than v2](#deploy-multiple-nodes), follow the separate
+   migration instructions. For a compatible upgrade, keep the existing
+   node directories and credentials.
+2. Schedule downtime and pause submissions. Let critical jobs and
+   transfers finish if possible. Stopping a daemon can leave its jobs
+   running. Save the job and request IDs of any outstanding operations.
+3. Stop the old daemons on all hosts before starting any new ones.
+   Replace both programs on each host. Keep an offline host disconnected
+   until you can update it too. Check the local client with
+   `gdac --version`. This command cannot verify a remote daemon.
+4. Start the updated voting hosts to restore a majority, then start the
+   remaining hosts. Check `gdac network list`, `gdac nodes` and
+   `gdac jobs -a`. Allow time for fresh reports and reconcile pending
+   operations before resuming submissions. Never submit a second copy of
+   a job just because its status is unknown.
 
 ## Help and terminal reports
 
@@ -81,8 +107,8 @@ optional `readiness` and optional `last_seen_at` (Unix milliseconds).
 `gdac nodes -s` and `--state` retain the compact state. This shows
 `offline` or `unconfirmed` first, otherwise the execution node's readiness
 or `online` for other roles. Use `--presence online` to include all roles.
-Upgrade both the CLI and voting daemons. A new CLI reports registrations
-from a daemon without heartbeat support as `unconfirmed`.
+Follow the [network upgrade procedure](#upgrade-a-network) when updating
+the CLI and daemons.
 
 `gdac jobs` accepts `--open` (default), `--closed` or `--all`. Open jobs
 include pauses and unconfirmed execution. Closed jobs include successes,
@@ -120,7 +146,8 @@ invitations, enrollment, recovery and offline revocation.
 
 ### Updating CLI scripts
 
-Keep job verbs at the top level, for example `gdac pause train`. Use
+Use top-level verbs for job control, for example `gdac pause train`.
+Run `gdac help job` for output and publication commands. Use
 `gdac help package`, `gdac help network`, `gdac help node` or
 `gdac help template` for the other groups. The CLI and dashboard reject
 retired spellings before execution. See the [migration table](docs/design/TERMINAL.md#自动化与迁移).
@@ -219,8 +246,7 @@ reserve resources. Candidates can change before dispatch.
 Older clients exited 0 after printing any completed check. Update scripts
 that assume this behavior. Keep stdout on negative checks. A completed
 report is available even on exit 1 or an inconclusive hardware check.
-Invalid requests may produce only a diagnostic. Upgrade the serving daemon
-with the client for detailed checks.
+Invalid requests may produce only a diagnostic.
 
 ```sh
 gdac check job.toml --auto-transfer
@@ -246,7 +272,7 @@ sources. Use the codes in scripts and keep the reason for people.
 | --- | --- |
 | `ready` | `local` |
 | `transferable` | `transfer` |
-| `blocked` | `node_id`, `node_label`, `ram`, `vram`, `no_gpu`, `gpu_match`, `gpu_set`, `hardware`, `missing_inputs` |
+| `blocked` | `node_id`, `node_label`, `ram`, `vram`, `no_gpu`, `gpu_match`, `gpu_set`, `hardware`, `missing_inputs`, `cpu_disabled` (development) |
 | `unknown` | `resource_unavailable`, `gpu_unverified` |
 
 After submitting, use `gdac job JOB` for one job or `gdac plan --live` for
@@ -270,6 +296,14 @@ export GDAC_ROOT="$HOME/gdac-demo"
 gdac init --virtual 16GiB
 gdac start
 gdac status
+gdac nodes
+```
+
+Wait for `gdac nodes` to show `ready` before checking the job. On a fresh
+start, the daemon can accept requests before its first resource sample.
+If `check` exits 2 with `stale resource sample`, check readiness again.
+
+```sh
 gdac check examples/job.toml
 gdac submit examples/job.toml --name demo
 gdac job demo
@@ -327,6 +361,11 @@ gdac node sharing local on
 gdac node backfill local off
 gdac node auto-transfer local off
 gdac node labels local "training,local"
+gdac node max-cpu-only-jobs local 1
+gdac node max-parallel-preparations local 1
+gdac node preparation-lookahead local 1
+gdac node auto-gc local on
+gdac node instance-retention local 7d
 ```
 
 For example, `gdac --via home node backfill rental on` changes the worker
@@ -337,8 +376,8 @@ entry can relay it to a voter. If the ID is also a setting name, use
 `labels`. An ambiguous order is rejected before applying settings.
 
 Each field override persists in replicated state across restarts. Fields
-without overrides keep their local configuration. Upgrade all daemons before
-using node edits. Older daemons can discard overrides when writing state.
+without overrides keep their local configuration. Older daemons can discard
+overrides when writing state. [Upgrade the network together](#upgrade-a-network).
 
 - **Sharing** allows concurrent jobs subject to capacity and exclusivity.
   GDAC refuses to disable it while existing allocations need concurrency.
@@ -348,6 +387,117 @@ using node edits. Older daemons can discard overrides when writing state.
 - **Labels** replaces the node label list. Pass `""` to clear it. GDAC
   protects labels needed by assigned or paused jobs. GPU labels, device
   selection and node identity remain in the deployment configuration.
+
+The last five commands show the defaults. Set the CPU-only limit to zero
+to stop accepting new CPU-only jobs. GDAC rejects a change that would
+break an existing allocation or prevent a paused job from returning.
+See [preparation and retention](#environment-and-retention) for the other
+four settings.
+
+## From preprocessing to training
+
+The examples below use the current source tree. Update the CLI and all
+daemons together before using these features. Earlier versions can lose
+fields in the replicated record. Use a fresh [private development
+node](#run-a-private-development-node) for this exercise. Stop after
+`gdac nodes` shows `ready` and leave the daemon running.
+
+Run these commands from the repository root. Start with the **consumer**
+to see how GDAC handles a package that has yet to be created.
+
+```sh
+gdac check examples/use-tokens.toml --details
+gdac submit examples/use-tokens.toml
+gdac submit examples/tokenize.toml
+```
+
+The first command exits 1 on a fresh network. Submission still works. The
+[consumer](examples/use-tokens.toml) waits for `demo/tokens@1.0.0`. The
+[producer](examples/tokenize.toml) writes three words under
+`outputs/tokens/` and publishes that directory. When the consumer succeeds,
+`gdac logs CONSUMER_ID` prints `3`. Use the IDs printed by the two submits.
+The consumer requests GPU capacity to demonstrate placement. Both examples
+run ordinary shell commands.
+
+### Request CPU-only execution
+
+Omit the entire `[requires.gpu]` table. Always specify positive host RAM.
+An empty GPU table, zero GPU count, GPU preference or GPU-exclusive flag
+on a CPU-only job is an error. For exclusive use of the entire host, set
+`exclusive = "node"` under `[requires]`.
+
+Compute and Worker hosts with GPUs each accept one CPU-only job by
+default. Linux schedules the threads. A GPU job's data loader uses no
+CPU-only slot. With sharing enabled and enough RAM, a CPU-only job can
+run alongside a GPU-exclusive job. Host exclusivity and disabled sharing
+still prevent concurrency. Under memory pressure, normal priority and
+preemption rules apply across both kinds of jobs.
+
+A job can only prepare where its inputs are available. Constrain
+`requires.node.id` to keep preprocessing on a specific machine. Enable
+`--auto-transfer` on the consumer if you want GDAC to copy the result
+to another eligible machine. The usual transfer policy still applies.
+
+### Publish a directory
+
+Add the following table to the producer. Alternatively add
+`--publish demo/tokens@1.0.0=tokens` to `submit` or `check`. Repeat the
+flag to add distinct targets. Each path names a subdirectory of
+`outputs/` and must be relative, with no dot components or symlinks.
+
+```toml
+[publish]
+"demo/tokens@1.0.0" = "tokens"
+```
+
+Submission reserves all declared versions together. A conflict rejects
+the entire submission. A check reserves nothing. A consumer can name the
+version immediately. Until publication, a reservation cannot supply any
+files. Look for `expected_from` in the consumer's `check --details` report.
+A version range can still match an older, available version.
+
+GDAC scans each directory after the job and its required completion command
+succeed and resources are released. The first replica refers to that
+output in place. The node stores a manifest and the catalog records the
+digest. On a Worker, declaring the target authorizes the first valid
+manifest for that job, directory and version. Keep each
+[package manifest within 128 MiB](#package-manifest-size). Trust the execution host
+to produce the intended content. A voter validates the manifest and fixes
+the digest, but cannot tell whether the computation was correct. Remote
+`import` and `link` retain their normal confirmation requirements.
+
+Inspect the producer with `gdac job PRODUCER_ID`. Failed or cancelled jobs
+release their reservations. A successful job can have both published and
+failed outputs. Consumers can use each published version immediately.
+A failed publication retains its reservation until you retry successfully
+or abandon it. Neither action reruns the job or deletes its output.
+
+```sh
+gdac job retry-publish PRODUCER_ID demo/tokens@1.0.0
+gdac job abandon-publish PRODUCER_ID demo/tokens@1.0.0
+```
+
+Choose one action for a failed target. Abandoning it lets a different job
+claim that version. A published version remains immutable. To publish a
+different directory from an already successful job, use
+`gdac job publish JOB SUBDIR NAME@VERSION`. Use `gdac package unlink` on
+the producing node to unregister an output reference while keeping the
+files. To keep a separate managed copy, transfer it to another node.
+
+### Export files to the client
+
+```sh
+gdac job export PRODUCER_ID ./producer-copy --path tokens
+gdac package export demo/tokens@1.0.0 ./package-copy
+```
+
+These commands require Operator access and a new destination directory.
+Both accept `--path SUBDIR` to copy just one directory. Omit it for the
+whole tree. For a package, add `--node NODE` to choose a specific online
+replica. The client connects directly to the source and checks the files
+against the manifest before publishing the local directory. Existing
+destinations are never overwritten. Older scripts can keep using
+`gdac fetch JOB NEW_DIR` for the complete output tree.
 
 ## Work with packages
 
@@ -359,22 +509,173 @@ the serving voter with `--via` and the storage host with `--node`.
 Catalog queries can go through any voter or an Entry relay.
 
 Entry storage starts with `v0.1.0-alpha.2`. An Entry on `v0.1.0-alpha.1`
-can relay requests but cannot store packages. Upgrade the network
-together, starting with the voting hosts. Keep node directories and
-certificates. Allow a few seconds for the previous session to expire
-after restarting an Entry.
+can relay requests but cannot store packages. [Upgrade the network
+together](#upgrade-a-network). Allow a few seconds for the previous
+session to expire after restarting an Entry.
 
-Put the dataset under `inbox` in the target node's directory.
-Additional allowed paths can be set as absolute `link_roots` on that node.
-Never authorize a directory containing node credentials. The package scanner
-rejects symbolic links. A link leaves the external directory in place. An
-import copies its contents into managed storage.
+### Package manifest size
+
+The development release sets a **128 MiB budget per package manifest**.
+This is the size of the file list encoded as JSON, including relative
+paths, file sizes, digests and directory entries. A single 40 GiB weight
+file can have a tiny manifest. A collection of small images can exceed
+the budget just because there are so many paths.
+
+Keep each manifest at or below 134,217,728 bytes for registration,
+publication and transfer. If a directory exceeds that limit, split it
+into smaller packages, for example by season or dataset partition.
+The original files stay in place. A failed publication keeps its
+reservation. You can publish smaller subdirectories under separate
+names, then [abandon the failed target](#publish-a-directory). Update
+consumers that still require the old name.
+
+### Choose a package version
+
+For both alphas use three numeric components such as `1.3.0`. On a
+development build you can also register an exact prerelease such as
+`datasets/books@1.3.0-alpha.10`. A registration or publication needs an
+exact version. Build metadata (`+build`) is unsupported.
+
+A data or environment input can request `1.*.0-alpha.*`. Each `*`
+matches one entire field. Given `1.3.0-alpha.2` and `1.3.0-alpha.10`,
+this picks the latter. `x` has no special meaning. Use `1.*.*` for
+releases only. A range such as `>=1.2.0-alpha.2, <2.0.0` selects
+releases in range and qualifying prereleases of `1.2.0` only. Use
+patterns alone, outside comparisons. Quote them in the shell.
+See [the selection rules](website/src/content/docs/reference/job-file.md#prereleases-and-patterns-development).
+
+### Check and limit storage
+
+In a development network an Operator or Admin can measure any online
+node. Check the target before requesting a large copy.
+
+```sh
+gdac node storage local
+gdac --json --via desk node storage rental
+```
+
+A usage report reads the node on demand. `used_bytes` counts regular
+file lengths in the package and work trees once per inode, including
+partial transfers, outputs, environments, logs and the node's uv cache.
+An in-place publication doesn't duplicate the payload. External links,
+the inbox, manifests, control state and external caches are excluded.
+A filesystem can use different amounts of physical space for sparse,
+compressed or shared files. `filesystem_available_bytes` covers the
+package volume. Treat a failed query as unknown.
+
+If `breakdown_bytes.other` grows after a run, check how the application
+uses `tmp/`. On native and venv jobs this directory also serves as
+`HOME`. Libraries may write caches there. `released: true` confirms
+resource release. Files from the attempt can still take up disk space.
+Environment GC skips session directories.
+
+To set a soft limit on `local`, run `gdac node storage-limit local 200GiB`.
+Use `unlimited` to return to the default. A positive whole byte
+count or a binary unit such as `GiB` is accepted. `limit_bytes` is
+`null` when unlimited. `available_bytes` is the smaller of filesystem
+availability and the remaining budget, floored at zero.
+
+If GDAC is using 190 GiB, the limit above leaves 10 GiB of budget.
+An import or incoming transfer needing another 20 GiB fails with
+`storage_limit_exceeded`. Even after a successful request, run
+`gdac --json package inspect NAME@VERSION` and check `error_code`
+for the matching transfer ID. The same check applies to automatic copies.
+A link leaves the files in place. Checkpointing, environment preparation
+and other job writes can continue past the limit. A check or scheduling
+plan reserves no disk space. GDAC leaves cleanup decisions to the operator
+apart from [environment cleanup](#environment-and-retention).
+
+### Register a dataset where it already lives
+
+Both `link` and `import` read from an approved directory on the target
+node. Use `link` for a dataset you can keep unchanged.
+GDAC reads it to build a manifest and leaves the files in place. Use
+`import` for a separate managed copy. Both commands reject symbolic links.
+
+On a fresh [private node](#run-a-private-development-node), the default
+root is the node's `inbox`. If the books are already there, you can
+register them directly.
 
 ```sh
 gdac package link "$GDAC_ROOT/nodes/local/inbox/books" datasets/books@1.4.0
 gdac package verify datasets/books@1.4.0
 gdac package list
 ```
+
+If your books already live in `/data/books`, you can leave them there.
+Each node has its own list of approved directories, called **package
+roots**. A root covers the directory itself and its descendants. Giving
+GDAC access to `/data/books` leaves `/data/books-old` outside that root.
+Grant access only to the directories you intend to share.
+
+#### Check a target node
+
+The development CLI supports a read-only query. Check `gdac help node`
+for `roots` first. Alpha 1 and Alpha 2 use the
+[local configuration](#alpha-1-and-alpha-2) below.
+
+```sh
+gdac node roots list --node desk
+gdac --json --via desk node roots list --node book
+```
+
+The second query uses the voting host `desk` to locate `book`. Your
+Operator or Admin client must also be able to reach `book` directly.
+The JSON result identifies the target in `node` and lists each directory's
+`path` and `source` in `roots`. A successful response with `"roots": []`
+means the node has no approved source directories. A failed query leaves
+that question open. Check the connection, permissions and installed version.
+
+#### Change the local list
+
+Run edits in a shell on the target host with access to its node directory.
+Use the directory of the running node for `NODE_DIR`. If you have one
+local node, you can omit the trailing `--dir NODE_DIR`. The change takes
+effect immediately. To approve an existing directory on `desk`, run
+
+```sh
+gdac node roots add /data/books --dir NODE_DIR
+gdac node roots list --node desk
+```
+
+You can now use `gdac package link /data/books datasets/books@1.4.0`
+on `desk`. Adding a root alone leaves the package catalog unchanged.
+GDAC rejects symbolic links and protects its private state directories.
+
+To withdraw access, keep the node and a voting majority online.
+`gdac node roots remove /data/books --dir NODE_DIR` **takes effect
+immediately if no link depends on it**. Otherwise the command lists
+the affected links and leaves the root in place. For example, if
+`/data` and `/data/books` are both approved, removing `/data` keeps
+the books accessible. A link to `/data/images` would lose access.
+
+Add `--force` to the removal command only when you intend to block new
+reads through the affected links. The records and original files remain.
+Open files and existing mounts can still be in use. Imported copies and
+published job outputs are unaffected. After adding the root back, run
+`gdac package verify REF --node NODE` for each affected link.
+
+You can also remove the default inbox. An empty list survives a restart.
+When upgrading, the initial list includes the inbox and eligible legacy
+`link_roots`. After the first edit, use the roots commands to maintain it.
+
+#### Alpha 1 and Alpha 2
+
+On these releases, check the top-level `link_roots` array on the target
+host in the node's `NODE_DIR/config.json`. The inbox is always allowed,
+even when the array is absent. Keep the full configuration private.
+
+If you administer the host and want to allow this dataset, add
+`"/data/books"` to that array, preserving existing entries and other
+settings. Keep credentials outside approved directories.
+The daemon reads this setting at startup. After restarting it, run
+`gdac package link /data/books datasets/books@1.4.0` for this example
+instead of the inbox command above.
+
+Keep the directory approved while you depend on the link. Removing a
+root leaves the original files on disk.
+
+### Verify a package
 
 `gdac package verify` exits 0 on success and 1 on failure. A failed content check
 marks the replica invalid. With `--json` or redirected stdout, the replica
@@ -388,6 +689,8 @@ Add a package requirement to a job and refer to `inputs/books` in its commands.
 [requires.package]
 books = { name = "datasets/books", version = ">=1.2.0, <2.0.0" }
 ```
+
+### Transfer and clean up replicas
 
 Use `gdac package transfer datasets/books@1.4.0 --to NODE` for an explicit
 transfer. GDAC chooses the source. There is no `--from` option.
@@ -464,8 +767,7 @@ write access. Even with local client access set to `none`, its daemon can
 carry out authorized transfers.
 
 Keep `book` online. In this example `/approved/books` is an absolute path
-under an allowed link root on `book`. You can also use a directory under
-its `inbox`.
+under a [package root](#check-a-target-node) on `book`.
 
 ```sh
 gdac --via desk package import /approved/books datasets/books@1.4.0 --node book
@@ -922,8 +1224,8 @@ peer certificate. If a majority cannot reconnect, restore reachability of
 the original names or IPs. Do not initialize a replacement network over
 existing state. Changing the registered host itself is not supported yet.
 
-Upgrade all voting daemons before issuing hostless invitations and use
-an updated CLI for redemption. Existing v2 directories and pre-addressed
+After a [coordinated upgrade](#upgrade-a-network), you can issue hostless
+invitations. Existing v2 directories and pre-addressed
 invitations still work. The legacy `init --host` alias and `network invite --host`
 option remain available. With a pre-addressed invitation omit `--my-host`
 at join time.
@@ -1111,14 +1413,56 @@ os = "linux"
 arch = "x86_64"
 ```
 
-Preparation may download dependencies on multiple eligible nodes without
-reserving a device. Only one assignment can run. Once a command has
-started, subsequent attempts use the original private instance and exact
-input manifests. Changes inside its venv persist for that job. A missing
-instance at resume is an execution failure. Correct the cause and submit
-a new job. Inspect disposable private environments with `gdac node gc ID`
-and repeat with `--apply` to remove eligible instances. This leaves outputs,
-shared caches and package directories in place.
+Set `python = "3.12"` under `[environment.config]` or the package's
+`[config]` to select an installed `/usr/bin/python3.12`. Without this
+setting, GDAC uses `/usr/bin/python3`. An unavailable interpreter fails
+preparation on that node. The adapter never downloads Python.
+
+The default venv is private and writable. Packages installed by a command
+persist across attempts of that job. If several jobs need the same
+dependencies and none will modify them, give each job this table in place
+of the top-level `environment` string.
+
+```toml
+[environment]
+package = "envs/train@1.0.0"
+writable = false
+```
+
+The node can reuse one read-only venv when the resolved definition, build
+tools and input digests match. Each job keeps its own instance reference,
+outputs and scratch space. A package can itself require read-only use.
+Resuming a job requires its original instance and locked inputs. If the
+instance is missing, correct the cause and submit a new job.
+
+**Preparation limits.** Each node first considers the jobs it could place
+together if their environments were ready. By default it prepares one at
+a time and may prepare one extra waiting job. Six jobs needing the same
+whole GPU therefore start with one candidate and at most one spare.
+Set `preparation-lookahead` to 0 to remove the spare, or change
+`max-parallel-preparations` to build more than one environment at a time.
+Preparation may download dependencies on several eligible nodes. It
+reserves no GPU. The scheduler checks placement again before dispatch.
+
+**Retention.** Automatic cleanup is on by default. For a used instance,
+the seven-day clock starts when the node first confirms that the instance
+can be removed. The node records this time on disk and checks eligibility
+again before deletion. An unused instance permanently superseded by
+another assignment can be collected immediately. Paused, preempted,
+unresolved and pinned instances remain protected.
+
+```sh
+gdac node gc local
+gdac node gc local --pin INSTANCE_ID
+gdac node gc local --unpin INSTANCE_ID
+gdac node gc local --apply
+```
+
+The first command previews manual cleanup. Use the instance ID it reports.
+Pin an instance to retain it and unpin it when ready. Manual `--apply`
+removes eligible instances without waiting for the automatic retention
+period. The last reference releases a shared venv. Outputs, package
+directories, uv caches and base images remain in place.
 
 The Docker adapter is experimental. Set `runtime = "docker"` and specify
 `image` in `[environment.config]`. It needs a working Docker CLI and
@@ -1189,7 +1533,7 @@ If a name overlaps another ID prefix, use `@name` for the job name or
 quote `'#prefix'` to select by ID. In the file position, `@train` still
 means a template. Dependencies bind to permanent IDs at submission, so
 renaming or reusing a name leaves existing dependencies unchanged.
-After closure, use `gdac logs ID` and `gdac fetch ID ./results-1`.
+After closure and release, use `gdac logs ID` and `gdac job export ID ./results-1`.
 
 Priority can be `min`, an integer, or `max`. Ties keep their original
 enqueue order. A higher priority can interrupt only jobs with a lower
@@ -1249,20 +1593,25 @@ so keep secrets out of it. GDAC omits it from worker assignments, scheduler
 snapshots and command environments. Empty descriptions are omitted from
 `spec.description` in JSON.
 
-Upgrade the trusted daemons before using descriptions. Older daemons reject
-requests that include the new field, and an older control writer may drop
-unknown fields when saving state. Existing jobs without a description still
-work. See the [terminal design guide](docs/design/TERMINAL.md) for the UI
+Existing jobs without a description still work after a
+[coordinated upgrade](#upgrade-a-network). See the
+[terminal design guide](docs/design/TERMINAL.md) for the UI
 conventions.
 
 ## Failure handling
 
 - A job blocked on failed preparations lists the affected nodes. Repair the
   cause, then use `gdac retry JOB`. Unconfirmed launches retain their claim.
-- An interrupt script must wait for a recoverable state before returning
-  success. GDAC also waits for the original execution unit to exit. Use
-  `gdac retry-cancel JOB` only after an explicit cancellation failure with
-  the main command confirmed running.
+- A successful `gdac pause JOB` acknowledges the request. GDAC sets no
+  time limit on the interrupt script. For a pause or preemption, the
+  script must wait for a recoverable state before returning success.
+  GDAC also waits for the original execution unit to exit and verifies
+  release. On development builds independent work may start on a spare
+  GPU during a preemption if it fits before and after the handoff and
+  respects existing promises. Check the latest attempt's `stops`, `main` and `released` in
+  `gdac --json job JOB`. A client timeout leaves the outcome unconfirmed.
+- Use `gdac retry-cancel JOB` only after an explicit cancellation failure
+  with the main command confirmed running.
 - `on_failure` runs at most once for the reported failure. Its own failure
   is recorded separately. A failed foreground `finalize` fails the job.
   For independent retries, make uploading a separate job depending on

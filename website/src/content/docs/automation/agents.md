@@ -1,42 +1,54 @@
 ---
 title: Working with an AI agent
-description: Give an agent a GDAC skill and a concrete task. Check its answer against the planner.
+description: Ask an agent to draft a training job, explain an offline plan or check a live queue before submitting work.
 prev: false
 next: false
 ---
 
-One useful first question for an agent is one you can answer
-yourself. Give it a saved scheduling round and ask it to change
-one number. Compare its explanation with the same CLI you use to
-manage your network.
+“Run the three seeds overnight” is a scheduling request. An agent
+reading it in a training repository might start three Python processes
+right away. How would it know that another project shares the GPU?
 
-## Give the agent the skill
+[Install the GDAC skill](/gdac/guides/install-agent-skill/) to teach the
+agent how to use the queue. The guide includes an optional rule for
+machines where every compute workload goes through GDAC.
 
-The `main` branch includes `skills/gdac/SKILL.md`. If you have one of
-the two alpha snapshots, [download SKILL.md](/gdac/downloads/SKILL.md).
-Read it before installing. It contains instructions for using the
-CLI and has no executable helpers.
+## Turn a command into a job
 
-For an agent that supports local skills, put the file in a directory
-called `gdac` under the agent's skills directory. For example, to
-make a personal copy for Codex CLI, run this in Bash from the root
-of a `main` checkout. It stops if that skill directory already exists.
+Try the change on a single seed first. In your training project, adapt
+this request to the flags your trainer accepts.
 
-```sh
-(
-  set -eu
-  skills="$HOME/.agents/skills"
-  mkdir -p "$skills"
-  mkdir "$skills/gdac"
-  cp skills/gdac/SKILL.md "$skills/gdac/"
-)
-```
+> Use the GDAC skill to draft one job for
+> `python train.py --data ./books --out ./runs --seed 17`.
+> Show me how the program will find the code and data and where
+> it will write checkpoints. List anything missing. Don't register
+> packages, change settings or submit the job.
 
-In Codex CLI, type `$gdac` to select the skill. See
-[the Codex skills guide](https://learn.chatgpt.com/docs/build-skills)
-for other locations and discovery options. If your agent doesn't load
-skills, give it the file as instructions for this task. The skill
-doesn't install GDAC, select a network or grant access.
+Check the [job file](/gdac/reference/job-file/) against the command you
+would run yourself. A command starts in `/job`, so your project files
+need to be available there. Look for a read-only code package under
+`inputs/`, a compatible environment and a writable path under `outputs/`.
+If the draft uses `./books`, ask how that directory will get there.
+
+Once you're happy with the draft, you can ask the agent to run
+`gdac check` on the intended network. A matching GPU tells you the job
+could fit at idle capacity. Read the input versions and any unverified
+conditions before deciding whether to submit.
+
+## Check an in-place registration
+
+On a development build, try this before moving a large dataset.
+
+> I want to keep the images on `desk`. Check which directories are
+> approved for registration, how much space GDAC is using and whether
+> `datasets/images@1.0.0` is already present. Don't change settings,
+> register a package, move files or submit work.
+
+An agent can use `gdac node roots list --node desk`, `gdac node storage desk`
+and `gdac package list`. It should explain any unavailable query. A
+[link](/gdac/book/packages-and-replicas/#what-happens-if-you-edit-a-file)
+leaves the originals in place. They must stay unchanged while the link is
+in use. Submitting a job later can still trigger dependency downloads.
 
 ## Try a question offline
 

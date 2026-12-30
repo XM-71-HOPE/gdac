@@ -89,11 +89,23 @@ Wait for `succeeded`. If you see `queued`, `starting` or `running`, repeat
 For a failed run, inspect the reason in the job report and try
 `gdac logs JOB_ID` if the command started.
 
-:::tip[Did the job disappear?]
-`gdac jobs` shows open jobs. The hello job can finish before you get back
-to the prompt. Use `gdac jobs -a` to include closed jobs, then use the
-ID to look up this run. A later job can reuse the name `hello`.
-:::
+### Find the same job in the terminal dashboard
+
+If you'd like to try the interactive view, open it in the same
+terminal so it uses your private node.
+
+```sh
+gdac tui
+```
+
+The Jobs view may already be empty. Like `gdac jobs`, it shows open
+jobs by default. Press `a` to include closed jobs, just as you did with
+`gdac jobs -a`. Select `hello` and press `l` (lowercase L) to compare
+the full job ID with your receipt.
+
+Press Esc to return to Jobs, then `q` to return to the shell. The node
+keeps running, so you can still fetch the file. For logs and GPU usage,
+see [Follow a job with gdac tui](/gdac/guides/dashboard/).
 
 ## 5. Bring the file back
 
@@ -104,6 +116,10 @@ gdac logs JOB_ID
 gdac fetch JOB_ID "$demo/result"
 cat "$demo/result/greeting.txt"
 ```
+
+On development builds `gdac job export JOB_ID "$demo/result"` does
+the same thing. Run just one of the two commands. For larger jobs you
+can [select one output directory](/gdac/reference/commands/#reuse-a-jobs-outputs).
 
 If `fetch` asks you to wait for resource release, check
 `gdac --json job JOB_ID`. Wait for `released` to be true on the

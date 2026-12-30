@@ -1,6 +1,6 @@
 ---
-title: Follow a job in the dashboard
-description: Find a job after it leaves the queue, read logs from a previous attempt and compare reservations with GPU usage.
+title: Follow a job with gdac tui
+description: Open the terminal dashboard, find a completed job, read logs from a previous attempt and compare reservations with GPU usage.
 prev: false
 next: false
 ---
@@ -8,9 +8,15 @@ next: false
 You closed the terminal last night. When you open the dashboard
 this morning, the Jobs view is empty. Where did the job go?
 
-Run `gdac tui` on a client with Viewer access or higher. You can
-use the private node from [Your First Job](/gdac/your-first-job/)
-before you stop it. The dashboard starts with **open** jobs.
+On a client with Viewer access or higher, open the terminal dashboard.
+
+```sh
+gdac tui
+```
+
+The dashboard starts with **open** jobs. If you followed
+[Your First Job](/gdac/your-first-job/), try this on the private
+node before you stop it.
 
 ## Find last night's run
 

@@ -1,9 +1,12 @@
 # GDAC documentation
 
-The English site covers `v0.1.0-alpha.1` (`c6cf9ac`) and
-`v0.1.0-alpha.2` (`26df1f4`). Entry storage starts with Alpha 2.
-Keep the exercises usable with both builds and check new features
-against the corresponding CLI. The site lives on `main` and builds
+The English site covers `v0.1.0-alpha.1` (`c5ff3fe`) and
+`v0.1.0-alpha.2` (`1e646e3`). Entry storage starts with Alpha 2.
+Keep introductory exercises usable with both builds. Clearly mark
+development-only lessons and test them on a matching CLI and daemon. List commands added after
+Alpha 2 in the [development section](src/content/docs/reference/commands.md#development-builds)
+of the command reference and verify them against the development CLI.
+The site lives on `main` and builds
 independently of GDAC.
 
 ## Work locally
@@ -48,6 +51,7 @@ own daemons. You can still use `npm run test:first-job` for just the greeting.
 | Packages and Replicas | `tests/books.mjs` | 31870–31872 |
 | Add a worker | `tests/network.mjs` | 32870–32875 |
 | Test a handoff | `tests/handoff.mjs` | 33870–33872 |
+| CPU publication, link registration, limits and version selection (development) | `tests/workloads.mjs` | 34870–34872 |
 
 Set `GDAC_TEST_PORT` to change the first port for single-node tests
 or `GDAC_NETWORK_PORT` for the two-node test. Run them sequentially.
@@ -60,8 +64,15 @@ To test an extracted release instead, run the Node tests directly with
 
 ```sh
 GDAC_TEST_ROOT=/path/to/extracted-release node --test tests/*.test.mjs
-GDAC_TEST_ROOT=/path/to/extracted-release node --test --test-concurrency=1 tests/first-job.mjs tests/books.mjs tests/network.mjs tests/handoff.mjs
+GDAC_TEST_ROOT=/path/to/extracted-release node --test --test-concurrency=1 tests/first-job.mjs tests/books.mjs tests/network.mjs tests/handoff.mjs tests/workloads.mjs
 ```
+
+When comparing builds, also set `GDAC_TEST_PROFILE=alpha` or
+`GDAC_TEST_PROFILE=development` for the offline tests. This checks the
+intended feature set even when `gdac --version` reports `devel`.
+The two workload tests skip on alpha releases. Require both to pass
+on the development build. The producer and consumer come directly
+from `examples/tokenize.toml` and `examples/use-tokens.toml`.
 
 The site imports `hello.toml`, `books.toml`, `counter.toml`, `placement.json` and `queue.json` from
 the repository's `examples/` directory on `main`. The tutorial
@@ -121,7 +132,8 @@ Keep internal design and review documents in [docs/design](../docs/design/README
 
 ## Maintain the downloads
 
-Edit [the GDAC skill](../skills/gdac/SKILL.md) and
+Edit [the GDAC skill](../skills/gdac/SKILL.md),
+[optional host instructions](../skills/host-policy.md) and
 [the tldr page](../tldr/pages/linux/gdac.md) in place. The documentation
 build serves those exact files and the root [license](../LICENSE) under
 `/gdac/downloads/`. The quick reference reads the same tldr examples.

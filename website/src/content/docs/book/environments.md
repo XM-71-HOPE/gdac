@@ -7,7 +7,7 @@ Suppose two jobs use the same Python environment. Halfway through
 the first one, a script installs another library. Will the second
 job see it? What if you pause the first job and resume it tomorrow?
 
-With GDAC's `venv` runtime, **the second job won't see the change.
+With the default writable `venv`, **the second job won't see the change.
 The resumed job will.**
 
 The jobs share a *definition*, the instructions for building the
@@ -36,6 +36,13 @@ The **runtime** determines which programs it finds there.
 
 Docker support is experimental. See [the container requirements](#what-about-containers)
 before choosing an image.
+
+For a program that needs graphics, check the actual backend in a small
+job first. An allocation alone doesn't establish that your program can
+create a graphics context. A native or venv session doesn't inherit
+your desktop display, its sockets or the environment of your terminal.
+Use a node label to select a setup you have tested. Check one real frame
+before starting a full data collection run.
 
 A native job can fail with `python: not found` even if the command
 works in your terminal. Your interactive shell might have activated
@@ -93,7 +100,7 @@ Use the ID from the receipt. A short job can close before you
 get back to the prompt.
 
 An install in your `start` command happens at a different time.
-By then you've been assigned a GPU, and an installation error that
+By then you've been assigned resources, and an installation error that
 causes the command to exit unsuccessfully counts as a failed run.
 If the install succeeds, its changes to the venv stay with the job.
 To make a dependency available to every new job, declare it in
@@ -141,7 +148,9 @@ at the top**, before the first TOML table.
 environment = "envs/train@1.0.0"
 ```
 
-Use one exact version. The package travels under the reserved alias
+Use an exact version when the runs need the same environment. Development
+builds also allow [input constraints](/gdac/reference/job-file/#prereleases-and-patterns-development)
+such as `envs/train@1.*.*`. The package travels under the reserved alias
 `gdac-environment`. A transfer carries the definition and any files
 you put in it. The destination still needs the tools and access
 to the dependencies to prepare its own instance.
@@ -192,6 +201,40 @@ library that the trainer installed. If the instance is missing when
 GDAC tries to resume the job, the resume fails. Inspect the job and
 its saved outputs before submitting a replacement.
 
+## Six runs of the same program
+
+On a **development build**, suppose you submit six training jobs, one
+per seed. Each needs the whole card. Should the node start six installs?
+
+The node first asks which jobs it could dispatch if their environments
+were ready. With one free GPU and equal priorities, that's the first
+job. By default it builds one environment at a time and can prepare one
+more job ahead. When the first job starts, the second still occupies
+that extra place. Checking the queue again doesn't admit a third.
+
+| Node setting | Default | What it limits |
+| --- | --- | --- |
+| `max-parallel-preparations` | 1 | Preparations in progress, including input verification. Must be positive. |
+| `preparation-lookahead` | 1 | Extra waiting jobs already preparing or ready. Zero disables advance preparation. |
+
+Preparation needs compatible hardware, satisfied dependencies and local
+inputs. It reserves no capacity. Two eligible machines can still prepare
+the same job. Lowering a limit leaves existing work in place. Once ready,
+the job competes in the [usual placement order](/gdac/book/resources-and-placement/#placement-order).
+
+If all six runs can use a read-only venv, put `writable = false` in
+`[environment]`. GDAC can then share immutable contents on that node.
+Matching the environment name alone isn't enough. The runtime checks
+the interpreter, uv, the environment definition and input digests.
+Even a change to the dataset can prevent reuse. Jobs still have
+separate directories and can run concurrently. Leave the default
+writable venv in place if `start` installs anything into it.
+
+To select Python 3.12, set `python = "3.12"` in `[environment.config]`
+for an inline venv or in `[config]` in the environment package. The
+node must provide `/usr/bin/python3.12`. GDAC won't fetch an interpreter
+to satisfy that setting.
+
 ## What survives a pause?
 
 Suppose the interrupt command writes `tmp/stop` and the trainer
@@ -211,6 +254,16 @@ The shell also has `GDAC_INPUTS`, `GDAC_TMP` and `GDAC_OUTPUTS`
 for use after a change of directory. Each command gets its own
 shell. Use files to pass information from one command to another.
 
+A native or venv job sees `/job/tmp` as its home directory. A program
+that usually reads a profile from your home directory will look in an
+empty directory on its first run. Include the profile in a package and
+pass its path under `inputs/` to the program.
+
+A fresh directory on resume tells you which files the program can see.
+The old directory can still occupy space on disk. On development builds,
+`gdac --json node storage NODE` counts session files under
+`breakdown_bytes.other`. Environment cleanup leaves these files alone.
+
 GDAC creates the output directory on the execution node. After the
 job closes and releases its resources, use the full ID and a new
 local directory to retrieve the files.
@@ -229,3 +282,11 @@ For example, if the job started on `server`, the unused instance on
 `desk` may now be eligible. The instance needed by a paused job
 stays protected. Adding `--apply` removes eligible instances and
 leaves job outputs, package replicas and shared caches in place.
+
+On development builds automatic cleanup defaults to **seven days from
+the first confirmation that cleanup is safe**. An old instance first
+assessed today gets its full retention period. An unused instance that
+has definitively been replaced can be reclaimed sooner once outstanding
+operations and permissions are settled. A shared base stays until its
+last reference is gone. Use `gdac node gc desk --pin INSTANCE_ID` to
+protect an instance. See [cleanup settings](/gdac/reference/commands/#set-preparation-and-cleanup-limits).

@@ -1,7 +1,11 @@
 # GDAC Dispatches All Compute
 
-GDAC schedules GPU jobs on Linux. You can use it on a single workstation
-or share a queue across a few machines.
+GDAC schedules jobs on Linux GPU hosts. You can use it on a single
+workstation or share a queue across a few machines.
+
+Already connected to a GDAC network? Run [`gdac tui`](OPERATIONS.md#interactive-dashboard)
+to follow jobs in your terminal, or `gdac tui --overview` to watch GPU
+and memory usage.
 
 Suppose you're training on a 16 GiB card and want to generate some images.
 Your trainer needs 12 GiB. The image job needs 8 GiB. If the trainer knows
@@ -52,10 +56,12 @@ Jobs without that pair can run to completion.
 | --- | --- |
 | Understand why GDAC exists | [What Is GDAC?](website/src/content/docs/book/what-is-gdac.md) |
 | Find the right command | `gdac help`, `gdac help submit` or the [tldr page](tldr/pages/linux/gdac.md) |
-| See the queue from an SSH terminal | [Interactive dashboard](OPERATIONS.md#interactive-dashboard) |
+| Follow a job over SSH | [`gdac tui` and keyboard controls](OPERATIONS.md#interactive-dashboard) |
 | Find out why a job is waiting | [Diagnose a queued job](OPERATIONS.md#diagnose-a-queued-job) |
+| Use a dataset without copying it | [Check package roots and register a directory](OPERATIONS.md#register-a-dataset-where-it-already-lives) |
 | Add a machine | [Roles, access and enrollment](OPERATIONS.md#deploy-multiple-nodes) |
 | Automate a workflow | [Scripts](website/src/content/docs/automation/scripts.md) and the [GDAC skill](skills/gdac/SKILL.md) |
+| Route an agent's compute through GDAC | [Install the skill](website/src/content/docs/guides/install-agent-skill.mdx) and [try a job](website/src/content/docs/automation/agents.md) |
 | Work on GDAC | [Contributing](CONTRIBUTING.md), [design notes](docs/design/README.md) and [validation](DEVELOPMENT.md) |
 
 ## Alpha releases
@@ -69,9 +75,20 @@ The [installation guide](website/src/content/docs/installation.md)
 covers both alpha releases. `v0.1.0-alpha.2` adds [package storage on
 an Entry](OPERATIONS.md#manage-packages-on-a-worker-or-entry).
 
+The development build can [run CPU preprocessing and publish its
+outputs](website/src/content/docs/book/from-preprocessing-to-training.mdx).
+It also adds [package roots](OPERATIONS.md#register-a-dataset-where-it-already-lives),
+[prerelease versions](OPERATIONS.md#choose-a-package-version) and
+[per-node storage limits](OPERATIONS.md#check-and-limit-storage).
+Both alpha releases predate these additions.
+
+Run the same GDAC release on every node. Follow the
+[network upgrade procedure](OPERATIONS.md#upgrade-a-network) when changing
+versions. Rolling upgrades are unsupported.
+
 Our tests include local networks and simulated GPU capacity. Real multi-GPU
-training, rented hosts, a live Docker engine and rolling upgrades still
-need validation. See [Transparency](website/src/content/docs/transparency.md)
+training, rented hosts and a live Docker engine still need validation.
+See [Transparency](website/src/content/docs/transparency.md)
 for how we use AI and what the examples establish.
 
 ## Acknowledgments

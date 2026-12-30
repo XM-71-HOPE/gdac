@@ -5,9 +5,11 @@ prev: false
 next: false
 ---
 
-A job file is a TOML document. You need a name, a host RAM budget,
-a VRAM budget **per GPU** and a start command. A local template uses
-the same format.
+A job file is a TOML document. Give it a name, a host RAM budget and
+a start command. For GPU work add a VRAM budget **per GPU**. A local
+template uses the same format. Alpha 1 and Alpha 2 require a GPU request.
+Sections marked **development** require an
+[updated network](/gdac/installation/#upgrade-a-network).
 
 ```toml
 name = "where"
@@ -44,7 +46,7 @@ fields are errors.
 | `auto_transfer` | `false` | Allow GDAC to copy missing packages when the source, destination and scheduling rules permit it. |
 | `require` | `[]` | Events other jobs must have reached. |
 | `when` | `[]` | States other jobs must be in at first launch. |
-| `environment` | Native | Exact environment package reference or an inline definition. |
+| `environment` | Native | Environment package reference or an inline definition. |
 
 Names must be nonempty. GDAC rejects leading or trailing whitespace,
 a leading `@` or `#`, colons, control characters and names that match
@@ -90,6 +92,19 @@ of bytes or strings with `B`, `KiB`, `MiB`, `GiB` or `TiB`. For example,
 | `[requires]` | `ram` | Required. Total host RAM for the job. |
 | `[requires.node]` | `id` | Exact node ID. Omit to allow any node. |
 | `[requires.node]` | `labels` | Array of labels the node must have. Defaults to `[]`. |
+
+### CPU-only jobs (development)
+
+Omit `[requires.gpu]` entirely. An empty table, a count of zero, GPU
+preferences, GPU exclusivity or an environment that requires a GPU
+would invalidate this request. To reserve the whole host, set
+`exclusive = "node"` under `[requires]`. For GPU jobs, specify the
+exclusivity in one place. Conflicting settings are invalid.
+
+A Compute or Worker with GPUs accepts one CPU-only job by default.
+The [CPU-only limit](/gdac/reference/commands/#set-preparation-and-cleanup-limits)
+counts jobs. Linux schedules individual threads. The same RAM, sharing,
+queue and preemption rules apply. See the [preprocessing example](/gdac/book/from-preprocessing-to-training/).
 
 ### [requires.gpu]
 
@@ -140,6 +155,41 @@ Each node prefers its highest available matching local version.
 Once the job starts, later attempts use the same input manifests.
 See [Packages and Replicas](/gdac/book/packages-and-replicas/).
 
+### Prereleases and patterns (development)
+
+Specify a full three-part base version. An optional hyphen introduces
+dot-separated identifiers of ASCII letters, digits and hyphens. Numeric
+identifiers have no leading zeros. Build metadata (`+build`) is invalid.
+For a given base the release sorts above every prerelease. Compare
+identifiers left to right, numeric pairs as numbers, other pairs in ASCII
+order, and numbers below text. A shorter identical prefix sorts first.
+
+| Input constraint | What it selects |
+| --- | --- |
+| `1.3.0-alpha.2` | Exactly this prerelease. |
+| `1.*.*` or `>=1.0.0, <2.0.0` | Releases with major version 1. |
+| `1.*.0-alpha.*` | Exactly two prerelease fields, starting with `alpha`. The patch must be zero. |
+| `>=1.1.0-alpha.2, <2.0.0` | Releases in range and matching prereleases of `1.1.0`. Skips `1.2.0-alpha.1`. |
+
+Each `*` matches one whole field. Use a pattern on its own. Comparisons
+take concrete versions. A comparison mentioning a prerelease admits
+prereleases only for its own base, subject to every comparison in the
+range. `1.x.0` is invalid. In `1.3.0-alpha.x` the `x` is literal.
+Registration and publication always take an exact version.
+
+## Publish outputs (development)
+
+Under `[publish]`, quote each key, for example
+`"demo/tokens@1.0.0" = "tokens"`. The value selects a subdirectory
+relative to `outputs/`. Omit the `outputs/` prefix. Absolute paths, dot
+components, symlinks and duplicate targets are invalid. A job cannot
+require the exact version it promises to produce.
+
+Submission reserves all targets together. The producer must succeed
+and release its resources. Check `publications` in `gdac --json job ID`
+for the [separate outcome of each target](/gdac/book/from-preprocessing-to-training/#what-if-publication-fails).
+A successful job alone doesn't guarantee the files are available.
+
 ## Environment
 
 Choose one of the following forms. The `package` and `runtime`
@@ -149,7 +199,7 @@ fields belong in `[environment]`. Put runtime settings under
 | Form | Settings |
 | --- | --- |
 | Native | Omit `environment` or set `runtime = "native"`. Takes no runtime settings. |
-| Environment package | Set `package = "envs/train@1.0.0"`. Use an exact version and omit `runtime` and its settings. The top-level shorthand is `environment = "envs/train@1.0.0"`. |
+| Environment package | Set `package = "envs/train@1.0.0"`. Omit `runtime` and its settings. Both alphas require an exact version. Development also accepts input constraints, for example `"envs/train@1.*.*"`. The top-level shorthand is `environment = "envs/train@1.0.0"`. |
 | Python | Set `runtime = "venv"`. The only supported `manager` is `"uv"`, the default. Choose a project, list dependencies or omit both. |
 | Docker (experimental) | Set `runtime = "docker"`. Supply only `image`, a nonempty image reference that doesn't begin with `-`. |
 
@@ -158,6 +208,17 @@ For `venv`, `project = "code"` selects the declared input alias
 installs those packages. Each entry must be nonblank and may not
 start with `-`. Runtime preparation can download dependencies or
 images even when `auto_transfer` is off. See [Environments](/gdac/book/environments/).
+
+**Development** adds two independent venv settings. Set `python = "3.12"`
+under `[environment.config]` for an inline venv, or under `[config]` in
+the environment package's `gdac.toml`. Specify a Python 3 minor version.
+GDAC uses `/usr/bin/python3.12` on the node. Omitting it selects
+`/usr/bin/python3`. A missing interpreter can fail preparation after
+a successful check.
+
+Set `writable = false` under `[environment]` to permit read-only reuse
+for a venv, including a packaged venv. The default is private and writable.
+See [sharing a venv](/gdac/book/environments/#six-runs-of-the-same-program).
 
 ## Commands
 
@@ -176,8 +237,10 @@ for a script that needs it, for example `start = "bash inputs/code/run.sh"`.
 
 Supply `interrupt` and `resume` together or omit both. A successful
 pause or preemption requires a successful interrupt and a clean exit
-of the main command. See [Job Lifecycle](/gdac/book/job-lifecycle/)
-for cancellation and failure handling.
+of the main command. GDAC sets no execution timeout on `interrupt`.
+Wait for the trainer to confirm a recoverable checkpoint before
+returning success on pause or preemption. See [Job Lifecycle](/gdac/book/job-lifecycle/#how-long-can-a-checkpoint-take)
+to check which command is still running.
 
 ### Paths and variables
 
@@ -246,6 +309,7 @@ files and local templates. They affect just that invocation.
 | `--name NAME` | Supply or replace `name`. |
 | `--description TEXT` | Replace the description. Use `--description ""` to clear it. |
 | `--require JOB[:EVENT]`, `--when JOB:running` | Append conditions to the corresponding arrays. Repeat to add more. |
+| `--publish NAME@VERSION=SUBDIR` | Development only. Append a publication target. Repeat for distinct targets. |
 | `--auto-transfer` | Enable automatic package transfers. A check only looks up possible sources. |
 | `--exclusive`, `--exclusive-node` | Override `exclusive` with `"gpu"` or `"node"`. Choose at most one. |
 

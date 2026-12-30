@@ -73,6 +73,13 @@ An `unknown` result doesn't prevent exit 0 if a different node fits.
 | `blocked` | `node_id`, `node_label`, `ram`, `vram`, `no_gpu`, `gpu_match`, `gpu_set`, `hardware`, `missing_inputs` |
 | `unknown` | `resource_unavailable`, `gpu_unverified` |
 
+Development builds can also report `cpu_disabled` when a node accepts
+no CPU-only jobs. A `missing_inputs` result can include a matching
+reservation in `nodes[ID].inputs[ALIAS].expected_from`, keyed by the full `NAME@VERSION`.
+That job may still be producing the data. Check
+[each publication](/gdac/book/from-preprocessing-to-training/#what-if-publication-fails)
+before treating its results as available.
+
 After hardware matches, read `nodes[ID].inputs[ALIAS]` for each
 declared package. The environment alias is `gdac-environment`.
 A resolved input has a version and source. Possible codes are
@@ -129,11 +136,12 @@ the same request ID is a conflict. A different request ID can create
 another job. A template edited between calls can change the payload.
 
 Explicit request IDs apply to submission, job edits and controls,
-and node policy changes. Package operations, membership changes
+node policy changes and, in development builds, `job publish`,
+`job retry-publish` and `job abandon-publish`. Package operations, membership changes
 and read-only commands reject them. For those operations, inspect
 the relevant state before deciding what to do about a lost reply.
 
-## Publish a package from a Worker or Entry
+## Register a package on a Worker or Entry
 
 A script importing a new version from a remote Worker needs the
 expected **manifest digest**. The same rule applies to an Entry

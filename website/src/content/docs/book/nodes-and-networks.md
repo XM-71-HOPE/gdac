@@ -44,6 +44,10 @@ to the workstation or keep a copy you send to it. Neither use
 gives it a vote or a job. Its administrators can read the files
 you put there.
 
+On a development build, you can [check storage](/gdac/reference/commands/#check-node-storage)
+and set a limit for any of the four roles. Setting a limit on an Entry
+leaves its execution and voting rights unchanged.
+
 ### What changes when you add a voter?
 
 The voters elect a leader and require a **majority** to approve new

@@ -6,7 +6,7 @@ import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const root = resolve(process.env.GDAC_TEST_ROOT || fileURLToPath(new URL('../../', import.meta.url)));
-const cli = resolve(root, 'bin/gdac');
+export const cli = resolve(root, 'bin/gdac');
 
 // Copying a local template validates its job spec without opening a client
 // connection, resolving dependencies or executing any command in the file.

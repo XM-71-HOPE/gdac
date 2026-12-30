@@ -142,6 +142,11 @@ in the resume command. If the server closes **before** the initial
 launch gets approval, the condition can never become true for
 that ID.
 
+If one job produces another's input, see
+[From Preprocessing to Training](/gdac/book/from-preprocessing-to-training/).
+On development builds you can declare the output as a package and
+queue both jobs before the files exist.
+
 ## Can you interrupt the job you need?
 
 Suppose inference uses 4 GiB of a 16 GiB GPU. A higher-priority

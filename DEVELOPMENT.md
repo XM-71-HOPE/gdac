@@ -13,9 +13,250 @@ the release criteria. This page records what has actually been tested.
 | Package transfer, cleanup and isolated environments | T07 staging, T22 and T30 automatic transfers, T61 repair and T68 retention checks tested. Two-daemon TLS transfer, job input read, deduplication and protected cleanup exercised with a small local package. |
 | Terminal client and operations guide | English CLI and TUI, interactive selection, submission and controls. A separate pseudo-terminal smoke test reached a live daemon, switched views and verified terminal restoration on exit. |
 
+## Documentation and skill compatibility (T80–T88)
+
+The [website test instructions](website/README.md#test-the-exercises)
+cover three builds. We extracted sources from both local alpha tags and
+built both programs for each tag. We also built the working tree. Each
+passed 25 offline tests, including command tables, job parsing, skill
+examples and the differences in CPU-only, Python and version syntax.
+The site built 30 pages with valid internal links. The skill, host policy,
+tldr page and license downloads matched their sources. The standalone
+skill passed its format check. An independent agent drafted a CPU-only
+producer with a read-only Python 3.12 venv and validated it locally on
+development. It identified the incompatible Alpha 2 parser without a
+network connection. This doesn't test automatic discovery in every agent.
+
+On isolated loopback networks each alpha passed four common exercises.
+The two development-only tests skipped on both alphas. Development
+passed all six. The new [workload tests](website/tests/workloads.mjs)
+hold the CPU-only limit at zero to observe a reservation, replay one
+request ID, then allow the producer to run. They check publication,
+consumer output, both exports, root registration, a rejected import,
+unchanged link usage and release versus prerelease selection. Shell
+commands ran with virtual GPU capacity. Fixtures were tiny local files.
+
+A separate private upgrade rehearsal started the previously installed
+client and daemon on loopback, ran the greeting job, stopped the daemon
+and used the development pair with the same directory. Querying roots
+too early returned an unconfirmed-node error. Waiting for an online,
+ready report after restart preserved the membership, the one original
+attempt and its exported greeting. Storage, root inspection and a
+CPU-only preflight succeeded. No live project files entered this test.
+
+### Live single-node upgrade
+
+We stopped an idle single-Compute network after checking that its queue
+and catalog were empty. We backed up the previous programs and stopped
+node state privately, then installed the tested pair. A fresh build
+matched both binaries. The running daemon matched the installed file.
+The membership report was unchanged after restart. On the existing
+physical workstation, the node reported online and ready. Querying
+package roots and storage and checking the CPU and GPU job examples
+succeeded. Those checks alone launched no workload. We left the storage
+limit at its default. No other network or host was upgraded.
+
+### Four projects on one physical GPU (development)
+
+After checking the installed programs and the documentation, we submitted
+nine jobs to the same node with an RTX 5060 Ti. Seven succeeded, including
+two corrected submissions. The two original failures remain in the job
+history. All ten attempts, including one resume, reported release. Both
+test API listeners closed. No other host, transfer or fleet failover was
+involved.
+
+| Workload | Observed result | Boundary |
+| --- | --- | --- |
+| CPU preprocessing and tiny training | A pause after batch three resumed at batch four. The final checkpoint matched an uninterrupted run byte for byte. Both jobs used the same read-only venv file inode. Three training steps used CUDA attention with a CPU reference. | Synthetic input, 896 parameters. The real corpus, full PyTorch environment and long training runs remain untested. |
+| Vision | CPU decoding reproduced all 113,400 reference values. A separate ONNX inference ran. A headless Unity player returned four valid 640 × 320 views through OpenGL 4.5 without desktop credentials. | One camera setup and one inference sample. No claim about other graphics backends. |
+| Image service | The first code package omitted a Python module. A corrected package ran a CUDA VAE encode and decode through the loopback API and exported a 128 × 96 PNG. | No diffusion sampling or custom nodes. |
+| Text service | The first launch could not find a model profile. Passing the package path explicitly produced a successful chat completion on loopback. | One short request with a 4K context setting. No load test. |
+
+All 15 local replicas were healthy links. The 27 input bindings
+across the ten attempts matched their registered version digests.
+Their package manifests covered 45,039,449,895 bytes in total. The storage report showed zero managed package
+and staging bytes. It still counted about 215 MiB in the work tree,
+mostly session scratch files from the two services. The inbox and
+external files are outside this measure. The limit tests used
+isolated fixtures. We left the live limit unset.
+
+The two corrected jobs illustrate the boundary of `check --details`.
+A match cannot establish that the requested interpreter exists or that
+an application can find all its modules and profiles. Both failures
+were resolved in the project inputs or command. No runtime workaround
+was needed.
+
+## Package version parser before wildcard support (T87 baseline)
+
+An offline check copied variants of `examples/books.toml` with the local
+`gdac template copy` command in fresh temporary directories. The CLI
+accepted `1.1.0` and `>=1.0.0, <2.0.0`. It rejected `1.1.0-alpha.2`,
+`1.*.0-alpha.*`, `1.1.0-alpha.x` and `1.x.0` as invalid version
+constraints. This was the baseline before the [development matching rules](docs/design/FILES_AND_ENVIRONMENT.md#预发布版本和通配符). No network or job execution was involved.
+
+## Waiting for an interrupt (T86 baseline)
+
+We simulated eight minutes of checkpointing in the control state
+machine on Alpha 2 and the development tree before the
+[independent dispatch change](docs/design/SCHEDULER.md#交接期间的独立派发).
+The node allowed concurrency and had a 16 GiB card and a 4 GiB card.
+While training held the large card, a manual pause allowed a new job
+onto the small card. Automatic preemption kept that job waiting with
+`handoff in progress` until release. This reproduces the limitation
+that T86 addresses.
+
+In both cases the interrupt was still running after eight simulated
+minutes. After it succeeded, the job showed `running` until the main
+command exited. The attempt still needed separate release verification.
+We used a temporary Go test overlay, a simulated clock and synthetic
+executor reports. No trainer or physical GPU was involved.
+
+We also checked 12 offline `gdac plan` snapshots per build for T86a.
+On a 64 GiB host, we swapped the 24 and 48 GiB RAM requests of training
+and image generation, then tried a 16 or 32 GiB inference job during
+training, after the handoff and after recovery. The waiting graph
+preserved the larger commitment. These snapshots test capacity in
+each state separately. They do not exercise dispatch during a live
+handoff or the failover cases in T86b.
+
+The 29-page documentation build, internal links and download checks
+passed. All 23 offline documentation tests passed with each of the
+Alpha 1, Alpha 2 and development CLI builds.
+
+## Package Roots walkthrough (T84–T84b)
+
+We tested the [operator commands](OPERATIONS.md#check-a-target-node) on
+a development build with temporary node directories, loopback connections,
+virtual GPUs and small sample files. The local text report listed the
+inbox. JSON queries through a voter returned the target Entry's and
+Worker's own directories. Viewer queries failed without disclosing the
+paths. Offline targets returned an error. After removing all roots on
+the local node, a restart preserved the successful empty result.
+
+With both a parent and child root, removing the parent reported only
+the one link that would lose access. Forced removal blocked export of
+that link and left the source intact. The child link and an imported
+copy still exported the expected bytes. Reauthorizing and verifying
+restored the first export.
+
+A separate single-node run initialized Alpha 2, registered an external
+directory, stopped the daemon and started the development build on the
+same state. The inbox and the legacy root appeared in the JSON report.
+The old package passed verification and exported the original bytes.
+Attempts to approve a symlink, the deployment's parent and a private
+node directory failed. This tested a stopped, single-node upgrade with
+one linked package. Mixed versions are unsupported.
+
+The [command reference](website/src/content/docs/reference/commands.md#development-builds)
+separates the two tagged releases from the development commands.
+The 29-page build, internal link validation and download comparisons
+passed. All 23 offline documentation tests passed separately against
+builds from Alpha 1, Alpha 2 and the development tree with Package Roots.
+The comparison includes nested job actions and checks the three roots
+verbs against the development CLI's help.
+
+## Approved dataset directories before the roots CLI
+
+The [registration walkthrough](OPERATIONS.md#register-a-dataset-where-it-already-lives)
+was checked with a temporary loopback node, a virtual GPU and a one-file
+dataset. The development CLI rejected the external directory by default.
+After a restart with that exact directory in `link_roots`, `package link`
+and `package verify` succeeded. A sibling with a similar name remained
+outside the allowed roots. The path was absent from `--json node inspect`.
+After removing the root and restarting, `package export` failed with
+`invalid replica path` and the original file was intact.
+
+## Preprocessing and job outputs (T80–T83)
+
+The [workload design](docs/design/WORKLOADS.md) and
+[operator walkthrough](OPERATIONS.md#from-preprocessing-to-training)
+describe the development build. These features are outside Alpha 1 and 2.
+
+- **T80.** Domain and editor tests cover omission of the GPU table,
+  explicit empty requests, zero count and exclusivity. Scheduler tests
+  cover CPU slots in the waiting graph, RAM, strict queues, preemption
+  and recovery. A disabled node neither prepares nor starts auto-transfer
+  for a CPU-only request.
+- **T81.** A six-job simulation checks the candidate set on one and two
+  cards, an occupied spare, zero lookahead and missing prerequisites.
+  A separate loopback run queued six jobs requesting one whole virtual
+  GPU each. An imported environment package selected system Python 3.15.
+  While the first job ran, twelve consecutive samples showed two
+  prepared instances including the running job. After all six finished,
+  each had a separate output directory and instance reference. All six
+  reported the same Python prefix and linked to the same ready marker.
+  That run used an empty venv.
+
+  A second loopback run installed a local wheel with an 8 MiB test file.
+  Twelve jobs imported the module and checked the file size. The six
+  writable jobs had six separate installed copies (48 MiB). The six
+  read-only jobs shared one (8 MiB). Counts are by inode under the
+  reported Python prefixes on tmpfs. These are logical bytes for one
+  installed file, excluding the source wheel, uv cache and other venv
+  files. Physical disk use with PyTorch remains unmeasured.
+
+  In a concurrent runtime test, Bubblewrap denied a write to the shared
+  venv and the second job ran after the first reference was removed.
+  The default writable venv still persists across attempts.
+- **T82.** Synthetic timestamps exercise the full seven-day boundary.
+  A separate temporary deployment used six daemon starts to check
+  disabled collection, first eligibility, persistence across restart,
+  pinning and expiry with retention shortened to one second. After
+  collection, job and package exports returned the same original data.
+  Compute and Worker tests cover manual collection and pinning.
+- **T83.** Two concurrent submissions competed for one package version.
+  Only one succeeded. The other left its second target free. A Worker
+  with no client write access published one directory and failed on a
+  missing sibling. A waiting job on Compute obtained the first package
+  by auto-transfer and printed the expected contents. Retry, abandonment,
+  manual publication, selective export, verification and unlink were
+  exercised. An Entry received a copy and served a verified export.
+  Control and daemon tests reject wrong producers, paths, attempts,
+  operations, invalid manifests and stale results after a new reservation.
+  The two [example jobs](OPERATIONS.md#from-preprocessing-to-training)
+  passed in submission order with the consumer first. Its initial check
+  exited 1. After publication its log contained `3` and an export matched
+  the source bytes. The test waits for the first resource sample because
+  checking earlier can return an inconclusive result with exit code 2.
+
+`go test ./...`, `go test -race ./...` and `go vet ./...` passed.
+A static build in a temporary directory also passed the offline
+`integration/terminal.py` checks with a real pseudo-terminal. A focused
+race run instrumented the daemons for all four workload integration tests,
+including the example jobs.
+
+The integration tests use loopback TLS, isolated directories, real shell
+commands and virtual GPU budgets. They require Linux namespaces and
+Bubblewrap. The venv checks use uv offline. No real training, GPU, Docker
+engine, WAN transfer or large model installation was tested in this pass.
+
+```sh
+UV_OFFLINE=1 UV_PYTHON_DOWNLOADS=never go test -count=1 -run 'T8[0-3]' ./...
+GDAC_RACE_DAEMONS=1 UV_OFFLINE=1 UV_PYTHON_DOWNLOADS=never go test -race -count=1 -run 'T8[0-3]' ./integration
+```
+
+## Waiting for a package before its first import (T14, T83 baseline)
+
+A temporary integration test ran the CLI and daemon from
+`v0.1.0-alpha.1`, `v0.1.0-alpha.2` and the working tree with the T80
+changes. Each run used a fresh one-node loopback network, a virtual GPU
+and a shell command that read a test file.
+
+- With no `datasets/tokens@1.0.0`, `check --details` exited 1 and reported
+  `missing_local`. Adding `--auto-transfer` gave `no_source` and exit 1.
+  A malformed package name and the proposed `[publish]` table each
+  produced exit 2 on check. Submission rejected both as `invalid_spec`.
+- A valid request for the absent version entered the queue with zero
+  attempts. Importing only `1.1.0` left it waiting. After importing
+  `1.0.0`, a fresh check under a separate job name exited 0. The
+  original job read the expected bytes and succeeded without resubmission.
+
+This baseline covered late registration by import. The development build
+now reports reserved producers and supports publication as described above.
+
 ## Entry package storage
 
-`v0.1.0-alpha.2` (`26df1f4`) adds [package storage on an Entry](OPERATIONS.md#manage-packages-on-a-worker-or-entry).
+`v0.1.0-alpha.2` (`1e646e3`) adds [package storage on an Entry](OPERATIONS.md#manage-packages-on-a-worker-or-entry).
 The implementation tests used isolated loopback networks, temporary
 directories and virtual GPU budgets.
 
@@ -30,7 +271,7 @@ directories and virtual GPU budgets.
   The Entry's local client had `none` access. Automatic cleanup retained
   the voter's last trusted copy. A separate transfer went directly from
   the Entry to a Worker. The Entry's storage view contained no jobs.
-- A loopback upgrade from `c6cf9ac` kept the node directories and
+- A loopback upgrade from the Alpha 1 pilot kept the node directories and
   certificates. With the new voter the old Entry could relay requests
   but could not receive a copy. After upgrading the Entry and waiting
   for the old session to expire, the transferred bytes matched. A
@@ -412,6 +653,15 @@ visible UUID inside a native job with the allocated UUID. Repeat explicitly
 with `GDAC_TEST_NVIDIA=1 go test -count=1 -run TestNVIDIAProbe ./integration`.
 This probe queries the device and does not train on it.
 
+In a separate single-host deployment, the installed CLI and daemon used
+the default deployment root and a private network address. `gdac nodes`
+reported one ready compute node. `gdac node inspect` matched the physical
+RTX 5060 Ti and its 16,311 MiB of VRAM to the driver report.
+`gdac check examples/hello.toml --details` found a hardware match and
+flagged the files and native environment as unverified (T14). The job
+history stayed empty. This check covered neither GPU execution nor
+connectivity from another host.
+
 The runtime checkpoint test trains a tiny CPU regression model and resumes
 from init, evaluation and checkpoint boundaries. Final weights match a
 continuous run (T11). A separate CLI integration test interrupts real shell
@@ -672,7 +922,7 @@ concurrent allocations, selecting a stable minimum set of 16 victims.
 ## English documentation and runnable examples
 
 The [English site](website/README.md) covers `v0.1.0-alpha.1`
-(`c6cf9ac`) and `v0.1.0-alpha.2` (`26df1f4`). The first local pilot
+(`c5ff3fe`) and `v0.1.0-alpha.2` (`1e646e3`). The first local pilot
 tag was renamed from `v0.1.0` to `v0.1.0-alpha.1` at the same commit.
 The original Linux amd64 archive retains its filename and contents.
 Its checksum and extracted manifest passed. The [README](README.md),
@@ -682,7 +932,7 @@ integrated after both snapshots.
 After the [Entry storage change](#entry-package-storage), the Book,
 command reference and operator guide identify the newer build where
 required. The 22 offline documentation tests passed again with both
-`c6cf9ac` and `26df1f4`. The site build, link and download checks and
+original pilot builds. The site build, link and download checks and
 four-width browser review also passed. The integration tests above
 cover the transfer itself.
 
@@ -754,6 +1004,52 @@ cover the transfer itself.
   returned its greeting. Resending its request ID after closure
   returned the original job ID with only one job in history.
 
+## Dashboard in the first job tutorial
+
+The installed client and daemon were exercised on a temporary loopback
+network with one simulated 16 GiB GPU. After the real shell job finished,
+a 120-column pseudo-terminal opened `gdac tui`. Pressing `a` showed
+`hello`, and `l` showed the full ID from the receipt. Esc returned to
+Jobs and `q` restored the terminal. The client could still fetch the
+greeting. A separate `gdac tui --overview` session showed the simulated
+device and restored the terminal on exit.
+
+## Agent instructions and job submission
+
+The [standalone skill](skills/gdac/SKILL.md) and [host instructions](skills/host-policy.md)
+are separate downloads. The site build, internal link check, download
+comparison, skill frontmatter check and 23 offline documentation tests
+passed. The job file test parses the skill's TOML through the CLI.
+
+Both Bash copy examples in the [agent setup guide](website/src/content/docs/guides/install-agent-skill.mdx)
+were checked with a temporary home directory containing a space in its
+path. Both rejected an unrelated skill, copied the downloaded file
+unchanged and preserved local edits on a second run. Neither example
+wrote to an agent's persistent instructions.
+
+A separate trial used the installed CLI, a temporary loopback network
+and a simulated 16 GiB GPU. With both inputs missing, the submission
+example stopped at preflight and left the queue empty (T14). After
+importing two small fixtures, the same example ran a Python script in
+a private uv environment. Replaying the saved request after closure
+returned the same job ID and left one job in history (T01). The fetched
+file matched the input. This exercised the shell and Python workflow.
+Automatic skill selection across agent tools and GPU training remain
+untested in this trial.
+
+## Pre-publication history check
+
+After updating Git identity metadata, all 49 commits retained their
+original trees, messages, author and committer names, dates and parent
+order. Both annotated tags still select the same source trees. The four
+branch tips and both tags passed a restore check. A fresh mirror contained
+no occurrences of the previous email address in its Git objects.
+
+Existing binaries keep the revision embedded at build time. The
+[installation table](website/src/content/docs/installation.md#check-the-revision)
+maps the two pilot builds to their tags. The local build reporting
+`c7a20eb` used the same tree as `2bc550f`.
+
 ## Local validation record
 
 The enrollment and job-reference update was checked with temporary roots,
@@ -768,3 +1064,133 @@ are from the earlier baseline. No system service was installed.
 | `GDAC_RACE_DAEMONS=1 go test -race -count=1 ./...` | All packages passed with the child programs instrumented. This run used virtual GPUs. |
 | `python3 integration/terminal.py` | Imported environment, dry run, interactive submission, TTY restoration and fetched output passed with the static binaries. |
 | Package-level statement coverage | Scheduler 89.5%, control 81.4%. These figures exclude execution through separately built integration binaries. |
+
+## Backend regression checks for Package Roots (T84–T84b)
+
+In a disposable loopback network with virtual GPU budgets, the CLI queried
+the actual inbox and edited roots on a Compute, Worker, Entry and Voter.
+The Entry client was denied at none and Viewer access and succeeded as
+Operator. Overlapping roots, forced withdrawal, preservation of a managed
+import, explicit empty roots, a stopped Worker and verification after
+reauthorization were exercised. Unit tests cover legacy roots, malformed
+ACLs, directory boundaries and invalidation of both pending and completed
+remote receipts. Local edits use a node directory lock. Withdrawal needs
+a voter transaction before the local ACL replacement. If persistence or
+the response fails, check both the local roots and replica status before
+retrying. Open descriptors and existing mounts are not recalled.
+
+## Backend regression checks for workloads (T80–T83 and T85)
+
+- Scheduler and control tests covered two CPU slots under strict queuing,
+  vendor-incompatible preparation candidates, old exclusive-flag submission
+  receipts, and exact input and environment self-dependencies.
+- A read-only venv build publishes a private reference atomically. Startup
+  recovery was tested with a held builder lock, staging references,
+  unreferenced builds and retained references. Real local uv and Bubblewrap
+  passed the private and concurrent read-only environment tests.
+- An isolated Worker returned 2,700 simulated unused instance deletions and
+  preserved one pinned instance. Eligibility is refreshed in batches of 64.
+  Remote receipts use pages of at most 192 rows. A unit test disabled
+  automatic GC after the first batch and checked that cleanup stopped.
+- The job export test read a nested directory even with an invalid symlink
+  outside that directory. Full export and export through the link failed.
+- T85 used byte counts at 128 MiB minus one, exactly 128 MiB and one byte
+  above, plus a small JSON manifest with escaped characters and a scaled
+  cutoff. No 128 MiB payload was materialized. Registration, publication
+  and transfer admission use the same canonical JSON check. Verification
+  of existing records retains the original digest rules.
+
+The focused instrumented daemon run passed Package Roots, Worker GC,
+subtree export, Worker publication and read-only retention. These tests
+used temporary roots and loopback only, with no live cluster or GPU.
+
+## Independent dispatch during interruption (T86, T86a, T86b)
+
+The control plane keeps the proposed allocation graph with each pending
+handoff. Scheduling checks the live and projected graphs on the same GPUs
+and charges each independent assignment to both. The projection is only a
+capacity constraint. Actual commands still need separate grants. The leader
+replans from current evidence after the stops settle. An older handoff
+without a persisted target waits conservatively. This change does not
+start a second preemption or relax automatic transfer eligibility.
+
+- A simulated eight-minute checkpoint covered manual pause and automatic
+  preemption, with small-card work arriving either in the original round
+  or during the wait. The CLI and TUI tests distinguished the interrupt
+  script, main exit and resource verification. No reliable start time for
+  each phase is stored, so the UI omits elapsed time.
+- With 64 GiB of RAM and 24/48 GiB demands in both orders, 16 GiB fit and
+  32 GiB waited. Tests cover cumulative admissions, measured and external
+  use, a receiver adding a GPU, strict ordering, exclusivity, CPU-only
+  slots, first-start conditions on another node and nested recovery.
+  A temporary independent check compared 3,888 combinations of a
+  three-job wait chain and three new requests with direct capacity sums.
+- Serializing and reloading the control state simulated leader replacement
+  with partially completed stops and an unknown outcome. Tests kept the
+  original command IDs, recovered after cancellation and retained independent
+  work. Other cases cover a failed stop, a failed environment recheck and
+  missing or incomplete projections.
+- A separate loopback test ran shell workloads on two virtual cards and
+  restarted the actual daemon while the interrupt script waited on a file.
+  Checking only final outcomes initially missed training resuming too soon
+  after restart. The receiver is now included in preparation rechecks even
+  at zero lookahead. The test observes the receiver running alongside the
+  independent job while training is still suspended, then verifies one
+  resume. It passed twice with race-instrumented child programs, alongside
+  the existing preemption and nested recovery tests. No physical GPU or
+  production node was used.
+
+## Combined backend verification for T80–T86b
+
+Full uncached `go test ./...` and `go test -race ./...` passed. The final
+race log recorded 257 passing top-level tests across 13 packages, including
+37 integration tests. Only the opt-in physical NVIDIA probe was skipped.
+The scheduler, control and CLI T86 cases also passed 20 repeated race runs.
+The full runs instrument Go tests. The separate targeted runs above set
+`GDAC_RACE_DAEMONS=1` to instrument the child executables too.
+
+A temporary filesystem quota and interrupted parallel test processes
+required isolated retries. The final race run completed on its own in
+a fresh directory under `/var/tmp`. `go vet ./...`, `git diff --check`
+and `git diff --cached --check` passed. Nothing was staged or deployed.
+
+## Backend verification for package selectors and managed storage (T87–T88a)
+
+- **T87 and T87a.** The CLI, local template reader, TUI inspector, preflight,
+  placement and publication tests cover exact prereleases and whole-field
+  patterns for data and environment inputs. An isolated CLI test registered
+  `1.2.0`, `1.3.0-alpha.2` and `1.3.0-alpha.10`. The stable pattern and
+  ordinary range selected `1.2.0`. A template with `1.*.0-alpha.*` ran with
+  `alpha.10`. After Pause, registering `alpha.11` and resuming preserved
+  both input digests and produced the original sample. Exact manual and
+  automatic publications passed. Registration and publication rejected
+  wildcard targets. Separate state tests reloaded the locks and refused
+  a replacement for a missing pinned input. Build metadata is unsupported.
+- **T88 and T88a.** Tiny files and synthetic byte counts tested the
+  190/200 GiB boundary, filesystem headroom, duplicate content, hard links,
+  shared bases, partial receives, concurrent writers and invalid reports.
+  On-demand scans count logical bytes in managed package and runtime trees.
+  A limited import or receive checks its net growth under the store lock.
+  There is no scan in the scheduling loop. Outputs, environments and caches
+  can still grow over budget.
+- Loopback tests used temporary directories, virtual GPU capacity, native
+  commands and real CLI and daemon processes. They covered all four roles,
+  Operator and Admin access, Viewer and unprivileged denial, policy replay,
+  conflicting request IDs, Worker restart, offline handling, and restoring
+  unlimited storage. A Worker rejected manual and automatic transfers.
+  Both failures appeared in the package inspection JSON. Raising the limit
+  and retrying the job allowed the transfer to finish. The output then
+  exceeded the limit and was published in place without double counting.
+- The focused unit cases passed five race runs. All three new integration
+  cases passed with child processes instrumented using
+  `GDAC_RACE_DAEMONS=1 go test -race -count=1 ./integration -run 'StorageLimit|Prerelease'`.
+  No physical GPU, production service or project data was used.
+- Full uncached normal and race runs each passed 272 top-level tests
+  across 13 tested packages, including 40 integration cases. Only the
+  opt-in physical NVIDIA probe skipped. One intermediate race run exposed
+  a test fixture that assumed election implied an available resource
+  sample. T87a now waits for readiness before checking selectors. It
+  passed five consecutive instrumented repetitions and the full race
+  rerun. Production readiness rules were unchanged.
+- `go vet ./...`, `git diff --check` and `git diff --cached --check` passed.
+  This backend pass did not stage, commit, deploy or contact project users.

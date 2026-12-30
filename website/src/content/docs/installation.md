@@ -59,19 +59,43 @@ gdac --version
 
 ## Check the revision
 
-`gdac --version` prints a Git revision. Compare its first seven
-characters with the table. Builds without Git metadata can report
+`gdac --version` prints the Git revision recorded when the binary was
+built. Compare its first seven characters with either column below.
+The original pilot binaries predate a Git metadata change. Each pair
+identifies the same source tree. Builds without Git metadata can report
 `devel`. A build from the tip of `main` can have a later revision.
 
-| Git tag | Revision | Entry role |
-| --- | --- | --- |
-| `v0.1.0-alpha.2` | `26df1f4` | Relay requests and store packages. |
-| `v0.1.0-alpha.1` | `c6cf9ac` | Relay requests. |
+| Git tag | Current revision | Pilot build | Entry role |
+| --- | --- | --- | --- |
+| `v0.1.0-alpha.2` | `1e646e3` | `26df1f4` | Relay requests and store packages. |
+| `v0.1.0-alpha.1` | `c5ff3fe` | `c6cf9ac` | Relay requests. |
+
+### Development builds
+
+Check `gdac help node` for `max-cpu-only-jobs`, `roots` and `storage`.
+Check `gdac help submit` for `--publish`. These additions are outside the
+two alpha releases. A `+modified` suffix means two builds at the same
+revision can differ. Run the same pair of binaries across the network.
+For the full list, see [development commands](/gdac/reference/commands/#development-builds).
+
+## Upgrade a network
 
 To [store packages on an Entry](/gdac/book/packages-and-replicas/#can-you-close-the-laptop),
-update the network to Alpha 2 or later, starting with the voting hosts.
-An older Entry can still relay requests during the upgrade. Allow a
-few seconds for the previous session to expire after restarting it.
+update the whole network to Alpha 2 or later. **Rolling upgrades are
+unsupported.** An older voting host can discard fields it doesn't
+recognize when it saves the queue.
+
+Schedule a maintenance window. Stop submissions and let critical work
+finish. Stop every old daemon before starting any new ones. Install the
+same release of both programs on each host. Keep an offline machine
+disconnected until you've updated it too.
+
+Start the updated voting hosts first, followed by Workers and Entries.
+Allow a few seconds for old sessions to expire. Wait for the node to
+show `online` and `ready` before querying roots or storage. A daemon
+can answer some requests before that first fresh report. Check `gdac nodes` and
+`gdac jobs -a` before submitting more work. The revision printed by
+`gdac --version` identifies only the local client.
 
 ## Try an offline plan
 
@@ -120,3 +144,6 @@ gdac --version
 Add that directory to your shell's startup configuration if needed. The
 examples stay in the source checkout. Installing the programs leaves the
 daemon stopped.
+
+If you run experiments through an AI agent, [install the GDAC skill](/gdac/guides/install-agent-skill/)
+for that agent. You can check the setup before starting a node.

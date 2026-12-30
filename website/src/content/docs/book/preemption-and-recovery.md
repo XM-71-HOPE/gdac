@@ -139,6 +139,12 @@ A a request of 24 GiB and B and C just 8 GiB each. The peak for host
 memory occurs when D runs. The peak for GPU memory still occurs when
 B and C run together.
 
+Development builds also apply this calculation to CPU-only slots.
+Give each CPU-only allocation weight 1 and each GPU allocation weight
+0. With one slot, two CPU-only jobs can take turns but can't run
+together. Interrupting a GPU job might free host RAM. Its weight in
+this particular calculation is already zero.
+
 ### Why this accounts for every order of return
 
 Hold the weights, device assignments and wait order fixed. Imagine
@@ -364,6 +370,21 @@ from a majority of voting members. It must also verify that the
 interrupt command succeeded, that the old attempt stopped and that
 its resources are available before handing them over. A checkpoint
 file appearing on disk alone establishes none of those facts.
+
+In Alpha 2, a [long checkpoint](/gdac/book/job-lifecycle/#how-long-can-a-checkpoint-take)
+can delay work on another GPU. During an automatic handoff GDAC
+holds new dispatches on that node, even for an idle card. Look for
+`handoff in progress` in the waiting job's report. A manual pause
+on its own leaves the other card available under the usual placement
+rules.
+
+On **development builds**, another card can take independent work
+during that checkpoint. Suppose a trainer needs 24 GiB of RAM, its
+replacement needs 48 GiB and the host has 64 GiB. A job on the other
+card that needs 16 GiB fits alongside either one. A job that needs
+32 GiB fits today but would block the replacement, so it waits.
+GDAC also checks the GPU sets, CPU-only slots, queue protections,
+sharing, exclusivity and recovery commitments before admitting work.
 
 Once the handoff succeeds, you can follow the original training
 job with `gdac job ID`. Its next attempt runs your resume command

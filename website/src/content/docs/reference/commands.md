@@ -20,6 +20,9 @@ gdac help package transfer
 You can also append `--help` to a command. In the dashboard, type
 `:help package transfer`. Use `gdac --version` to check the
 [client revision](/gdac/installation/#check-the-revision).
+If you built GDAC from a recent checkout, see the additional
+[development commands](#development-builds) for package roots, job
+outputs, node storage and environment settings.
 
 ## Start locally
 
@@ -28,7 +31,7 @@ You can also append `--help` to a command. In the dashboard, type
 | `gdac init` | Create a private network. For the [first job](/gdac/your-first-job/), use `--virtual 16GiB`. |
 | `gdac start` | Start the local daemon in the background. |
 | `gdac stop` | Stop the local daemon. Running jobs can continue. |
-| `gdac tui` | Open the interactive dashboard. |
+| `gdac tui` | Open the [terminal dashboard](/gdac/guides/dashboard/). Add `--overview` to start with GPU and memory usage. |
 | `gdac help` | List commands or look up a command path. |
 
 ## Find a job
@@ -144,7 +147,8 @@ for recovery and revocation.
 
 `REF` stands for a version such as `datasets/books@1.3.0`. For local
 file operations, use an absolute `PATH` under the target node's `inbox`
-or an approved link root. Workers support package storage in both
+or an approved link root on either alpha release. On a development build,
+[query the effective roots](#where-can-i-register-a-dataset) first. Workers support package storage in both
 alpha releases. Entries support it starting with `v0.1.0-alpha.2`.
 
 - `--via desk` chooses the API endpoint. For a voting target it must
@@ -175,7 +179,7 @@ alpha releases. Entries support it starting with `v0.1.0-alpha.2`.
 
 An Operator or Admin publishing a new version with `link` or `import`
 on a Worker or Entry must confirm the manifest or supply a trusted
-[`--expected-digest`](/gdac/automation/scripts/#publish-a-package-from-a-worker-or-entry).
+[`--expected-digest`](/gdac/automation/scripts/#register-a-package-on-a-worker-or-entry).
 Existing versions must match the catalog. Both roles support the same
 replica commands. Environment cleanup with `node gc` is available on
 voting hosts and Workers only.
@@ -235,3 +239,99 @@ The table omits the leading `gdac`.
 | `link`, `import`, `verify`, `unlink`, `transfer`, `prune`, `allow-auto` | Use the same verb after `package`. |
 | `pin REF true`, `pin REF false` | `package pin REF`, `package unpin REF` |
 | `template`, `templates`, `template remove NAME` | `template list`, `template list`, `template rm NAME` |
+
+## Development builds
+
+**Alpha 1 and Alpha 2 do not include these commands.** Check
+`gdac help node` and `gdac help job` on your machine. Before upgrading,
+plan a [maintenance window](/gdac/installation/#upgrade-a-network).
+
+### Where can I register a dataset?
+
+If the dataset already lives on `book`, find out which directories
+that machine allows before moving any files. Each approved directory
+is a **package root**. It covers the directory itself and its descendants.
+
+```sh
+gdac --json --via desk node roots list --node book
+```
+
+Use an Operator or Admin client that can reach both the voting host
+`desk` and the target `book`. Read `node` and the `path` and `source` of
+each entry in `roots`. A successful empty list means no directory is
+approved. An error leaves that question open.
+
+| Command | Purpose |
+| --- | --- |
+| `gdac node roots list --node NODE` | Query the target's current package roots. |
+
+To change access, work on the target host in a shell. Run
+`gdac node roots add /data/books` to approve an existing directory.
+You can then [register the dataset](#manage-packages). Adding the root
+alone leaves the catalog unchanged.
+
+`gdac node roots remove /data/books` takes effect immediately if no link
+would lose access. Otherwise it lists the affected links and stops.
+Use `--force` only to block new reads through those links while keeping
+their records and files. Restoring a root requires another
+`gdac package verify REF --node NODE` for each affected link.
+
+### Reuse a job's outputs
+
+| Command | Purpose |
+| --- | --- |
+| `gdac job export JOB NEW_DIR` | Copy outputs to the client. Add `--path SUBDIR` to select one directory. |
+| `gdac package export REF NEW_DIR` | Copy a package to the client. Also accepts `--path SUBDIR` and `--node NODE`. |
+| `gdac job publish JOB SUBDIR REF` | Register a directory under the successful job's `outputs/` in place. |
+| `gdac job retry-publish JOB REF` | Retry a failed publication without rerunning the job. |
+| `gdac job abandon-publish JOB REF` | Release a failed target's version reservation and keep its files. |
+
+For example, `gdac job export train ./metrics --path metrics` reads
+`outputs/metrics` without scanning sibling checkpoints. For a package,
+GDAC still checks the identity of the registered manifest. The destination
+must be new. `gdac fetch` remains available for whole job outputs.
+To publish automatically, add `--publish demo/tokens@1.0.0=tokens`
+to both `check` and `submit`. See [the producer and consumer](/gdac/book/from-preprocessing-to-training/).
+
+### Check node storage
+
+| Command | Purpose |
+| --- | --- |
+| `gdac node storage NODE` | Measure the node's usage and available space now. Requires Operator or Admin access. |
+| `gdac node storage-limit NODE 200GiB` | Set a soft limit on additional package data. Use `unlimited` to remove the limit. |
+
+Use `gdac --json node storage desk` to read a snapshot. For a Worker or
+Entry, send the request through a voting host, for example
+`gdac --json --via desk node storage book`. A failed query leaves usage
+unknown. The report includes no file paths.
+
+| JSON field | Meaning in bytes |
+| --- | --- |
+| `used_bytes`, `breakdown_bytes` | Logical file lengths and their breakdown. Hard links count once. |
+| `limit_bytes` | Configured limit. `null` means unlimited. |
+| `filesystem_available_bytes` | Available space on the package filesystem. |
+| `available_bytes` | The smaller of that space and the unused budget, floored at zero. |
+| `over_limit_bytes` | Usage above the limit, otherwise zero. |
+
+The limit defaults to unlimited. Supply a positive whole byte count or
+use binary units such as `GiB`. The node checks additional data when it
+imports or receives files. It can refuse a transfer after the request was
+accepted. Run `gdac --json package inspect NAME@VERSION` and check the
+relevant transfer ID for `error_code` set to `storage_limit_exceeded`.
+A manual and an automatic copy can have separate records.
+Running jobs can continue writing. See
+[what counts toward the limit](/gdac/book/packages-and-replicas/#how-much-room-is-left).
+
+### Set preparation and cleanup limits
+
+| Command | Purpose |
+| --- | --- |
+| `gdac node max-cpu-only-jobs NODE COUNT` | Compute and Worker nodes default to one CPU-only job. Zero disables CPU-only jobs. |
+| `gdac node max-parallel-preparations NODE COUNT` | Limit concurrent preparations. The default is one. |
+| `gdac node preparation-lookahead NODE COUNT` | Prepare one extra waiting job by default. Zero disables advance preparation. |
+| `gdac node auto-gc NODE on` | Automatic environment cleanup defaults to on. Use `off` to disable it. |
+| `gdac node instance-retention NODE 7d` | Retain used instances for seven days from the first confirmation that cleanup is safe. |
+
+Use `gdac node gc NODE` to preview eligible instances. On development
+builds `--pin INSTANCE_ID` protects one and `--unpin INSTANCE_ID`
+removes that protection. Only `--apply` performs manual cleanup.

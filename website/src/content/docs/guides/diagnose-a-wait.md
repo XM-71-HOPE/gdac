@@ -24,6 +24,10 @@ If you submitted a while ago, look at closed jobs too. A new job
 can have the same name. Check the **state** before trying to make
 room for anything.
 
+If `gdac logs JOB_ID` says `job has no attempts`, there's no execution
+log to read yet. Look for the reason in `gdac job JOB_ID`. Submitting
+a second copy could leave you with two runs when the queue moves.
+
 | State | Next check |
 | --- | --- |
 | `queued` | Read the reason and compare nodes below. |
@@ -35,6 +39,10 @@ room for anything.
 If the report names an unmet dependency, inspect **that ID** next.
 A failed training job can leave its evaluation waiting indefinitely
 for `success`. No amount of free memory will release that dependency.
+
+On a development build, a successful producer can still have a failed
+publication. In `gdac --json job PRODUCER_ID` look for `publish_failed`
+under `publications`. See [how to retry just that output](/gdac/book/from-preprocessing-to-training/#what-if-publication-fails).
 
 ## Compare the candidates
 

@@ -33,6 +33,18 @@ A published page carries no guarantee of line-by-line human review.
 - **The [handoff exercise](/gdac/guides/test-preemption/)** runs a real
   counter and a second job against one simulated card. It checks the
   interrupt reason, the saved step and the finalization count.
+- **[From Preprocessing to Training](/gdac/book/from-preprocessing-to-training/)**
+  uses a development build. A CPU-only job publishes three lines and
+  a second job reads them with a virtual GPU allocation. The storage
+  exercise uses tiny fixtures in a separate temporary network.
+
+We also ran a development build on one physical Linux workstation with
+an RTX 5060 Ti. A resumed CPU job produced the same checkpoint as an
+uninterrupted run. GPU tests covered three training steps on a tiny
+model, four headless Unity views, a VAE round trip and one short text
+completion. Two applications needed their input files or paths corrected
+before they ran successfully. These checks give no estimate of sustained
+throughput or the disk cost of a full training run.
 
 Before relying on automatic recovery, test your own interrupt and resume
 commands on disposable work. Verify that the resumed program reads the
@@ -40,15 +52,15 @@ checkpoint and continues at the expected step.
 
 ## When a page and the CLI disagree
 
-The exercises work with both alpha releases. [Storing packages
+The introductory exercises work with both alpha releases. [Storing packages
 on an Entry](/gdac/book/packages-and-replicas/#can-you-close-the-laptop)
 requires `v0.1.0-alpha.2` or later. Compare `gdac --version` with
 the [release revisions](/gdac/installation/#check-the-revision).
 For a grouped command, use its full path, such as `gdac help package verify`.
 
 We tested both builds on loopback with simulated GPU capacity. Real
-multi-GPU training, rented machines, a live Docker engine and rolling
-upgrades still need validation.
+multi-GPU training, rented machines and a live Docker engine still need
+validation. GDAC requires a [coordinated network upgrade](/gdac/installation/#upgrade-a-network).
 
 When reporting a discrepancy, include the revision, a minimal example,
 what you expected and what happened. Remove private paths, credentials,

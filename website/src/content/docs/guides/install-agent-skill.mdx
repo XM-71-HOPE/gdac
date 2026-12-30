@@ -1,0 +1,161 @@
+---
+title: Install the GDAC skill
+description: Set up Codex CLI, Claude Code or Gemini CLI, then check whether your agent knows to use the queue without launching a job.
+prev: false
+next: false
+---
+
+import { Code } from '@astrojs/starlight/components';
+import policy from '../../../../../skills/host-policy.md?raw';
+
+If you want to say **“Use GDAC to run this experiment,”** install the
+skill and try it in a new session. If you want **“Run this experiment”**
+to mean the same thing, add the optional [scheduling rule](#4-make-gdac-the-default-optional)
+as well.
+
+## 1. Get the skill
+
+Work on the machine where your agent runs commands. An SSH session,
+a container and your laptop can each have a different home directory.
+You only need to install the skill where the agent uses the GDAC client.
+
+Save [SKILL.md](/gdac/downloads/SKILL.md) as a plain text file named
+exactly `SKILL.md`. Read it and open a terminal in the directory where
+you saved it. If you already have a checkout of `main`, you can use
+the file in `skills/gdac/` and open the terminal there instead.
+
+```sh
+head -n 4 SKILL.md
+gdac --version
+```
+
+Look for `name: gdac` and a GDAC revision. If the second command fails,
+[install the CLI](/gdac/installation/) or check the agent's `PATH`.
+You can finish this guide without starting a daemon or joining a network.
+
+Compare `gdac help node` and `gdac help submit` with the
+[development commands](/gdac/reference/commands/#development-builds).
+An agent can use the same skill with both alpha releases. On those builds
+it should flag CPU-only requests as unsupported. A new skill by itself
+can't add a feature to the daemon.
+
+## 2. Copy one file
+
+You can ask your agent to do this step from the directory containing
+the file you reviewed.
+
+> Install the local `SKILL.md` as a personal skill named `gdac` for this
+> agent. If a copy already exists, show me the differences and stop.
+> Leave my startup instructions and GDAC network alone.
+
+To install it yourself, choose the block for your agent. These Bash
+commands use the default personal directories. They stop if the
+`gdac` directory already exists.
+In that case, [compare the installed copy](#update-or-remove) first.
+
+### Codex CLI or Gemini CLI
+
+[Codex CLI](https://learn.chatgpt.com/docs/build-skills) and
+[Gemini CLI](https://geminicli.com/docs/cli/skills/) both read this
+directory. If you use both, run the block once.
+
+```sh
+(
+  set -eu
+  grep -qx 'name: gdac' SKILL.md
+  mkdir -p "$HOME/.agents/skills"
+  mkdir "$HOME/.agents/skills/gdac"
+  cp SKILL.md "$HOME/.agents/skills/gdac/"
+)
+```
+
+### Claude Code
+
+[Claude Code](https://code.claude.com/docs/en/skills) reads personal
+skills from its own directory.
+
+```sh
+(
+  set -eu
+  grep -qx 'name: gdac' SKILL.md
+  mkdir -p "$HOME/.claude/skills"
+  mkdir "$HOME/.claude/skills/gdac"
+  cp SKILL.md "$HOME/.claude/skills/gdac/"
+)
+```
+
+### Other agents
+
+For a tool that supports [Agent Skills](https://agentskills.io/specification),
+put `gdac/SKILL.md` under its skills directory. The file works on its
+own. If your agent has no skill loader, attach the file to a conversation
+and ask it to follow the instructions for that task.
+
+## 3. Check that the agent can find it
+
+Start a **fresh session** outside the GDAC checkout so the agent can't
+mistake the repository copy for the installed one.
+
+| Agent | How to find the skill |
+| --- | --- |
+| Codex CLI | Type `$gdac` and select the skill. |
+| Claude Code | Start the prompt with `/gdac`. |
+| Gemini CLI | Look for `gdac` in `/skills list`, then request it by name. |
+
+With the skill selected, try this question.
+
+> Use the gdac skill. Which directory does my training command start in?
+> Where should I write a checkpoint that must survive a pause? Answer
+> from the skill alone. Don't run commands or change files.
+
+Look for `/job` and `outputs/`. Each attempt gets a fresh `tmp/`.
+If the skill is missing, check the spelling and capitalization of
+`gdac/SKILL.md` under the agent's own home directory. A browser may
+have saved the file as `SKILL.md.txt`.
+
+You can stop here and [use GDAC on request](/gdac/automation/agents/).
+
+## 4. Make GDAC the default (optional)
+
+To route compute through the queue across projects, open your agent's
+personal instructions in an editor. Create the file if needed. If you
+only want the rule for one repository, use the project location instead.
+
+| Agent | Personal instructions | At the project root |
+| --- | --- | --- |
+| [Codex CLI](https://learn.chatgpt.com/docs/agent-configuration/agents-md) | `~/.codex/AGENTS.md` | `AGENTS.md` |
+| [Claude Code](https://code.claude.com/docs/en/memory) | `~/.claude/CLAUDE.md` | `CLAUDE.md` |
+| [Gemini CLI](https://geminicli.com/docs/cli/gemini-md/) | `~/.gemini/GEMINI.md` | `GEMINI.md` |
+
+Review the [suggested rule](/gdac/downloads/host-policy.md) below.
+Add the section once, keeping your existing instructions. A project
+file may be shared with teammates when you commit it.
+
+<Code code={policy.trimEnd()} lang="md" />
+
+Start another session in a training project. This time, leave the skill
+unselected and ask the question without mentioning GDAC.
+
+> I want to run three seeds overnight. How would you start them?
+> Describe your plan only. Don't run commands, edit files or submit jobs.
+
+The plan should go through GDAC and give each seed a separate job.
+If the agent proposes launching Python directly, ask which instructions
+it loaded. Check the project for conflicting rules. In Codex, a nonempty
+`AGENTS.override.md` takes precedence over `AGENTS.md` in the same directory.
+
+The rule guides the agent. It grants no network permissions and cannot
+prevent a process from opening the GPU directly.
+
+## Update or remove
+
+To update, save the new file in a separate directory. Compare it with
+the installed `SKILL.md` using your editor. Replace the installed file
+after reviewing the changes. Review any changes to the scheduling rule
+separately.
+
+To return to on-demand use, remove only the section you added to the
+instructions file. To remove the skill too, move the `gdac` skill
+directory outside the skills directory. A shared copy affects both
+Codex CLI and Gemini CLI. Start a new session to check the change.
+Leave `~/.gdac` alone. It holds your GDAC deployment and credentials.

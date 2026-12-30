@@ -1,0 +1,169 @@
+---
+title: From Preprocessing to Training
+description: Queue CPU preprocessing once, publish its output in place and let later jobs read the same version.
+---
+
+import { Code } from '@astrojs/starlight/components';
+import producer from '../../../../../examples/tokenize.toml?raw';
+import consumer from '../../../../../examples/use-tokens.toml?raw';
+
+You want to compare six training runs. They all start by turning the
+same text into tokens. If you put that step at the top of the training
+script, you pay for it six times. You also hold a GPU while each run
+waits for its CPU work to finish.
+
+The tokens only have to be written once. Give that step its own job,
+give the result a package name and let each trainer ask for that package.
+Then two trainers can run together when a second GPU becomes available.
+
+**This chapter uses a development build.** Check for
+`max-cpu-only-jobs` in `gdac help node` and `--publish` in
+`gdac help submit`. Use matching programs on every machine.
+[Alpha 1 and Alpha 2](/gdac/installation/#check-the-revision) require a
+GPU request and have no output publication command.
+
+## Who needs the GPU?
+
+If a trainer augments each image as it reads it, keep the loader and
+trainer in one job. Ask for the GPU and the total RAM they need together.
+Those loader threads don't use a separate CPU-only slot.
+
+A tokenizer can finish before training begins. Here's a small stand-in.
+It writes one word per line to `outputs/tokens/words.txt`.
+
+<Code code={producer.trimEnd()} lang="toml" title="tokenize.toml" />
+
+Leaving out `[requires.gpu]` makes this a CPU-only job. It still needs
+host RAM. GDAC grants it no GPU devices. Linux distributes CPU time among
+the processes. GDAC limits how many CPU-only jobs the node can accommodate.
+
+- A Compute or Worker with GPUs accepts one CPU-only job by default.
+  `gdac node max-cpu-only-jobs desk 0` disables these jobs on `desk`.
+  Neither an Entry nor a Voter runs jobs.
+- A node that allows concurrent jobs can run the tokenizer alongside a
+  trainer with an exclusive **GPU**, provided RAM and a CPU-only slot
+  are available. An exclusive **node** blocks both kinds of work.
+- The usual priority and interruption rules apply. A higher-priority
+  tokenizer can ask a trainer to yield RAM. If all it lacks is a
+  CPU-only slot, stopping the trainer won't provide one.
+
+## When can training start?
+
+The last table in `tokenize.toml` gives the output directory a name.
+Submitting this file reserves `demo/tokens@1.0.0`. The directory stays
+on the producing node. After success and resource release, GDAC checks
+its contents and registers the first replica there.
+
+Here's a stand-in for one trainer. It requests a GPU and counts the
+lines in the published file. The command itself only uses the CPU.
+
+<Code code={consumer.trimEnd()} lang="toml" title="use-tokens.toml" />
+
+You can queue this job before the tokenizer finishes. The two jobs
+have separate working directories. The consumer reads `inputs/tokens`
+because of its package requirement. It has no access to the other
+job's `outputs/` path.
+
+Suppose you also add `--require tokenize:success` when submitting the
+consumer. What does that change?
+
+| You require | What has to happen |
+| --- | --- |
+| Just the event | The producer has to succeed. The consumer gets no input files from the event. |
+| Just the package | A matching version must become available on the execution node. An existing version can satisfy a range immediately. |
+| Both | The producer must succeed and the package must be available. Use the exact version to select this run's data. |
+
+If placement matters, set `id = "desk"` under `[requires.node]` on
+both jobs. That can keep a large input and its results on one machine.
+An idle CPU elsewhere doesn't authorize any package transfers.
+[Automatic transfers](/gdac/book/packages-and-replicas/#who-moves-the-files)
+remain opt-in. Environment preparation can still download dependencies.
+
+## Try it on a private node
+
+Use a Bash terminal with the development programs and
+[Bubblewrap ready](/gdac/installation/). Save the two files above in an
+empty directory and run the following there. In a development checkout
+you can use `examples/` directly. This starts a temporary network on
+loopback ports 34870–34872 with simulated GPU capacity. Both shell
+commands really run.
+
+```sh
+unset GDAC_HOME GDAC_NODE_DIR
+demo=$(mktemp -d)
+export GDAC_ROOT="${demo:?}/network"
+echo "$demo"
+gdac init --virtual 16GiB --port 34870
+gdac start
+gdac nodes
+```
+
+Once `local` is ready, check the consumer **first**.
+
+```sh
+gdac check use-tokens.toml --details
+```
+
+Expect exit 1. The file is valid and there's an idle card, but the
+package doesn't exist. Now check and submit the producer. Keep its ID.
+
+```sh
+gdac check tokenize.toml
+gdac submit tokenize.toml
+gdac check use-tokens.toml --details
+```
+
+The producer is quick. You may see `ready` already. If the check still
+exits 1, look under `nodes.local.inputs.tokens.expected_from` for
+the reserved version and its producer ID. A reservation identifies the
+job that plans to provide the files. It can't be read or transferred.
+
+Queue the consumer once, even if the only remaining issue is waiting
+for that producer. Keep its ID too.
+
+```sh
+gdac submit use-tokens.toml
+gdac jobs -a
+```
+
+Replace the two placeholders below with the IDs you saved. Look for
+`published` on the producer and `succeeded` on the consumer. Once the
+consumer finishes, the last command should print `3`.
+
+```sh
+gdac job PRODUCER_ID
+gdac job CONSUMER_ID
+gdac logs CONSUMER_ID
+```
+
+If you want a local copy, try `gdac job export PRODUCER_ID "$demo/copy" --path tokens`.
+You'll find `words.txt` directly under `copy/`. The consumer didn't need
+that copy. Stop the temporary node with `gdac stop` once both jobs have
+closed and released their resources. Keep the printed directory private
+until you discard it, then close the terminal.
+
+## What if publication fails?
+
+A job can succeed and still have a missing output directory. Inspect
+`publications` in `gdac --json job PRODUCER_ID`. Each exact target has
+its own `status`.
+
+| Status | What to do |
+| --- | --- |
+| `reserved` | Wait for the producer, release or publication. A second producer can't claim this version. |
+| `published` | Inspect the replica with `gdac package inspect demo/tokens@1.0.0`. Other targets may still be pending. |
+| `publish_failed` | Inspect the error. After fixing the cause, use `gdac job retry-publish PRODUCER_ID demo/tokens@1.0.0`. This retries only publication. |
+| `abandoned` | An operator gave up this failed target. The original request can no longer publish it. |
+| `released` | A failed or cancelled producer gave up the reservation. |
+
+A failed publication keeps its reservation indefinitely. To let a
+different producer claim that version, use `gdac job abandon-publish PRODUCER_ID demo/tokens@1.0.0`.
+This leaves the original outputs intact. If the original job succeeded
+without any declaration, you can register a directory later with
+`gdac job publish PRODUCER_ID tokens demo/tokens@1.0.0`.
+
+Declare only targets you trust the execution host to produce. For an
+automatic publication on a Worker, GDAC accepts the first valid manifest
+for the declared job, path and version. The Worker can't pick another
+target. A fixed digest lets GDAC check future copies. It can't tell
+you whether the tokenizer produced the right tokens.

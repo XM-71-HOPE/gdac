@@ -123,6 +123,34 @@ can close it immediately. If a command may already have started,
 GDAC has to find out what happened. A main command that finishes
 before the interrupt is authorized can still complete normally.
 
+### How long can a checkpoint take?
+
+Suppose your trainer can save only at the end of an epoch, eight
+minutes from now. You can run `gdac pause JOB_ID` and close the
+terminal once GDAC accepts the request. The interrupt script on the
+node can spend those eight minutes waiting for the trainer to save.
+GDAC sets no time limit on that script. The trainer and the script
+decide how to signal that the checkpoint is safe to use.
+
+If the wait seems long, run `gdac --json job JOB_ID` and look at
+the last entry in `attempts`.
+
+| What you see | What GDAC is waiting for |
+| --- | --- |
+| The latest entry in `stops` has `phase` set to `running` | The interrupt script is still running. Use its `id` with `gdac logs JOB_ID COMMAND_ID` to read its output. |
+| The script succeeded and `main.phase` is still `running` | The trainer still has to exit. The job can show `running` again during this interval. |
+| Both commands exited successfully and `released` is absent or false | GDAC still has to confirm resource release. Even a job marked `paused` can be at this step. |
+
+On development builds, `gdac job JOB_ID` and the dashboard also show
+the current step. Before the script runs, GDAC can be waiting for
+preflight, authorization or start confirmation. After it runs, distinguish
+`waiting for main command to exit` from `waiting for resource verification`.
+A successful interrupt alone doesn't make the card available.
+
+If the node goes offline, these fields show the last reports GDAC
+received. [Check the job state](#read-the-state-before-you-retry)
+before taking further action.
+
 ## When does the card become free?
 
 Suppose the upload takes ten minutes. The trainer has exited, and

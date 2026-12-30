@@ -73,9 +73,9 @@ For each candidate node, GDAC resolves each input independently.
 3. If any input is still missing, that node can't run the job. If
    copies are needed, they must arrive before the job can start there.
    The same rules apply to a packaged [environment](/gdac/book/environments/),
-   which always requests an exact version.
+   which requires an exact version in both alpha releases.
 
-Versions are three numbers, compared numerically. You can use a bare
+A release version has three numbers, compared numerically. You can use a bare
 version or `==` for equality, or combine `>`, `>=`, `<` and `<=`
 with commas. **Every condition must hold.** The range above includes
 1.10.0 and excludes 2.0.0. GDAC takes your word for compatibility.
@@ -84,6 +84,23 @@ The choice can change while a job is waiting to start. Once it
 starts, GDAC records the exact versions and manifest digests. A
 resume needs those same inputs on the original node. If a copy
 goes missing, a newer compatible edition won't do.
+
+### Does a newer test build count?
+
+On a **development build**, suppose you add `1.5.0-alpha.2` and
+`1.5.0-alpha.10` to `desk`. The quick test still gets `1.4.0`.
+The range `>=1.2.0, <2.0.0` admits releases. A prerelease needs an
+explicit request.
+
+For the latest alpha in this series, change the input's `version` to
+`"1.5.0-alpha.*"`. The node now chooses `alpha.10` because ten is
+greater than two. To try any minor version with patch zero, write
+`"1.*.0-alpha.*"`. Each star covers exactly one field. A suffix of
+`alpha.10.extra` has one too many. The letter `x` never means “any”.
+
+This also applies to environment selection in development builds.
+Registration still needs a concrete version. The [job file reference](/gdac/reference/job-file/#prereleases-and-patterns-development)
+covers comparison ranges and the order of prereleases.
 
 ## Who moves the files?
 
@@ -143,6 +160,28 @@ GDAC requests the missing copies for the first job that qualifies.
 If the job starts elsewhere in the meantime, the copy can still
 finish and serve a later job.
 
+## How much room is left?
+
+Suppose `server` has 80 GiB of free disk space. You set a 200 GiB
+limit for GDAC and it already uses 190 GiB. Can the server take another
+20 GiB dataset? It can accept only 10 GiB of additional package data.
+If the files already live on that server, you may be able to
+[link them in place](#what-happens-if-you-edit-a-file) instead.
+
+On a **development build**, use `gdac node storage server` to see
+both numbers. The node counts the logical lengths of files in managed
+replicas, transfers in progress, outputs, logs, job environments and
+its own caches. A hard-linked file counts once. Publishing an output
+in place adds no second copy of its contents. External links, the inbox,
+package manifests, control records and external caches fall outside
+this total. Those files can still take up space on the same disk.
+
+The check happens on the receiving node during import and transfer.
+A scheduling check doesn't reserve disk space. Job outputs can grow
+past the limit, and a transfer accepted into the queue can fail when
+it reaches the destination. Check the [storage report](/gdac/reference/commands/#check-node-storage)
+and the transfer result. GDAC won't evict a dataset to make room.
+
 ## What happens if you edit a file?
 
 When you register a directory, GDAC builds a **manifest** listing
@@ -164,10 +203,18 @@ original contents, run `gdac package verify REF` again. To use the
 edited contents, publish a new version.
 
 Both commands take an absolute path on the **target node**, under
-its `inbox` or an approved `link_roots` directory. Keep credentials
+an approved directory. On development builds, [query the package
+roots](/gdac/reference/commands/#where-can-i-register-a-dataset)
+to see which directories qualify. On the alphas, use its `inbox`
+or an approved `link_roots` directory. Keep credentials
 out of these directories. GDAC rejects symbolic links. See
 [package commands](/gdac/reference/commands/#manage-packages)
 for selecting the target.
+
+Development builds limit the encoded manifest to **128 MiB**.
+A directory of small images can hit that limit before a single
+40 GiB weights file does. If it does, split the input into smaller
+packages. The limit applies to links and publications too.
 
 ## Can you close the laptop?
 

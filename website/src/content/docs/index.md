@@ -7,6 +7,10 @@ GDAC schedules GPU jobs on one or more Linux machines. You submit a
 command and its resource requirements to the queue. GDAC decides when
 and where the job can run.
 
+Already connected to a network? Open the [terminal dashboard](/gdac/guides/dashboard/)
+with `gdac tui` to follow jobs, or use `gdac tui --overview` to watch
+GPU and memory usage.
+
 ## Getting started
 
 [Build GDAC v0.1.0-alpha.2](/gdac/installation/#build-from-source) or
@@ -41,16 +45,19 @@ and retrieve its output, follow [Your First Job](/gdac/your-first-job/).
    and what happens if a prerequisite fails.
 9. [Packages and Replicas](/gdac/book/packages-and-replicas/) follows
    two editions of a dataset across machines.
-10. [Environments and Outputs](/gdac/book/environments/) explains
+10. [From Preprocessing to Training](/gdac/book/from-preprocessing-to-training/)
+    shows how a CPU-only job can supply six trainers on a development build.
+11. [Environments and Outputs](/gdac/book/environments/) explains
     which files and Python libraries survive a pause.
-11. [Nodes and Networks](/gdac/book/nodes-and-networks/) looks at
+12. [Nodes and Networks](/gdac/book/nodes-and-networks/) looks at
     adding a machine you intend to give back.
 
 ## Guides
 
 - [Find out why a job is waiting](/gdac/guides/diagnose-a-wait/).
-- [Follow a job in the terminal dashboard](/gdac/guides/dashboard/).
+- [Follow a job with `gdac tui`](/gdac/guides/dashboard/).
 - [Reuse a job or save a template](/gdac/guides/templates/).
+- [Install the GDAC skill for your AI agent](/gdac/guides/install-agent-skill/).
 - [Interrupt a real process and verify its checkpoint](/gdac/guides/test-preemption/).
 - [Add a worker on loopback](/gdac/guides/add-a-worker/).
 
@@ -87,8 +94,8 @@ The agent can look up commands with `gdac help` and compare the
 job's status (`gdac job train`) with the scheduler's [live plan](/gdac/book/thinking-in-gdac/#ask-one-question-at-a-time)
 (`gdac plan --live`).
 
-[Working with an AI agent](/gdac/automation/agents/) includes a downloadable
-GDAC skill and a question you can check offline.
+[Set up your agent](/gdac/guides/install-agent-skill/), then try
+[a question you can check offline](/gdac/automation/agents/#try-a-question-offline).
 
 ## About this project
 

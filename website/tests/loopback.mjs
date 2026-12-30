@@ -45,7 +45,10 @@ export function network(t, admin = 'local') {
   async function start(node = admin) {
     run(node, ['start']);
     started.push(node);
-    await ready(node, () => json('status').health[node]?.readiness === 'ready');
+    await ready(node, () => {
+      const report = json('status').health[node];
+      return report?.presence === 'online' && report.readiness === 'ready';
+    });
   }
   const completed = id => ready('success and release for ' + id, () => {
     const job = json('job', id);

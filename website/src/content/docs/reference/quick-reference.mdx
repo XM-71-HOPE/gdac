@@ -7,9 +7,14 @@ next: false
 
 import page from '../../../../../tldr/pages/linux/gdac.md?raw';
 
+For an interactive view of a running network, open
+[`gdac tui`](/gdac/guides/dashboard/). Use `gdac status` for a snapshot.
+
 Replace the paths and job ID with your own. Only the first example
 runs offline. `submit` puts a real job in the queue. `fetch` writes
-a local copy of its outputs.
+a local copy of its outputs. On development builds, use
+`gdac job export JOB NEW_DIR --path metrics` to copy only `outputs/metrics`.
+Check `gdac help job` before using it.
 
 {Array.from(page.matchAll(/^- (.+):\n\n`(.+)`$/gm), ([, task, command]) =>
   <p><strong>{task}</strong><br />
