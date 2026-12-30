@@ -91,6 +91,34 @@ func (a *Attempt) Stop() *Command {
 	}
 	return a.Stops[len(a.Stops)-1]
 }
+
+// InterruptWait describes the last confirmed phase, without inferring
+// progress from elapsed time or treating a successful hook as a release.
+func (a *Attempt) InterruptWait() string {
+	if a == nil || a.Settled() || a.Uncertain != "" || a.StopFailed || a.Kill {
+		return ""
+	}
+	c := a.Stop()
+	if c == nil {
+		return ""
+	}
+	switch {
+	case c.Phase == Planned:
+		return "waiting for interrupt preflight"
+	case c.Phase == Ready:
+		return "waiting for interrupt authorization"
+	case c.Phase == Granted:
+		return "waiting for interrupt start confirmation"
+	case c.Phase == Running:
+		return "waiting for interrupt script"
+	case c.OK() && !a.Main.Done():
+		return "waiting for main command to exit"
+	case c.OK() && a.AllDone():
+		return "waiting for resource verification"
+	}
+	return ""
+}
+
 func (a *Attempt) Commands() []*Command {
 	cmds := []*Command{&a.Main}
 	cmds = append(cmds, a.Stops...)
@@ -145,7 +173,7 @@ func (j *Job) Status() string {
 		return "finalizing"
 	case j.Intent == Cancel:
 		return "cancelling"
-	case a != nil && a.Stop() != nil && !a.Stop().Done():
+	case a != nil && a.Stop() != nil && (!a.Stop().Done() || a.Stop().OK() && !a.Settled()):
 		return "interrupting"
 	case a != nil && a.Main.Phase == Running:
 		return "running"

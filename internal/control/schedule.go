@@ -94,8 +94,11 @@ func (f Fleet) Live(node string) bool {
 }
 
 type Handoff struct {
-	Plan  []scheduler.Dispatch `json:"plan"`
-	Stops map[string]string    `json:"stops"`
+	// Target preserves the complete recovery graph, including the extra
+	// resources needed by the receivers. Never commit it as a live graph.
+	Target scheduler.Allocations `json:"target,omitempty"`
+	Plan   []scheduler.Dispatch  `json:"plan"`
+	Stops  map[string]string     `json:"stops"`
 }
 
 func (s *State) keys() []string { return slices.Sorted(maps.Keys(s.Jobs)) }
@@ -156,13 +159,24 @@ func (s *State) Build(f Fleet) (scheduler.Snapshot, map[string]string) {
 	var snap scheduler.Snapshot
 	waiting := map[string]string{}
 	busy := map[string]bool{}
+	keep := map[string]bool{}
 	for _, h := range s.Handoffs {
 		for _, d := range h.Plan {
 			busy[d.Job] = true
+			j := s.Jobs[d.Job]
+			if j.Result != "" || j.Intent == Pause {
+				continue
+			}
+			waiting[d.Job] = "waiting for handoff on " + d.Node
+			if !j.Started {
+				for _, rule := range j.Spec.When {
+					id, _ := domain.Dependency(rule)
+					keep[id] = true
+				}
+			}
 		}
 	}
 	keys := s.keys()
-	keep := map[string]bool{}
 	for _, j := range s.Jobs {
 		if a := j.Latest(); j.Result == "" && !j.Started && a != nil && a.Main.Pending() {
 			for _, rule := range j.Spec.When {
@@ -213,7 +227,9 @@ func (s *State) Build(f Fleet) (scheduler.Snapshot, map[string]string) {
 			// The original claim stays in the durable job record.
 			continue
 		}
-		if s.Handoffs[node] != nil {
+		h := s.Handoffs[node]
+		if h != nil && len(h.Target) == 0 {
+			// A pre-upgrade handoff has no durable target graph.
 			n.Unavailable = "handoff in progress"
 		}
 		n.Allocations = scheduler.Allocations{}
@@ -241,15 +257,55 @@ func (s *State) Build(f Fleet) (scheduler.Snapshot, map[string]string) {
 			} else {
 				claim.Held = keep[id] || j.Status() != "running" || a.StopFailed || j.Intent != Run
 			}
+			if h != nil && (busy[id] || h.Stops[id] != "") {
+				claim.Held = true
+			}
 			claim.CanYield = !claim.Held && domainCanYield(j)
 			claim.CanPreempt = domain.Enabled(j.Spec.CanPreempt)
 			n.Allocations[id] = claim
 		}
 		if !lostCard {
+			if h != nil && len(h.Target) > 0 {
+				if snap.Handoffs == nil {
+					snap.Handoffs = map[string]scheduler.Allocations{}
+				}
+				snap.Handoffs[node] = h.projection(n.Allocations)
+			}
 			snap.Nodes = append(snap.Nodes, n)
 		}
 	}
 	return snap, waiting
+}
+
+// projection updates the constraint for independent starts and verified
+// withdrawals since the original decision. Preserve both sides of every
+// planned wait; only continuing attempts contribute live samples there.
+func (h *Handoff) projection(current scheduler.Allocations) scheduler.Allocations {
+	target := maps.Clone(h.Target)
+	receivers := map[string]bool{}
+	for _, d := range h.Plan {
+		if _, ok := target[d.Job]; !ok {
+			return nil
+		}
+		receivers[d.Job] = true
+	}
+	for _, id := range slices.Sorted(maps.Keys(target)) {
+		if _, ok := current[id]; !ok && !receivers[id] {
+			target, _ = target.Release(id)
+		}
+	}
+	for id, live := range current {
+		saved, ok := target[id]
+		if !ok {
+			target[id] = live
+			continue
+		}
+		if len(saved.WaitsFor) == 0 {
+			saved.Attempt = live.Attempt
+			target[id] = saved
+		}
+	}
+	return target
 }
 
 func (s *State) Snapshot(f Fleet) scheduler.Snapshot {
@@ -262,47 +318,60 @@ func (s *State) Snapshot(f Fleet) scheduler.Snapshot {
 }
 func (s *State) Preview(f Fleet) (scheduler.Plan, error) { return scheduler.Schedule(s.Snapshot(f)) }
 
-// valid rechecks every new wait, including indirect victims whose priority
+// checkHandoff rechecks every new wait, including indirect victims whose priority
 // or protection could have changed since the handoff was planned.
-func (s *State) valid(h *Handoff, f Fleet) bool {
+// Rechecking is only true for a reported in-progress preparation. It
+// cannot authorize new stops or turn an absent report into a reservation.
+func (s *State) checkHandoff(h *Handoff, f Fleet) (ready, rechecking bool) {
 	for _, d := range h.Plan {
 		j := s.Jobs[d.Job]
-		if j.Result != "" || j.Intent == Pause || s.WaitingFor(j, f.Live) != "" || !f.Live(d.Node) || s.prepared(j, d.Node, f[d.Node]) != "" {
-			return false
+		if j.Result != "" || j.Intent == Pause || s.WaitingFor(j, f.Live) != "" || !f.Live(d.Node) {
+			return false, false
+		}
+		if why := s.prepared(j, d.Node, f[d.Node]); why != "" {
+			p := f[d.Node].Prepared[d.Job]
+			if why != Preparing || p.Generation != j.Generation || p.Failed || j.Rejected[d.Node] != "" {
+				return false, false
+			}
+			rechecking = true
 		}
 		for _, id := range d.NewWaits {
 			v := s.Jobs[id]
 			if v.Result != "" || v.Intent != Run || v.StopFailed() || !domain.Enabled(j.Spec.CanPreempt) || !domainCanYield(v) || v.Priority >= j.Priority {
-				return false
+				return false, false
 			}
 		}
 	}
-	return true
+	return !rechecking, rechecking
 }
 
 func (j *Job) StopFailed() bool { return j.Latest() != nil && j.Latest().StopFailed }
 
 func (s *State) reconcileHandoffs(f Fleet) {
 	for node, h := range s.Handoffs {
-		valid := s.valid(h, f)
+		ready, rechecking := s.checkHandoff(h, f)
 		done := true
 		for id, op := range h.Stops {
 			a := s.Jobs[id].Latest()
 			c := a.Stop()
 			if c == nil || c.ID != op {
+				rechecking = false
 				continue
 			}
-			if !valid && c.Pending() {
+			if !ready && c.Pending() {
 				c.Phase = Sealed
 				c.Detail = "preemption withdrawn"
 			}
-			if !c.Done() || c.OK() && !a.Released {
+			if c.Done() && !c.OK() {
+				rechecking = false
+			}
+			if !c.Done() || (c.OK() || a.Uncertain != "") && !a.Settled() {
 				done = false
 			}
 		}
 		// Always replan after the actual interruption. Never publish the
 		// speculative target over a newer graph or changed user intent.
-		if done {
+		if done && !rechecking {
 			delete(s.Handoffs, node)
 		}
 	}
@@ -359,9 +428,10 @@ func (s *State) Reconcile(f Fleet) error {
 	for _, d := range p.Dispatches {
 		byNode[d.Node] = append(byNode[d.Node], d)
 	}
+	revisit := map[string]string{}
 	for _, node := range slices.Sorted(maps.Keys(byNode)) {
 		group := byNode[node]
-		h := &Handoff{Plan: group, Stops: map[string]string{}}
+		h := &Handoff{Stops: map[string]string{}}
 		for _, d := range group {
 			for id, attempt := range d.Interrupts {
 				v := s.Jobs[id]
@@ -373,22 +443,63 @@ func (s *State) Reconcile(f Fleet) error {
 			}
 		}
 		if len(h.Stops) > 0 {
+			if s.Handoffs[node] != nil {
+				return fmt.Errorf("overlapping handoffs on %s", node)
+			}
+			h.Target = maps.Clone(p.Nodes[node].Target)
+			for _, d := range group {
+				// A direct start has no edges. An independent recovery
+				// already has a claim and must keep it in both ledgers.
+				if len(d.NewWaits) > 0 || len(d.Interrupts) > 0 ||
+					d.Resume && len(s.Jobs[d.Job].Allocation.WaitsFor) > 0 {
+					h.Plan = append(h.Plan, d)
+					continue
+				}
+				if !d.Resume {
+					delete(h.Target, d.Job)
+				}
+				revisit[d.Job] = node
+			}
 			s.Handoffs[node] = h
 			continue
 		}
-		for id, claim := range p.Nodes[node].Target {
-			s.Jobs[id].Allocation = &claim
+		// An independent dispatch cannot modify anyone else's claim.
+		// Outside an active handoff, publish the chosen recovery graph.
+		if s.Handoffs[node] == nil {
+			for id, claim := range p.Nodes[node].Target {
+				if s.Jobs[id].Allocation != nil {
+					s.Jobs[id].Allocation = &claim
+				}
+			}
 		}
 		for _, d := range group {
-			j := s.Jobs[d.Job]
-			prep := f[node].Prepared[d.Job]
-			if !j.Started {
-				j.Instance, j.Inputs = prep.Instance, prep.Inputs
+			s.assignDispatch(f, d, p.Nodes[node].Target[d.Job])
+		}
+	}
+	if len(revisit) > 0 {
+		// Reuse normal placement, including queue guards, in this same
+		// transaction. Never create another preemption or transfer here.
+		direct, err := s.Preview(f)
+		if err != nil {
+			return err
+		}
+		for _, d := range direct.Dispatches {
+			if revisit[d.Job] == d.Node && len(d.NewWaits) == 0 && len(d.Interrupts) == 0 {
+				s.assignDispatch(f, d, direct.Nodes[d.Node].Target[d.Job])
 			}
-			a := j.assign(node, d.GPUs)
-			j.Allocation.Attempt = a.ID
-			j.Problem = ""
 		}
 	}
 	return nil
+}
+
+func (s *State) assignDispatch(f Fleet, d scheduler.Dispatch, claim scheduler.Allocation) {
+	j := s.Jobs[d.Job]
+	prep := f[d.Node].Prepared[d.Job]
+	if !j.Started {
+		j.Instance, j.Inputs = prep.Instance, prep.Inputs
+	}
+	a := j.assign(d.Node, d.GPUs)
+	claim.Attempt = a.ID
+	j.Allocation = &claim
+	j.Problem = ""
 }

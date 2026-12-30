@@ -43,6 +43,22 @@ func (s *State) PreparationOrder(node string, f Fleet) []string {
 	slots := f[node].Policy.Lookahead()
 	chosen := map[string]bool{}
 	var ids []string
+	// Receivers are absent from the normal queue until the handoff settles.
+	// A restarting executor needs to recheck their prepared instances even
+	// with zero speculative lookahead. This grants no right to launch.
+	if h := s.Handoffs[node]; h != nil && len(h.Target) > 0 {
+		for _, d := range h.Plan {
+			j := s.Jobs[d.Job]
+			p := f[node].Prepared[d.Job]
+			if j.Started || j.Result != "" || j.Intent != Run || j.Rejected[node] != "" ||
+				p.Failed && p.Generation == j.Generation || s.WaitingFor(j, f.Live) != "" {
+				continue
+			}
+			if _, err := s.CheckNode(j, n); err == nil {
+				ids = append(ids, j.ID)
+			}
+		}
+	}
 	for _, d := range plan.Dispatches {
 		if !s.Jobs[d.Job].Started {
 			chosen[d.Job] = true

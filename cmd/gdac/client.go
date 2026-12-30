@@ -672,6 +672,9 @@ func jobLine(st api.Status, j *control.Job) (string, string, string) {
 	}
 	if a := j.Latest(); a != nil {
 		node = a.Node
+		if wait := a.InterruptWait(); wait != "" && why == "" {
+			why = wait
+		}
 		if !a.Released && j.Result == "" {
 			switch nodeHealth(st, node).Presence {
 			case "offline":

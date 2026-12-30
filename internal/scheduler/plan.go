@@ -26,9 +26,12 @@ type Request struct {
 }
 
 type Snapshot struct {
-	Waiting map[string]string `json:"waiting,omitempty"` // jobs blocked before placement
-	Nodes   []Node            `json:"nodes"`
-	Queue   []Request         `json:"queue"`
+	// Alternate, post-interruption ledgers for nodes with unfinished stops.
+	// These are admission constraints, never execution grants.
+	Handoffs map[string]Allocations `json:"handoffs,omitempty"`
+	Waiting  map[string]string      `json:"waiting,omitempty"` // jobs blocked before placement
+	Nodes    []Node                 `json:"nodes"`
+	Queue    []Request              `json:"queue"`
 }
 
 type Dispatch struct {
@@ -56,6 +59,7 @@ type Plan struct {
 type workingNode struct {
 	Node
 	target  Allocations
+	future  Allocations
 	blocked string
 	guard   *guard
 	resumes map[string]Dispatch
@@ -104,6 +108,19 @@ func (g *guard) check(a Allocation) string {
 	return ""
 }
 
+// Every live claim must retain its full physical footprint in the projection.
+// An interrupted victim can lose its attempt there, but never its budget.
+func preservesClaims(live, future Allocations) bool {
+	for id, a := range live {
+		b, ok := future[id]
+		if !ok || a.RAM != b.RAM || a.Exclusive != b.Exclusive || !maps.Equal(a.VRAM, b.VRAM) ||
+			b.Attempt != "" && b.Attempt != a.Attempt {
+			return false
+		}
+	}
+	return true
+}
+
 func prepare(s Snapshot) ([]*workingNode, []Request, error) {
 	nodes := slices.Clone(s.Nodes)
 	slices.SortFunc(nodes, func(x, y Node) int { return cmp.Compare(x.ID, y.ID) })
@@ -133,6 +150,26 @@ func prepare(s Snapshot) ([]*workingNode, []Request, error) {
 		}
 		if _, err := n.measure(w.target); err != nil && w.blocked == "" {
 			w.blocked = err.Error()
+		}
+		if future, ok := s.Handoffs[n.ID]; ok {
+			for _, id := range slices.Sorted(maps.Keys(future)) {
+				if _, live := n.Allocations[id]; !live {
+					if seen[id] {
+						return nil, nil, fmt.Errorf("multiple allocations for job %q", id)
+					}
+					seen[id] = true
+				}
+			}
+			w.future = maps.Clone(future)
+			projected := n
+			projected.Allocations = future
+			// External usage was normalized once against the live attempts.
+			// Never subtract a victim's sample again for the projection.
+			if len(future) == 0 || !preservesClaims(n.Allocations, future) || projected.validate() != nil {
+				w.blocked = "handoff commitments unavailable"
+			} else if _, err := n.measure(future); err != nil {
+				w.blocked = "handoff target: " + err.Error()
+			}
 		}
 		work = append(work, w)
 	}
@@ -166,6 +203,12 @@ func (w *workingNode) recoveryOrder() []string {
 func (w *workingNode) reserveRecoveries(p *Plan) {
 	for _, id := range w.recoveryOrder() {
 		a := w.target[id]
+		// The incumbent graph stays intact until all outstanding stops
+		// reconcile. Only an already independent sink can resume in place.
+		if w.future != nil && (len(a.WaitsFor) > 0 || len(w.future[id].WaitsFor) > 0) {
+			p.Waiting[id] = "waiting for handoff"
+			continue
+		}
 		switch {
 		case w.blocked != "":
 			p.Waiting[id] = w.blocked
@@ -180,7 +223,7 @@ func (w *workingNode) reserveRecoveries(p *Plan) {
 		a.WaitsFor = nil
 		base := maps.Clone(w.target)
 		delete(base, id)
-		c, reason := w.choose(base, id, a, a.CanPreempt, 0)
+		c, reason := w.choose(base, id, a, a.CanPreempt && w.future == nil, 0)
 		if c == nil {
 			p.Waiting[id] = reason
 			continue
@@ -243,6 +286,9 @@ func Schedule(s Snapshot) (Plan, error) {
 		}
 		w := best.node
 		w.target = best.target
+		if w.future != nil {
+			w.future[r.ID] = w.target[r.ID]
+		}
 		for id := range best.dispatch.Interrupts {
 			displaced[id] = true
 		}
@@ -270,6 +316,17 @@ func Schedule(s Snapshot) (Plan, error) {
 		peak, err := w.measure(w.target)
 		if err != nil && w.blocked == "" {
 			return Plan{}, fmt.Errorf("infeasible plan for %s: %w", w.ID, err)
+		}
+		if w.future != nil && w.blocked == "" {
+			projected, err := w.measure(w.future)
+			if err != nil {
+				return Plan{}, fmt.Errorf("infeasible handoff for %s: %w", w.ID, err)
+			}
+			peak.RAM = max(peak.RAM, projected.RAM)
+			peak.CPUOnly = max(peak.CPUOnly, projected.CPUOnly)
+			for id, amount := range projected.VRAM {
+				peak.VRAM[id] = max(peak.VRAM[id], amount)
+			}
 		}
 		p.Nodes[w.ID] = NodePlan{w.target, peak, w.blocked}
 	}
@@ -330,7 +387,7 @@ func (w *workingNode) place(r Request) (*choice, []string, string) {
 		// Protect one CPU slot for the head job, accounting for commitments
 		// from previous plans as well as this scheduling pass.
 		if w.guard != nil && w.guard.cpu && len(cards) == 0 {
-			for _, ledger := range []Allocations{w.target} {
+			for _, ledger := range []Allocations{w.target, w.future} {
 				if ledger == nil {
 					continue
 				}
@@ -345,7 +402,21 @@ func (w *workingNode) place(r Request) (*choice, []string, string) {
 			reason = why
 			return
 		}
-		c, why := w.choose(base, r.ID, a, r.CanPreempt, preference(w.Node, cards, r.Prefers))
+		c, why := w.choose(base, r.ID, a, r.CanPreempt && w.future == nil, preference(w.Node, cards, r.Prefers))
+		if w.future != nil {
+			if c == nil {
+				why = "handoff in progress: " + why
+			} else {
+				trial := maps.Clone(w.future)
+				trial[r.ID] = a
+				if _, err := w.measure(trial); err != nil {
+					// This very set fits now, so explain the projected
+					// conflict rather than a previously tried busy card.
+					reason = "handoff target: " + err.Error()
+					return
+				}
+			}
+		}
 		if better(c, best) {
 			best = c
 		}
