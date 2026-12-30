@@ -2,6 +2,7 @@
 
 See the [project overview](README.md) for a short introduction and documentation links.
 
+This guide covers [Alpha 3](website/src/content/docs/installation.md#check-the-revision).
 GDAC schedules GPU and CPU-only jobs on Linux GPU hosts. It can interrupt cooperative
 training jobs, run higher-priority work and restore the original jobs in
 order. A majority of voting members elects a scheduler. Executors keep local evidence
@@ -272,7 +273,7 @@ sources. Use the codes in scripts and keep the reason for people.
 | --- | --- |
 | `ready` | `local` |
 | `transferable` | `transfer` |
-| `blocked` | `node_id`, `node_label`, `ram`, `vram`, `no_gpu`, `gpu_match`, `gpu_set`, `hardware`, `missing_inputs`, `cpu_disabled` (development) |
+| `blocked` | `node_id`, `node_label`, `ram`, `vram`, `no_gpu`, `gpu_match`, `gpu_set`, `hardware`, `missing_inputs`, `cpu_disabled` (Alpha 3) |
 | `unknown` | `resource_unavailable`, `gpu_unverified` |
 
 After submitting, use `gdac job JOB` for one job or `gdac plan --live` for
@@ -515,7 +516,7 @@ session to expire after restarting an Entry.
 
 ### Package manifest size
 
-The development release sets a **128 MiB budget per package manifest**.
+Alpha 3 sets a **128 MiB budget per package manifest**.
 This is the size of the file list encoded as JSON, including relative
 paths, file sizes, digests and directory entries. A single 40 GiB weight
 file can have a tiny manifest. A collection of small images can exceed
@@ -531,8 +532,8 @@ consumers that still require the old name.
 
 ### Choose a package version
 
-For both alphas use three numeric components such as `1.3.0`. On a
-development build you can also register an exact prerelease such as
+Alpha 1 and Alpha 2 require three numeric components such as `1.3.0`.
+In Alpha 3 you can also register an exact prerelease such as
 `datasets/books@1.3.0-alpha.10`. A registration or publication needs an
 exact version. Build metadata (`+build`) is unsupported.
 
@@ -542,11 +543,11 @@ this picks the latter. `x` has no special meaning. Use `1.*.*` for
 releases only. A range such as `>=1.2.0-alpha.2, <2.0.0` selects
 releases in range and qualifying prereleases of `1.2.0` only. Use
 patterns alone, outside comparisons. Quote them in the shell.
-See [the selection rules](website/src/content/docs/reference/job-file.md#prereleases-and-patterns-development).
+See [the selection rules](website/src/content/docs/reference/job-file.md#prereleases-and-patterns-alpha-3).
 
 ### Check and limit storage
 
-In a development network an Operator or Admin can measure any online
+In Alpha 3, an Operator or Admin can measure any online
 node. Check the target before requesting a large copy.
 
 ```sh
@@ -610,7 +611,7 @@ Grant access only to the directories you intend to share.
 
 #### Check a target node
 
-The development CLI supports a read-only query. Check `gdac help node`
+Alpha 3 supports a read-only query. Check `gdac help node`
 for `roots` first. Alpha 1 and Alpha 2 use the
 [local configuration](#alpha-1-and-alpha-2) below.
 
@@ -1607,7 +1608,7 @@ conventions.
   time limit on the interrupt script. For a pause or preemption, the
   script must wait for a recoverable state before returning success.
   GDAC also waits for the original execution unit to exit and verifies
-  release. On development builds independent work may start on a spare
+  release. In Alpha 3, independent work may start on a spare
   GPU during a preemption if it fits before and after the handoff and
   respects existing promises. Check the latest attempt's `stops`, `main` and `released` in
   `gdac --json job JOB`. A client timeout leaves the outcome unconfirmed.

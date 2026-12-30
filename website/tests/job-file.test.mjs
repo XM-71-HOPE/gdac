@@ -71,8 +71,8 @@ test('the package and environment settings work with the training command', t =>
   }
 });
 
-test('job options in the development guide work only on a matching CLI', t => {
-  const development = execFileSync(cli, ['help', 'submit'], { encoding: 'utf8' }).includes('--publish');
+test('Alpha 3 job options work only on a matching CLI', t => {
+  const hasWorkloads = execFileSync(cli, ['help', 'submit'], { encoding: 'utf8' }).includes('--publish');
   const [, project] = examples;
   const change = value => project.replace('>=1.3.0, <2.0.0', value);
   for (const example of [
@@ -83,7 +83,7 @@ test('job options in the development guide work only on a matching CLI', t => {
     change('1.*.0-alpha.*'), change('1.3.0-alpha.x'), change('>=1.1.0-alpha.2, <2.0.0'),
   ]) {
     const result = copyTemplate(t, example);
-    assert.equal(result.status, development ? 0 : 1, result.stderr || example);
+    assert.equal(result.status, hasWorkloads ? 0 : 1, result.stderr || example);
   }
   for (const value of ['1.x.0', '1.0.0-alpha.0*', '1.0.0+build', '1.0.0-alpha.01', '>=1.*.*']) {
     assert.equal(copyTemplate(t, change(value)).status, 1, value);

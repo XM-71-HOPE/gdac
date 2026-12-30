@@ -1,6 +1,6 @@
 # 从预处理到训练
 
-本页记录 CQA 和 violet-vision 试用后确定的调度与交付规则。以下接口属于当前开发版，已发布的 Alpha 1 和 Alpha 2 不包含这些功能。见[可运行示例](../../OPERATIONS.md#from-preprocessing-to-training)和[验证记录](../../DEVELOPMENT.md)。
+本页记录 CQA 和 violet-vision 试用后确定的调度与交付规则。以下接口自 `v0.1.0-alpha.3` 起提供。见[可运行示例](../../OPERATIONS.md#from-preprocessing-to-training)和[验证记录](../../DEVELOPMENT.md)。
 
 ## CPU-only 与调度
 
@@ -139,7 +139,7 @@ Job 的 `--path` 限定服务端扫描范围。导出 `tokens` 不读取平级�
 
 ### 输入预检
 
-现有 `requires.package` 允许引用尚未登记的包。包名和版本约束格式合法即可通过该项提交校验。预检另行检查当前是否有匹配副本或获准使用的在线来源。首次登记之前，`submit` 可以入队等待，`check` 仍会报告缺少输入。[验证记录](../../DEVELOPMENT.md#waiting-for-a-package-before-its-first-import-t14-t83-baseline)覆盖两个 Alpha 版本。
+现有 `requires.package` 允许引用尚未登记的包。包名和版本约束格式合法即可通过该项提交校验。预检另行检查当前是否有匹配副本或获准使用的在线来源。首次登记之前，`submit` 可以入队等待，`check` 仍会报告缺少输入。[验证记录](../../DEVELOPMENT.md#waiting-for-a-package-before-its-first-import-t14-t83-baseline)覆盖 Alpha 1 和 Alpha 2。
 
 没有可用版本时，`check --details` 在 `inputs` 中附带 `expected_from`，从匹配的预留版本映射到生产者 Job ID。原因中显示发布进度，保留原有的缺包原因和退出码。若允许的范围已有可用版本，按正常规则选用，无需等待尚未发布的更新版本。
 

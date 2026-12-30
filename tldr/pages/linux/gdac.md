@@ -1,6 +1,6 @@
 # gdac
 
-> Schedule jobs on Linux GPU hosts. Development builds also support CPU-only jobs.
+> Schedule jobs on Linux GPU hosts. Alpha 3 also supports CPU-only jobs.
 > Use `gdac tui` for the interactive dashboard or `gdac help <command>` for options.
 
 - Preview a scheduling round from a local snapshot without starting a daemon:
@@ -31,6 +31,6 @@
 
 `gdac plan --live`
 
-- Copy all outputs into a new directory (development builds also support `gdac job export` with `--path`):
+- Copy all outputs into a new directory (Alpha 3 also supports `gdac job export` with `--path`):
 
 `gdac fetch {{job_id}} {{path/to/new_directory}}`

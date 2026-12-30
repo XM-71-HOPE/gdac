@@ -40,7 +40,7 @@ If the report names an unmet dependency, inspect **that ID** next.
 A failed training job can leave its evaluation waiting indefinitely
 for `success`. No amount of free memory will release that dependency.
 
-On a development build, a successful producer can still have a failed
+In Alpha 3, a successful producer can still have a failed
 publication. In `gdac --json job PRODUCER_ID` look for `publish_failed`
 under `publications`. See [how to retry just that output](/gdac/book/from-preprocessing-to-training/#what-if-publication-fails).
 

@@ -148,8 +148,8 @@ at the top**, before the first TOML table.
 environment = "envs/train@1.0.0"
 ```
 
-Use an exact version when the runs need the same environment. Development
-builds also allow [input constraints](/gdac/reference/job-file/#prereleases-and-patterns-development)
+Use an exact version when the runs need the same environment. Alpha 3
+also allows [input constraints](/gdac/reference/job-file/#prereleases-and-patterns-alpha-3)
 such as `envs/train@1.*.*`. The package travels under the reserved alias
 `gdac-environment`. A transfer carries the definition and any files
 you put in it. The destination still needs the tools and access
@@ -203,8 +203,8 @@ its saved outputs before submitting a replacement.
 
 ## Six runs of the same program
 
-On a **development build**, suppose you submit six training jobs, one
-per seed. Each needs the whole card. Should the node start six installs?
+Suppose you submit six training jobs to an Alpha 3 node, one per seed.
+Each needs the whole card. Should the node start six installs?
 
 The node first asks which jobs it could dispatch if their environments
 were ready. With one free GPU and equal priorities, that's the first
@@ -260,7 +260,7 @@ empty directory on its first run. Include the profile in a package and
 pass its path under `inputs/` to the program.
 
 A fresh directory on resume tells you which files the program can see.
-The old directory can still occupy space on disk. On development builds,
+The old directory can still occupy space on disk. In Alpha 3,
 `gdac --json node storage NODE` counts session files under
 `breakdown_bytes.other`. Environment cleanup leaves these files alone.
 
@@ -283,7 +283,7 @@ For example, if the job started on `server`, the unused instance on
 stays protected. Adding `--apply` removes eligible instances and
 leaves job outputs, package replicas and shared caches in place.
 
-On development builds automatic cleanup defaults to **seven days from
+In Alpha 3, automatic cleanup defaults to **seven days from
 the first confirmation that cleanup is safe**. An old instance first
 assessed today gets its full retention period. An unused instance that
 has definitively been replaced can be reclaimed sooner once outstanding

@@ -16,7 +16,7 @@ CLI 和 TUI 命令栏共用命令目录与解析规则。参见[使用说明](..
 | 包和副本 | `package export REF NEW_DIR`、`package list`、`package transfer REF --to NODE`、`package rm REF --node NODE`、`package prune --node NODE --auto`、`package forget --broken --node NODE` |
 | 网络成员 | `network invite`、`network join`、`network leave`、`network remove NODE`、`network forget NODE` |
 | 设备详情与设置 | `node inspect NODE`、`node sharing NODE on` |
-| [Package Roots](FILES_AND_ENVIRONMENT.md#package-roots)（开发版设计） | `node roots list --node NODE`、`node roots add PATH`、`node roots remove PATH` |
+| [Package Roots](FILES_AND_ENVIRONMENT.md#package-roots)（自 Alpha 3 起） | `node roots list --node NODE`、`node roots add PATH`、`node roots remove PATH` |
 | 本地模板 | `template list`、`template show NAME`、`template edit NAME` |
 
 `package rm` 指定某台机器上的一份副本，`package prune` 按保护规则筛选可清理的副本，`network remove` 让成员退出网络。三者不互为别名。命令分组本身不授予远程删除、绕过副本保护或强制退网的能力。

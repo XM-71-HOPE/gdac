@@ -7,18 +7,19 @@ You type commands into **`gdac`**. The **`gdacd`** daemon runs on a
 node. Keep the two programs together so `gdac start` can find the
 matching daemon. Use the same release on all machines.
 
-For a new installation, build `v0.1.0-alpha.2` from source. If you
+For a new installation, build `v0.1.0-alpha.3` from source. If you
 already have the [Alpha 1 pilot archive](#use-the-linux-amd64-archive),
-you can use it for the exercises.
+you can use it for the introductory exercises.
 
 ## Build from source
 
-Use Linux with Go 1.26 or later and Make. The build uses the source
-in your current checkout. For Alpha 2, use the `v0.1.0-alpha.2` tag.
-Start in the directory containing `go.mod` and `examples/`. The first
-build may download Go modules.
+Use Linux with Go 1.26 or later and Make. In a fresh Git clone, select
+the tag before building. If you have already extracted the source for
+that tag, skip the first line. Start in the directory containing
+`go.mod` and `examples/`. The first build may download Go modules.
 
 ```sh
+git switch --detach v0.1.0-alpha.3
 go version
 make build
 export PATH="$PWD/bin:$PATH"
@@ -60,30 +61,30 @@ gdac --version
 ## Check the revision
 
 `gdac --version` prints the Git revision recorded when the binary was
-built. Compare its first seven characters with either column below.
-The original pilot binaries predate a Git metadata change. Each pair
-identifies the same source tree. Builds without Git metadata can report
-`devel`. A build from the tip of `main` can have a later revision.
+built. Compare its first seven characters with the table below. The
+two original pilot builds predate a Git metadata change. Each pilot
+revision identifies the same source tree as the tag in its row.
 
-| Git tag | Current revision | Pilot build | Entry role |
+| Git tag | Tag revision | Pilot build | What this version adds |
 | --- | --- | --- | --- |
-| `v0.1.0-alpha.2` | `1e646e3` | `26df1f4` | Relay requests and store packages. |
-| `v0.1.0-alpha.1` | `c5ff3fe` | `c6cf9ac` | Relay requests. |
+| `v0.1.0-alpha.3` | `afdcda1` | — | CPU-only jobs, output publication, package roots and storage limits. |
+| `v0.1.0-alpha.2` | `1e646e3` | `26df1f4` | Entry nodes can also store and transfer packages. |
+| `v0.1.0-alpha.1` | `c5ff3fe` | `c6cf9ac` | GPU jobs and Entry nodes that relay requests. |
 
-### Development builds
+Builds without Git metadata can report `devel`. A build from `main`
+can have a later revision. A `+modified` suffix means two builds at
+the same revision can differ.
 
-Check `gdac help node` for `max-cpu-only-jobs`, `roots` and `storage`.
-Check `gdac help submit` for `--publish`. These additions are outside the
-two alpha releases. A `+modified` suffix means two builds at the same
-revision can differ. Run the same pair of binaries across the network.
-For the full list, see [development commands](/gdac/reference/commands/#development-builds).
+To check whether your client understands the [Alpha 3 commands](/gdac/reference/commands/#added-in-alpha-3),
+look for `max-cpu-only-jobs`, `roots` and `storage` in `gdac help node`
+and `--publish` in `gdac help submit`. Use the same pair of binaries
+across the network.
 
 ## Upgrade a network
 
-To [store packages on an Entry](/gdac/book/packages-and-replicas/#can-you-close-the-laptop),
-update the whole network to Alpha 2 or later. **Rolling upgrades are
-unsupported.** An older voting host can discard fields it doesn't
-recognize when it saves the queue.
+**Upgrade the whole network together.** GDAC doesn't support rolling
+upgrades. An older voting host can discard fields it doesn't recognize
+when it saves the queue, including Alpha 3 publication reservations.
 
 Schedule a maintenance window. Stop submissions and let critical work
 finish. Stop every old daemon before starting any new ones. Install the
@@ -91,10 +92,10 @@ same release of both programs on each host. Keep an offline machine
 disconnected until you've updated it too.
 
 Start the updated voting hosts first, followed by Workers and Entries.
-Allow a few seconds for old sessions to expire. Wait for the node to
-show `online` and `ready` before querying roots or storage. A daemon
-can answer some requests before that first fresh report. Check `gdac nodes` and
-`gdac jobs -a` before submitting more work. The revision printed by
+Allow a few seconds for old sessions to expire. Check `gdac nodes`
+for an `online` report before querying roots or storage. Nodes that
+run jobs should also report `ready`. Check `gdac jobs -a` before
+submitting more work. The revision printed by
 `gdac --version` identifies only the local client.
 
 ## Try an offline plan

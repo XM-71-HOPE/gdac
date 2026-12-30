@@ -13,11 +13,36 @@ the release criteria. This page records what has actually been tested.
 | Package transfer, cleanup and isolated environments | T07 staging, T22 and T30 automatic transfers, T61 repair and T68 retention checks tested. Two-daemon TLS transfer, job input read, deduplication and protected cleanup exercised with a small local package. |
 | Terminal client and operations guide | English CLI and TUI, interactive selection, submission and controls. A separate pseudo-terminal smoke test reached a live daemon, switched views and verified terminal restoration on exit. |
 
-## Documentation and skill compatibility (T80–T88)
+## Alpha 3 release checks
 
-The [website test instructions](website/README.md#test-the-exercises)
-cover three builds. We extracted sources from both local alpha tags and
-built both programs for each tag. We also built the working tree. Each
+The local tag `v0.1.0-alpha.3` points to `afdcda1`, including the H and L
+dashboard shortcuts. We built the tag in two clean local clones on Linux
+amd64 with Go 1.27.5. Both copies of each program matched byte for byte.
+The earlier build from the same commit before tagging had a different
+module version. Check both programs with `go version -m bin/gdac bin/gdacd`
+when assembling release archives. The CLI alone reports the revision.
+
+The [installation guide](website/src/content/docs/installation.md#check-the-revision)
+on `main` lists the three tag revisions. The [documentation tests](website/README.md#test-the-exercises)
+rejected Alpha 2 under the Alpha 3 profile and Alpha 1 under the Alpha 2
+profile. The updated site built 30 pages, passed internal link and
+download checks, and the standalone skill passed its format check.
+
+| Local tag | Offline documentation tests | Loopback exercises |
+| --- | --- | --- |
+| `v0.1.0-alpha.1` | 25 passed | 4 passed, 2 unsupported |
+| `v0.1.0-alpha.2` | 25 passed | 4 passed, 2 unsupported |
+| `v0.1.0-alpha.3` | 25 passed | 6 passed |
+
+The Alpha 3 build also passed the terminal smoke test and the offline
+recovery plan from the installation guide. These checks used temporary
+directories, loopback and virtual GPU capacity. No live network or
+physical GPU participated in this release check.
+
+## Documentation and skill compatibility before Alpha 3 (T80–T88)
+
+For the initial compatibility pass, we built both programs from
+Alpha 1, Alpha 2 and the working tree. Each
 passed 25 offline tests, including command tables, job parsing, skill
 examples and the differences in CPU-only, Python and version syntax.
 The site built 30 pages with valid internal links. The skill, host policy,
@@ -147,8 +172,8 @@ Attempts to approve a symlink, the deployment's parent and a private
 node directory failed. This tested a stopped, single-node upgrade with
 one linked package. Mixed versions are unsupported.
 
-The [command reference](website/src/content/docs/reference/commands.md#development-builds)
-separates the two tagged releases from the development commands.
+The [command reference](website/src/content/docs/reference/commands.md#added-in-alpha-3)
+separates commands added in Alpha 3 from those in Alpha 1 and Alpha 2.
 The 29-page build, internal link validation and download comparisons
 passed. All 23 offline documentation tests passed separately against
 builds from Alpha 1, Alpha 2 and the development tree with Package Roots.
@@ -927,7 +952,7 @@ concurrent allocations, selecting a stable minimum set of 16 victims.
 
 ## English documentation and runnable examples
 
-The [English site](website/README.md) covers `v0.1.0-alpha.1`
+The [English site](website/README.md) initially covered `v0.1.0-alpha.1`
 (`c5ff3fe`) and `v0.1.0-alpha.2` (`1e646e3`). The first local pilot
 tag was renamed from `v0.1.0` to `v0.1.0-alpha.1` at the same commit.
 The original Linux amd64 archive retains its filename and contents.

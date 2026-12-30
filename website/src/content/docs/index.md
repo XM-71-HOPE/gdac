@@ -3,7 +3,7 @@ title: GDAC documentation
 description: Install GDAC, submit a GPU job on Linux and understand scheduling and recovery.
 ---
 
-GDAC schedules GPU jobs on one or more Linux machines. You submit a
+GDAC schedules GPU and CPU-only jobs on Linux GPU hosts. You submit a
 command and its resource requirements to the queue. GDAC decides when
 and where the job can run.
 
@@ -13,8 +13,8 @@ GPU and memory usage.
 
 ## Getting started
 
-[Build GDAC v0.1.0-alpha.2](/gdac/installation/#build-from-source) or
-use the [Alpha 1 pilot archive](/gdac/installation/#use-the-linux-amd64-archive).
+[Build GDAC v0.1.0-alpha.3](/gdac/installation/#build-from-source).
+If you already have GDAC, [check your revision](/gdac/installation/#check-the-revision).
 You can inspect a scheduling decision without starting the daemon or
 using a GPU.
 
@@ -46,7 +46,7 @@ and retrieve its output, follow [Your First Job](/gdac/your-first-job/).
 9. [Packages and Replicas](/gdac/book/packages-and-replicas/) follows
    two editions of a dataset across machines.
 10. [From Preprocessing to Training](/gdac/book/from-preprocessing-to-training/)
-    shows how a CPU-only job can supply six trainers on a development build.
+    shows how a CPU-only job can supply six trainers in Alpha 3.
 11. [Environments and Outputs](/gdac/book/environments/) explains
     which files and Python libraries survive a pause.
 12. [Nodes and Networks](/gdac/book/nodes-and-networks/) looks at

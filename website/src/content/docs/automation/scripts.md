@@ -73,7 +73,7 @@ An `unknown` result doesn't prevent exit 0 if a different node fits.
 | `blocked` | `node_id`, `node_label`, `ram`, `vram`, `no_gpu`, `gpu_match`, `gpu_set`, `hardware`, `missing_inputs` |
 | `unknown` | `resource_unavailable`, `gpu_unverified` |
 
-Development builds can also report `cpu_disabled` when a node accepts
+Alpha 3 can also report `cpu_disabled` when a node accepts
 no CPU-only jobs. A `missing_inputs` result can include a matching
 reservation in `nodes[ID].inputs[ALIAS].expected_from`, keyed by the full `NAME@VERSION`.
 That job may still be producing the data. Check
@@ -136,7 +136,7 @@ the same request ID is a conflict. A different request ID can create
 another job. A template edited between calls can change the payload.
 
 Explicit request IDs apply to submission, job edits and controls,
-node policy changes and, in development builds, `job publish`,
+node policy changes and, in Alpha 3, `job publish`,
 `job retry-publish` and `job abandon-publish`. Package operations, membership changes
 and read-only commands reject them. For those operations, inspect
 the relevant state before deciding what to do about a lost reply.

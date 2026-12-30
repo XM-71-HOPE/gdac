@@ -4,6 +4,7 @@ import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { network } from './loopback.mjs';
+import { checkProfile } from './profile.mjs';
 
 function sample(name) {
   return new URL('../../examples/' + name + '.toml', import.meta.url);
@@ -12,7 +13,9 @@ function sample(name) {
 // Opt-in. Only our tiny fixtures enter the temporary catalog.
 test('a CPU producer supplies one package to a GPU consumer', async t => {
   const { dir, gdac, json, start, ready, completed, run } = network(t);
-  if (!gdac('help', 'submit').includes('--publish')) return t.skip('requires development build');
+  const canPublish = gdac('help', 'submit').includes('--publish');
+  checkProfile(canPublish, () => json('--version'));
+  if (!canPublish) return t.skip('requires Alpha 3 or later');
   gdac('init', '--virtual', '16GiB', '--port', process.env.GDAC_TEST_PORT || '34870');
   await start();
   const ref = 'demo/tokens@1.0.0';
@@ -54,7 +57,9 @@ test('a CPU producer supplies one package to a GPU consumer', async t => {
 
 test('the link-only path respects node storage and chooses prereleases explicitly', async t => {
   const { dir, gdac, json, start, run } = network(t);
-  if (!gdac('help', 'node').includes('storage-limit')) return t.skip('requires development build');
+  const hasStorageLimit = gdac('help', 'node').includes('storage-limit');
+  checkProfile(hasStorageLimit, () => json('--version'));
+  if (!hasStorageLimit) return t.skip('requires Alpha 3 or later');
   gdac('init', '--virtual', '16GiB', '--port', process.env.GDAC_TEST_PORT || '34870');
   await start();
   const node = 'local';

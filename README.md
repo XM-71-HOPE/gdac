@@ -71,16 +71,16 @@ trusted operators. A worker has access to the data and commands
 it runs. Use disposable inputs to test your own checkpoint and recovery
 scripts before trusting them with a long run.
 
-The [installation guide](website/src/content/docs/installation.md)
-covers both alpha releases. `v0.1.0-alpha.2` adds [package storage on
-an Entry](OPERATIONS.md#manage-packages-on-a-worker-or-entry).
-
-The development build can [run CPU preprocessing and publish its
-outputs](website/src/content/docs/book/from-preprocessing-to-training.mdx).
-It also adds [package roots](OPERATIONS.md#register-a-dataset-where-it-already-lives),
+For a new network, [build `v0.1.0-alpha.3`](website/src/content/docs/installation.md#build-from-source).
+You can now [preprocess a dataset once and share the result across training
+jobs](website/src/content/docs/book/from-preprocessing-to-training.mdx).
+Alpha 3 also adds [package roots](OPERATIONS.md#register-a-dataset-where-it-already-lives),
 [prerelease versions](OPERATIONS.md#choose-a-package-version) and
 [per-node storage limits](OPERATIONS.md#check-and-limit-storage).
-Both alpha releases predate these additions.
+
+Already running GDAC? [Identify your build](website/src/content/docs/installation.md#check-the-revision)
+with `gdac --version`. [Package storage on an Entry](OPERATIONS.md#manage-packages-on-a-worker-or-entry)
+is available starting with `v0.1.0-alpha.2`.
 
 Run the same GDAC release on every node. Follow the
 [network upgrade procedure](OPERATIONS.md#upgrade-a-network) when changing

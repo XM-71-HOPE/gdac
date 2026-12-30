@@ -8,8 +8,7 @@ next: false
 A job file is a TOML document. Give it a name, a host RAM budget and
 a start command. For GPU work add a VRAM budget **per GPU**. A local
 template uses the same format. Alpha 1 and Alpha 2 require a GPU request.
-Sections marked **development** require an
-[updated network](/gdac/installation/#upgrade-a-network).
+For features marked **Alpha 3**, [update the entire network](/gdac/installation/#upgrade-a-network).
 
 ```toml
 name = "where"
@@ -93,7 +92,7 @@ of bytes or strings with `B`, `KiB`, `MiB`, `GiB` or `TiB`. For example,
 | `[requires.node]` | `id` | Exact node ID. Omit to allow any node. |
 | `[requires.node]` | `labels` | Array of labels the node must have. Defaults to `[]`. |
 
-### CPU-only jobs (development)
+### CPU-only jobs (Alpha 3)
 
 Omit `[requires.gpu]` entirely. An empty table, a count of zero, GPU
 preferences, GPU exclusivity or an environment that requires a GPU
@@ -155,7 +154,7 @@ Each node prefers its highest available matching local version.
 Once the job starts, later attempts use the same input manifests.
 See [Packages and Replicas](/gdac/book/packages-and-replicas/).
 
-### Prereleases and patterns (development)
+### Prereleases and patterns (Alpha 3)
 
 Specify a full three-part base version. An optional hyphen introduces
 dot-separated identifiers of ASCII letters, digits and hyphens. Numeric
@@ -177,7 +176,7 @@ prereleases only for its own base, subject to every comparison in the
 range. `1.x.0` is invalid. In `1.3.0-alpha.x` the `x` is literal.
 Registration and publication always take an exact version.
 
-## Publish outputs (development)
+## Publish outputs (Alpha 3)
 
 Under `[publish]`, quote each key, for example
 `"demo/tokens@1.0.0" = "tokens"`. The value selects a subdirectory
@@ -199,7 +198,7 @@ fields belong in `[environment]`. Put runtime settings under
 | Form | Settings |
 | --- | --- |
 | Native | Omit `environment` or set `runtime = "native"`. Takes no runtime settings. |
-| Environment package | Set `package = "envs/train@1.0.0"`. Omit `runtime` and its settings. Both alphas require an exact version. Development also accepts input constraints, for example `"envs/train@1.*.*"`. The top-level shorthand is `environment = "envs/train@1.0.0"`. |
+| Environment package | Set `package = "envs/train@1.0.0"`. Omit `runtime` and its settings. Alpha 1 and Alpha 2 require an exact version. Alpha 3 also accepts input constraints, for example `"envs/train@1.*.*"`. The top-level shorthand is `environment = "envs/train@1.0.0"`. |
 | Python | Set `runtime = "venv"`. The only supported `manager` is `"uv"`, the default. Choose a project, list dependencies or omit both. |
 | Docker (experimental) | Set `runtime = "docker"`. Supply only `image`, a nonempty image reference that doesn't begin with `-`. |
 
@@ -209,7 +208,7 @@ installs those packages. Each entry must be nonblank and may not
 start with `-`. Runtime preparation can download dependencies or
 images even when `auto_transfer` is off. See [Environments](/gdac/book/environments/).
 
-**Development** adds two independent venv settings. Set `python = "3.12"`
+**Alpha 3** adds two independent venv settings. Set `python = "3.12"`
 under `[environment.config]` for an inline venv, or under `[config]` in
 the environment package's `gdac.toml`. Specify a Python 3 minor version.
 GDAC uses `/usr/bin/python3.12` on the node. Omitting it selects
@@ -309,7 +308,7 @@ files and local templates. They affect just that invocation.
 | `--name NAME` | Supply or replace `name`. |
 | `--description TEXT` | Replace the description. Use `--description ""` to clear it. |
 | `--require JOB[:EVENT]`, `--when JOB:running` | Append conditions to the corresponding arrays. Repeat to add more. |
-| `--publish NAME@VERSION=SUBDIR` | Development only. Append a publication target. Repeat for distinct targets. |
+| `--publish NAME@VERSION=SUBDIR` | Append a publication target (Alpha 3). Repeat for distinct targets. |
 | `--auto-transfer` | Enable automatic package transfers. A check only looks up possible sources. |
 | `--exclusive`, `--exclusive-node` | Override `exclusive` with `"gpu"` or `"node"`. Choose at most one. |
 

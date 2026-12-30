@@ -141,7 +141,7 @@ the last entry in `attempts`.
 | The script succeeded and `main.phase` is still `running` | The trainer still has to exit. The job can show `running` again during this interval. |
 | Both commands exited successfully and `released` is absent or false | GDAC still has to confirm resource release. Even a job marked `paused` can be at this step. |
 
-On development builds, `gdac job JOB_ID` and the dashboard also show
+In Alpha 3, `gdac job JOB_ID` and the dashboard also show
 the current step. Before the script runs, GDAC can be waiting for
 preflight, authorization or start confirmation. After it runs, distinguish
 `waiting for main command to exit` from `waiting for resource verification`.

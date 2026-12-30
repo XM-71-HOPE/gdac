@@ -34,7 +34,7 @@ A published page carries no guarantee of line-by-line human review.
   counter and a second job against one simulated card. It checks the
   interrupt reason, the saved step and the finalization count.
 - **[From Preprocessing to Training](/gdac/book/from-preprocessing-to-training/)**
-  uses a development build. A CPU-only job publishes three lines and
+  uses Alpha 3. A CPU-only job publishes three lines and
   a second job reads them with a virtual GPU allocation. The storage
   exercise uses tiny fixtures in a separate temporary network.
 
@@ -52,13 +52,13 @@ checkpoint and continues at the expected step.
 
 ## When a page and the CLI disagree
 
-The introductory exercises work with both alpha releases. [Storing packages
+The introductory exercises work with all three alpha releases. [Storing packages
 on an Entry](/gdac/book/packages-and-replicas/#can-you-close-the-laptop)
 requires `v0.1.0-alpha.2` or later. Compare `gdac --version` with
 the [release revisions](/gdac/installation/#check-the-revision).
 For a grouped command, use its full path, such as `gdac help package verify`.
 
-We tested both builds on loopback with simulated GPU capacity. Real
+We tested all three tags on loopback with simulated GPU capacity. Real
 multi-GPU training, rented machines and a live Docker engine still need
 validation. GDAC requires a [coordinated network upgrade](/gdac/installation/#upgrade-a-network).
 

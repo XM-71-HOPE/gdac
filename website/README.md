@@ -1,13 +1,10 @@
 # GDAC documentation
 
-The English site covers `v0.1.0-alpha.1` (`c5ff3fe`) and
-`v0.1.0-alpha.2` (`1e646e3`). Entry storage starts with Alpha 2.
-Keep introductory exercises usable with both builds. Clearly mark
-development-only lessons and test them on a matching CLI and daemon. List commands added after
-Alpha 2 in the [development section](src/content/docs/reference/commands.md#development-builds)
-of the command reference and verify them against the development CLI.
-The site lives on `main` and builds
-independently of GDAC.
+The English site on `main` covers [three alpha releases](src/content/docs/installation.md#check-the-revision).
+Keep introductory exercises usable with all three. Entry storage starts
+with Alpha 2. CPU-only jobs and publication start with Alpha 3. Mark the
+first release that supports each lesson and test it with a matching CLI
+and daemon. See [commands added in Alpha 3](src/content/docs/reference/commands.md#added-in-alpha-3).
 
 ## Work locally
 
@@ -51,33 +48,43 @@ own daemons. You can still use `npm run test:first-job` for just the greeting.
 | Packages and Replicas | `tests/books.mjs` | 31870–31872 |
 | Add a worker | `tests/network.mjs` | 32870–32875 |
 | Test a handoff | `tests/handoff.mjs` | 33870–33872 |
-| CPU publication, link registration, limits and version selection (development) | `tests/workloads.mjs` | 34870–34872 |
+| CPU publication, link registration, limits and version selection (Alpha 3) | `tests/workloads.mjs` | 34870–34872 |
 
 Set `GDAC_TEST_PORT` to change the first port for single-node tests
 or `GDAC_NETWORK_PORT` for the two-node test. Run them sequentially.
 The npm scripts build the local binaries. Neither suite needs a physical
 GPU or access to a personal network.
 
-To test an extracted release instead, run the Node tests directly with
-`GDAC_TEST_ROOT` set to the absolute directory containing `bin/` and
-`examples/`. Review the executable source before running the tests.
+To test an existing build, run the Node tests directly from this directory.
+Set `GDAC_TEST_ROOT` to the absolute directory containing `bin/` and
+`examples/`. Review the executable source first. Run the following in a
+fresh shell so the overrides only apply to that session.
 
 ```sh
-GDAC_TEST_ROOT=/path/to/extracted-release node --test tests/*.test.mjs
-GDAC_TEST_ROOT=/path/to/extracted-release node --test --test-concurrency=1 tests/first-job.mjs tests/books.mjs tests/network.mjs tests/handoff.mjs tests/workloads.mjs
+export GDAC_TEST_ROOT=/path/to/alpha-3
+export GDAC_TEST_PROFILE=alpha.3
+node --test tests/*.test.mjs
+node --test --test-concurrency=1 tests/first-job.mjs tests/books.mjs tests/network.mjs tests/handoff.mjs tests/workloads.mjs
 ```
 
-When comparing builds, also set `GDAC_TEST_PROFILE=alpha` or
-`GDAC_TEST_PROFILE=development` for the offline tests. This checks the
-intended feature set even when `gdac --version` reports `devel`.
-The two workload tests skip on alpha releases. Require both to pass
-on the development build. The producer and consumer come directly
+Use `alpha.1`, `alpha.2` or `alpha.3` to check the feature set and the
+clean client revision against the installation guide. The two workload
+tests skip on Alpha 1 and Alpha 2. Both must pass on Alpha 3.
+For a build without Git metadata, `alpha` checks the older feature set
+and `development` checks the current one. These two profiles skip the
+revision check. The producer and consumer come directly
 from `examples/tokenize.toml` and `examples/use-tokens.toml`.
+
+For a release build, check out the tag before building both programs.
+Run `go version -m bin/gdac bin/gdacd` from the source root. Check the
+`mod` line for the tag and the build settings for the expected
+`vcs.revision` and `vcs.modified=false`. A binary built before tagging
+can have the same revision with a different module version.
 
 The site imports `hello.toml`, `books.toml`, `counter.toml`, `placement.json` and `queue.json` from
 the repository's `examples/` directory on `main`. The tutorial
 writes the job to a temporary file. The Book passes each snapshot to
-`gdac plan -` using a quoted here-document. Both alpha tags and the pilot
+`gdac plan -` using a quoted here-document. Alpha 1, Alpha 2 and the pilot
 archive predate these files, so keep the displayed shell blocks self-contained.
 
 ## Write for someone making a decision

@@ -20,8 +20,7 @@ gdac help package transfer
 You can also append `--help` to a command. In the dashboard, type
 `:help package transfer`. Use `gdac --version` to check the
 [client revision](/gdac/installation/#check-the-revision).
-If you built GDAC from a recent checkout, see the additional
-[development commands](#development-builds) for package roots, job
+See [commands added in Alpha 3](#added-in-alpha-3) for package roots, job
 outputs, node storage and environment settings.
 
 ## Start locally
@@ -146,10 +145,10 @@ for recovery and revocation.
 ## Manage packages
 
 `REF` stands for a version such as `datasets/books@1.3.0`. For local
-file operations, use an absolute `PATH` under the target node's `inbox`
-or an approved link root on either alpha release. On a development build,
-[query the effective roots](#where-can-i-register-a-dataset) first. Workers support package storage in both
-alpha releases. Entries support it starting with `v0.1.0-alpha.2`.
+file operations, use an absolute `PATH` on the target node. In Alpha 3,
+[query the effective roots](#where-can-i-register-a-dataset) first. In Alpha 1
+and Alpha 2, use the node's `inbox` or an approved link root. Workers can
+store packages in all three versions. Entries gained storage in Alpha 2.
 
 - `--via desk` chooses the API endpoint. For a voting target it must
   match that host. For package operations on a Worker or Entry, choose
@@ -240,10 +239,9 @@ The table omits the leading `gdac`.
 | `pin REF true`, `pin REF false` | `package pin REF`, `package unpin REF` |
 | `template`, `templates`, `template remove NAME` | `template list`, `template list`, `template rm NAME` |
 
-## Development builds
+## Added in Alpha 3
 
-**Alpha 1 and Alpha 2 do not include these commands.** Check
-`gdac help node` and `gdac help job` on your machine. Before upgrading,
+Check `gdac help node` and `gdac help job` on your machine. Before upgrading,
 plan a [maintenance window](/gdac/installation/#upgrade-a-network).
 
 ### Where can I register a dataset?
@@ -332,6 +330,6 @@ Running jobs can continue writing. See
 | `gdac node auto-gc NODE on` | Automatic environment cleanup defaults to on. Use `off` to disable it. |
 | `gdac node instance-retention NODE 7d` | Retain used instances for seven days from the first confirmation that cleanup is safe. |
 
-Use `gdac node gc NODE` to preview eligible instances. On development
-builds `--pin INSTANCE_ID` protects one and `--unpin INSTANCE_ID`
+Use `gdac node gc NODE` to preview eligible instances. In Alpha 3,
+`--pin INSTANCE_ID` protects one and `--unpin INSTANCE_ID`
 removes that protection. Only `--apply` performs manual cleanup.

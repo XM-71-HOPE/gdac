@@ -16,7 +16,7 @@ The tokens only have to be written once. Give that step its own job,
 give the result a package name and let each trainer ask for that package.
 Then two trainers can run together when a second GPU becomes available.
 
-**This chapter uses a development build.** Check for
+**This chapter requires Alpha 3 or later.** Check for
 `max-cpu-only-jobs` in `gdac help node` and `--publish` in
 `gdac help submit`. Use matching programs on every machine.
 [Alpha 1 and Alpha 2](/gdac/installation/#check-the-revision) require a
@@ -81,10 +81,10 @@ remain opt-in. Environment preparation can still download dependencies.
 
 ## Try it on a private node
 
-Use a Bash terminal with the development programs and
-[Bubblewrap ready](/gdac/installation/). Save the two files above in an
-empty directory and run the following there. In a development checkout
-you can use `examples/` directly. This starts a temporary network on
+In Bash, [check that GDAC and Bubblewrap are ready](/gdac/installation/).
+Save the two files above in an empty directory and run the following
+there. In an Alpha 3 checkout you can use `examples/` directly.
+This starts a temporary network on
 loopback ports 34870–34872 with simulated GPU capacity. Both shell
 commands really run.
 

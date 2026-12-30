@@ -37,7 +37,7 @@ conditions before deciding whether to submit.
 
 ## Check an in-place registration
 
-On a development build, try this before moving a large dataset.
+In Alpha 3, try this before moving a large dataset.
 
 > I want to keep the images on `desk`. Check which directories are
 > approved for registration, how much space GDAC is using and whether

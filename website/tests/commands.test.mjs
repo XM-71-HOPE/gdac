@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { resolve } from 'node:path';
 import { test } from 'node:test';
 import { cli } from './parse-job.mjs';
+import { checkProfile } from './profile.mjs';
 
 const page = readFileSync(new URL('../src/content/docs/reference/commands.md', import.meta.url), 'utf8');
 
@@ -14,7 +15,7 @@ test('command tables match the CLI help index and its groups', () => {
   function commands(...path) {
     const help = execFileSync(cli, ['help', ...path], { encoding: 'utf8' });
     const names = [...help.matchAll(/^  ([a-z-]+)\s+/gm)].map(m => m[1]);
-    // Both alphas have "job JOB" but no nested job actions.
+    // Alpha 1 and Alpha 2 have "job JOB" but no nested job actions.
     if (path[0] !== 'job') assert.ok(names.length, `No commands in gdac help ${path.join(' ')}`);
     return names;
   }
@@ -24,14 +25,11 @@ test('command tables match the CLI help index and its groups', () => {
     : [name]);
   const jobActions = commands('job');
   expected.push(...jobActions.map(action => `job ${action}`));
-  const profile = process.env.GDAC_TEST_PROFILE;
-  if (profile) {
-    assert.ok(['alpha', 'development'].includes(profile), 'Unknown GDAC_TEST_PROFILE');
-    assert.equal(jobActions.includes('export'), profile === 'development', 'Wrong GDAC build for this profile');
-  }
-  const [released, development] = page.split('\n## Development builds\n');
-  assert.ok(development, 'Missing development command table');
-  const source = jobActions.length ? page : released;
+  checkProfile(jobActions.includes('export'), () =>
+    JSON.parse(execFileSync(cli, ['--json', '--version'], { encoding: 'utf8' })));
+  const [common, added] = page.split('\n## Added in Alpha 3\n');
+  assert.ok(added, 'Missing Alpha 3 command table');
+  const source = jobActions.length ? page : common;
   const rows = [...source.matchAll(/^\| `gdac ([^`]+)` \|/gm)].map(m => m[1]);
   const documented = rows.filter(row => !row.startsWith('--json ')).map(row => {
     const [name, action] = row.split(' ');
@@ -42,7 +40,7 @@ test('command tables match the CLI help index and its groups', () => {
     const help = execFileSync(cli, ['help', 'node', 'roots'], { encoding: 'utf8' });
     for (const action of ['list', 'add', 'remove']) {
       assert.ok(help.includes(`node roots ${action}`));
-      assert.ok(development.includes(`node roots ${action}`));
+      assert.ok(added.includes(`node roots ${action}`));
     }
   }
 });
@@ -67,15 +65,15 @@ test('retired global --node becomes --via and the package filter stays --node', 
 test('the skill can distinguish the available job, input and storage operations', () => {
   const help = (...path) => execFileSync(cli, ['help', ...path], { encoding: 'utf8' });
   const skill = readFileSync(new URL('../../skills/gdac/SKILL.md', import.meta.url), 'utf8');
-  const development = help('job').includes('retry-publish');
+  const hasWorkloads = help('job').includes('retry-publish');
   for (const [path, token] of [
     ['node', 'max-cpu-only-jobs'], ['node', 'roots'], ['node', 'storage-limit'],
     ['check', '--publish'], ['submit', '--publish'], ['package', 'export'],
   ]) {
-    assert.equal(help(path).includes(token), development, path + ' ' + token);
+    assert.equal(help(path).includes(token), hasWorkloads, path + ' ' + token);
   }
   for (const command of ['package link', 'package inspect', 'fetch', 'check', 'submit',
-    ...(development ? ['node storage', 'node roots', 'job export', 'package export', 'job retry-publish'] : []),
+    ...(hasWorkloads ? ['node storage', 'node roots', 'job export', 'package export', 'job retry-publish'] : []),
   ]) {
     const usage = help(...command.split(' ')).split('\n')[0];
     assert.ok(usage.startsWith('Usage: gdac ' + command), usage);
