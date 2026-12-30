@@ -28,6 +28,10 @@ node before you stop it.
    you need the attempt IDs. The report can include command text.
 4. Press Esc to return. Use `/`, Ctrl+U and Enter to clear the search.
 
+Use Shift+Tab for the previous tab and Tab for the next. Development
+builds also accept uppercase `H` and `L`, respectively. From Jobs, press
+`H` to wrap around to Templates and `L` to return.
+
 To find only failures, open the filter with `f`. Use ↑ and ↓ to move
 and ← and → to change a setting. Choose a closed time window and
 the failed state. Enter applies the filter and Esc discards the

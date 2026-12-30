@@ -129,6 +129,10 @@ start = "python -c 'import sys; assert sys.prefix != sys.base_prefix' && echo ve
                      stderr=slave, env=env) as dashboard:
             expect(master, b"Scheduler  local")
             assert server.poll() is None
+            os.write(master, b"H")
+            expect(master, b"LOCAL TEMPLATES")
+            os.write(master, b"L")
+            expect(master, b"[1 Jobs")
             os.write(master, b"\t")
             expect(master, b"[2 Nodes")
             os.write(master, b"\r")

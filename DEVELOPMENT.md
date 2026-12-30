@@ -738,6 +738,12 @@ an existing destination.
 
 ## Additional end-to-end checks
 
+`TestDashboardTabShortcuts` cycles through all four tabs in both directions,
+checks that Jobs keeps its selection and types uppercase H and L in the
+command bar. `TestInspectorNavigation` checks the search field. The PTY test
+uses the same shortcuts to cross the Jobs and Templates boundary in both
+directions on an isolated loopback network with a virtual GPU.
+
 `TestListHeadersAndMenuHints`, `TestEmptyListMessages` and
 `TestEmptyJobFilters` exercise simulated terminal frames at 24–120 columns,
 including the 24×12 phone layout. They check the aligned scheduler and

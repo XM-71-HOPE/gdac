@@ -355,15 +355,42 @@ func TestInspectorNavigation(t *testing.T) {
 		t.Fatal("lost job selection")
 	}
 	d.input('/')
-	for _, k := range "lvo123" {
+	for _, k := range "lvo123HL" {
 		d.input(k)
 	}
-	if string(d.text) != "lvo123" || d.tab != jobsTab || d.details {
+	if string(d.text) != "lvo123HL" || d.tab != jobsTab || d.details {
 		t.Fatal("keys consumed by shortcuts")
 	}
 	d.text = []rune(strings.Repeat("训练🏁", 60))
 	if !strings.Contains(checkedRows(t, &d, 51, 12)[9], "▏") {
 		t.Fatal("lost cursor")
+	}
+}
+
+func TestDashboardTabShortcuts(t *testing.T) {
+	d := dashboardFixture()
+	d.home = t.TempDir()
+	d.frame(80, 24)
+	d.input('j')
+	job := d.selected
+	for _, step := range []struct {
+		key  rune
+		want dashboardTab
+	}{
+		{'L', nodesTab}, {'L', overviewTab}, {'L', templatesTab}, {'L', jobsTab},
+		{'H', templatesTab}, {'H', overviewTab}, {'H', nodesTab}, {'H', jobsTab},
+	} {
+		action, quit := d.input(step.key)
+		if action != nil || quit || d.tab != step.want {
+			t.Fatalf("%c: got tab %d, want %d", step.key, d.tab, step.want)
+		}
+		if d.tab == jobsTab && d.selected != job {
+			t.Fatal("lost job selection on return")
+		}
+	}
+	typeKeys(&d, ":HL")
+	if d.tab != jobsTab || d.command == nil || string(d.command.text) != "HL" {
+		t.Fatal("tab shortcuts intercepted command input")
 	}
 }
 

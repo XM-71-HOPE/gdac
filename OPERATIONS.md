@@ -846,7 +846,8 @@ local templates but cannot submit jobs.
 | Key | Action |
 | --- | --- |
 | 1 / 2 / 3 / 4 | Open Jobs, Nodes, Overview or Templates |
-| Tab / Shift+Tab | Cycle through the views |
+| H or Shift+Tab | Go to the previous tab, wrapping from Jobs to Templates |
+| L or Tab | Go to the next tab, wrapping from Templates to Jobs |
 | o | Open Overview or return to the last list |
 | g / n / a | In desktop Overview, focus GPUs, Nodes or Allocations |
 | Enter | Open the selected job or node menu, preview a template, or expand and restore the focused Overview panel |

@@ -318,10 +318,10 @@ func (d *dashboard) input(k rune) (*control.Action, bool) {
 	switch k {
 	case 'q':
 		return nil, true
-	case '\t':
+	case '\t', 'L':
 		d.switchTab((d.tab + 1) % tabCount)
 		return nil, false
-	case keyBackTab:
+	case keyBackTab, 'H':
 		d.switchTab((d.tab + tabCount - 1) % tabCount)
 		return nil, false
 	case '1', '2', '3', '4':

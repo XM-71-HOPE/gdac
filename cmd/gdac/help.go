@@ -29,7 +29,7 @@ var helpGroups = []struct {
 		{"help [COMMAND [ACTION]]", "Show all commands or help for one command", "Examples: gdac help start, gdac status --help"},
 	}},
 	{"Jobs and scheduling", []helpTopic{
-		{"tui [--overview]", "Open the dashboard", "Press : for commands and Tab to complete a command. In Jobs, press f to filter, a for all jobs and / to search.\nUse --overview to start on the resource page."},
+		{"tui [--overview]", "Open the dashboard", "Use H or Shift+Tab for the previous tab and L or Tab for the next.\nPress : for commands and Tab to complete a command. In Jobs, press f to filter, a for all jobs and / to search.\nUse --overview to start on the resource page."},
 		{"status [JOB | --short | --shortstat]", "Summarize the fleet and the last 24 hours", "Use --short for a compact overview or --shortstat for one line.\nUse gdac jobs and gdac nodes for lists. gdac status JOB is an alias for gdac job JOB."},
 		{"jobs [options]", "List open jobs or filter past results", summaries + "\nScope: --open (default), --closed or -a / --all.\nFilters: --node NODE, --state STATE, --since 24h (or 7d).\nUse --search TEXT to match an ID, name or description, ignoring case.\nStates: " + strings.Join(openStates, ", ") + ", " + strings.Join(closedStates, ", ") + ".\nA terminal state or --since selects closed jobs. --since uses closure time.\nUse --sort closed for recent results, or --all --sort closed to include open jobs.\nOrder: --sort priority|submitted|closed, --order asc|desc, -n COUNT.\nExample: gdac jobs --state failed --since 24h"},
 		{"job JOB", "Inspect one job, including closed jobs", "Use the ID for a closed job. With --json, read state for current status and attempts for execution history."},
