@@ -1,0 +1,38 @@
+---
+import { pages } from './tldr';
+
+interface Props {
+  commands: string[];
+}
+
+const selected = Astro.props.commands.map(command => {
+  const page = pages.find(p => p.title === command);
+  if (!page) throw new Error('Missing tldr page for ' + command);
+  const notes = Array.from(page.content.matchAll(/^> (.+)$/gm), m => m[1]);
+  const examples = Array.from(page.content.matchAll(/^- (.+):\n\n`(.+)`$/gm), ([, label, line]) => ({
+    label,
+    command: line.replace(/\{\{\[.*?\|(.+?)\]\}\}/g, '$1').replace(/[{}]/g, ''),
+  }));
+  return { ...page, notes, examples };
+});
+---
+{selected.map(({ title, file, notes, examples }) => (
+  <details>
+    <summary><code>{title}</code> {notes[0]}</summary>
+    {notes.slice(1).map(line => (
+      <p>{line.split('`').map((part, i) => i % 2 ? <code>{part}</code> : part)}</p>
+    ))}
+    <dl>
+      {examples.map(({ label, command }) => (
+        <dt>{label}</dt>
+        <dd><code>{command}</code></dd>
+      ))}
+    </dl>
+    <p><a href={'/gdac/downloads/' + file} download={file}>Download {file}</a></p>
+  </details>
+))}
+
+<style>
+  summary code { margin-inline-end: 0.5em; }
+  dd { margin: 0.15rem 0 0.9rem; overflow-wrap: anywhere; }
+</style>

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { resolve } from 'node:path';
 import { test } from 'node:test';
@@ -8,6 +8,29 @@ import { cli } from './parse-job.mjs';
 import { checkProfile } from './profile.mjs';
 
 const page = readFileSync(new URL('../src/content/docs/reference/commands.md', import.meta.url), 'utf8');
+
+test('tldr command paths and options appear in the Alpha 3 or later help', t => {
+  const help = (...path) => execFileSync(cli, ['help', ...path], { encoding: 'utf8' });
+  if (!help('job').includes('retry-publish')) return t.skip('Pages target Alpha 3 and later');
+  const directory = new URL('../../tldr/pages/linux/', import.meta.url);
+  const files = readdirSync(directory).filter(f => f.endsWith('.md'));
+  for (const file of files) {
+    const source = readFileSync(new URL(file, directory), 'utf8');
+    for (const [, topic] of source.matchAll(/\btldr (gdac[ a-z-]*)`/g)) {
+      assert.ok(files.includes(topic.replaceAll(' ', '-') + '.md'), topic);
+    }
+    // Only query help. Never execute example commands or their redirections.
+    for (const [, line] of source.matchAll(/^`gdac (.+)`$/gm)) {
+      const args = line.replace(/^(?:--json |--(?:via|request-id) \S+ )+/, '');
+      const path = args.match(/^[a-z][a-z-]*(?: [a-z][a-z-]*)*/)[0].split(' ');
+      // The network create alias directs readers to init for its options.
+      const usage = help(...path) + (path.join(' ') === 'network create' ? help('init') : '');
+      for (const option of args.matchAll(/--[a-z-]+/g)) {
+        assert.ok(usage.includes(option[0]), file + ' ' + line);
+      }
+    }
+  }
+});
 
 test('command tables match the CLI help index and its groups', () => {
   // Only read built-in help. The Markdown rows may describe destructive actions.

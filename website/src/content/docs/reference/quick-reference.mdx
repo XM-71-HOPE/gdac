@@ -1,38 +1,64 @@
 ---
 title: Quick reference
-description: Eight GDAC examples for the terminal. Download the same short page for a local tldr client.
+description: Browse examples by command or install GDAC's tldr pages for use in your terminal.
 prev: false
 next: false
 ---
 
-import page from '../../../../../tldr/pages/linux/gdac.md?raw';
+import { Code } from '@astrojs/starlight/components';
+import TldrPages from '../../../TldrPages.astro';
+import guide from '../../../../../tldr/README.md?raw';
 
-For an interactive view of a running network, open
-[`gdac tui`](/gdac/guides/dashboard/). Use `gdac status` for a snapshot.
+Open a command to see examples for Alpha 3 and `main`. Replace the names,
+IDs and paths with your own. `gdac check` previews a job. `gdac submit`
+puts it in the queue.
 
-Replace the paths and job ID with your own. Only the first example
-runs offline. `submit` puts a real job in the queue. `fetch` writes
-a local copy of its outputs. In Alpha 3, use
-`gdac job export JOB NEW_DIR --path metrics` to copy only `outputs/metrics`.
-Check `gdac help job` before using it.
+[Download all tldr pages](/gdac/downloads/gdac-tldr.tar.gz) or
+[install them in your terminal](#keep-a-copy-in-your-terminal).
+For every option, see the [command reference](/gdac/reference/commands/)
+or ask for help with the full command, such as `gdac help package transfer`.
 
-{Array.from(page.matchAll(/^- (.+):\n\n`(.+)`$/gm), ([, task, command]) =>
-  <p><strong>{task}</strong><br />
-    <code>{command.replace('{{[-a|--all]}}', '--all').replace(/[{}]/g, '')}</code>
-  </p>
-)}
+## Get started
+
+<TldrPages commands={['gdac', 'gdac init', 'gdac status', 'gdac tui']} />
+
+## Prepare and submit a job
+
+<TldrPages commands={['gdac new', 'gdac template', 'gdac check', 'gdac submit']} />
+
+## Follow the queue and collect results
+
+<TldrPages commands={['gdac plan', 'gdac jobs', 'gdac job', 'gdac logs']} />
+
+## Manage machines and files
+
+<TldrPages commands={['gdac nodes', 'gdac node', 'gdac network', 'gdac package']} />
 
 ## Keep a copy in your terminal
 
-[Save the tldr page](/gdac/downloads/gdac.md) as `gdac.md`.
-If you use tealdeer, you can read the local file with
+For one page, save [gdac.md](/gdac/downloads/gdac.md) and open it with
+tealdeer using `tldr --render gdac.md`.
+
+For the full set, unpack [gdac-tldr.tar.gz](/gdac/downloads/gdac-tldr.tar.gz)
+in a fresh directory. If you already have the repository, start in its
+root and skip the extraction step.
 
 ```sh
-tldr --render gdac.md
+tar -xzf gdac-tldr.tar.gz
+tldr --show-paths
 ```
 
-The `main` branch includes the same file at `tldr/pages/linux/gdac.md`.
-You can use it without waiting for a community index update.
+Check **Custom pages dir**. The following commands use tealdeer 1.9's
+default Linux location. Adjust `pages` if your directory differs.
+They skip any copies you already have.
 
-For the rest of the commands, see the
-[command reference](/gdac/reference/commands/) or try `gdac help`.
+<Code lang="bash" code={guide.split('```bash\n')[1].split('\n```')[0]} />
+
+If tealdeer reports a missing cache, run `tldr --update` once. Then ask
+for the command you need.
+
+```sh
+tldr gdac
+tldr gdac submit
+tldr gdac package
+```

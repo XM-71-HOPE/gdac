@@ -1,36 +1,37 @@
 # gdac
 
-> Schedule jobs on Linux GPU hosts. Alpha 3 also supports CPU-only jobs.
-> Use `gdac tui` for the interactive dashboard or `gdac help <command>` for options.
+> Schedule jobs across Linux machines.
+> Try `tldr gdac submit`, `tldr gdac jobs` or `tldr gdac package` for more examples.
+> Use `gdac help <command>` for all options.
 
-- Preview a scheduling round from a local snapshot without starting a daemon:
+- See what would run using a local snapshot, without a daemon:
 
 `gdac plan {{path/to/snapshot.json}}`
 
-- Inspect the current network and its available resources:
+- Check network capacity and recent activity:
 
 `gdac status`
 
-- Check whether a job could fit on an idle node without submitting it:
+- Check whether a job could fit on an idle node:
 
 `gdac check {{path/to/job.toml}}`
 
-- Submit a job and keep the returned ID:
+- Queue the job and keep its ID:
 
 `gdac submit {{path/to/job.toml}}`
 
-- Find a job even if it has already closed:
+- Include closed jobs in the queue listing:
 
 `gdac jobs {{[-a|--all]}}`
 
-- Inspect a job and its attempts:
+- Find out why a job is waiting:
 
 `gdac job {{job_id}}`
 
-- Preview what would start, resume or wait on the live network:
+- Read the output of the latest main command:
 
-`gdac plan --live`
+`gdac logs {{job_id}}`
 
-- Copy all outputs into a new directory (Alpha 3 also supports `gdac job export` with `--path`):
+- Copy the outputs into a new local directory:
 
 `gdac fetch {{job_id}} {{path/to/new_directory}}`

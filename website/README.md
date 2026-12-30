@@ -174,8 +174,16 @@ Keep internal design and review documents in [docs/design](../docs/design/README
 
 Edit [the GDAC skill](../skills/gdac/SKILL.md),
 [optional host instructions](../skills/host-policy.md) and
-[the tldr page](../tldr/pages/linux/gdac.md) in place. The documentation
-build serves those exact files and the root [license](../LICENSE) under
-`/gdac/downloads/`. The quick reference reads the same tldr examples.
-Use `tldr --render ../tldr/pages/linux/gdac.md` with tealdeer to inspect
-the terminal version. None of these steps installs a skill or uploads a page.
+[the tldr pages](../tldr/README.md) in place. The site serves those files
+and the root [license](../LICENSE) under `/gdac/downloads/`. The build
+uses GNU tar and gzip to bundle the tldr pages with their installation guide.
+
+Keep each tldr page focused on a command that benefits from several examples.
+Group related actions such as `package link` and `package transfer` under
+`gdac package`. Use a title like `# gdac package` and up to eight examples.
+Preview a page with `tldr --render ../tldr/pages/linux/gdac-package.md`.
+When adding a page, link it in the tldr guide and include its title in
+[Quick reference](src/content/docs/reference/quick-reference.mdx). The
+build discovers the Markdown downloads automatically. The checks compare the
+archive and rendered examples with the sources and look up commands in
+`gdac help` without running them.

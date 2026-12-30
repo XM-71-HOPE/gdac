@@ -13,6 +13,19 @@ the release criteria. This page records what has actually been tested.
 | Package transfer, cleanup and isolated environments | T07 staging, T22 and T30 automatic transfers, T61 repair and T68 retention checks tested. Two-daemon TLS transfer, job input read, deduplication and protected cleanup exercised with a small local package. |
 | Terminal client and operations guide | English CLI and TUI, interactive selection, submission and controls. A separate pseudo-terminal smoke test reached a live daemon, switched views and verified terminal restoration on exit. |
 
+## Terminal quick reference
+
+The [tldr guide](tldr/README.md) covers the overview and 15 selected
+commands. In a temporary custom pages directory, tealdeer 1.9.1 found
+all 16 pages by command name. Both option modes rendered all 97 examples.
+Repeating the installation left a pre-existing custom page untouched.
+
+The site build checked each download and the archive against the sources.
+Two local builds produced byte-identical archives. The 26 offline tests
+passed with Alpha 3 (`322c0cc`) and `main` (`963e51d`). The tldr check
+queries command help. It does not execute the examples. Six separate Book
+exercises passed on loopback with simulated GPUs on `main`.
+
 ## Attempt scratch cleanup after Alpha 3 (T89–T89c)
 
 Compute and Worker now reclaim [per-attempt temporary files](docs/design/FILES_AND_ENVIRONMENT.md#临时目录的生命周期)

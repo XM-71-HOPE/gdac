@@ -55,7 +55,7 @@ Jobs without that pair can run to completion.
 | I want to… | Start here |
 | --- | --- |
 | Understand why GDAC exists | [What Is GDAC?](website/src/content/docs/book/what-is-gdac.md) |
-| Find the right command | `gdac help`, `gdac help submit` or the [tldr page](tldr/pages/linux/gdac.md) |
+| Find the right command | `gdac help`, `gdac help submit` or the [tldr pages](tldr/README.md) |
 | Follow a job over SSH | [`gdac tui` and keyboard controls](OPERATIONS.md#interactive-dashboard) |
 | Find out why a job is waiting | [Diagnose a queued job](OPERATIONS.md#diagnose-a-queued-job) |
 | Use a dataset without copying it | [Check package roots and register a directory](OPERATIONS.md#register-a-dataset-where-it-already-lives) |

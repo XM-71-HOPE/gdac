@@ -71,8 +71,8 @@ gdac help submit
 gdac help package transfer
 ```
 
-For a few common examples, keep the [tldr page](/gdac/reference/quick-reference/)
-handy. The [job file reference](/gdac/reference/job-file/) lists the
+For examples by command, browse or download the [tldr pages](/gdac/reference/quick-reference/).
+The [job file reference](/gdac/reference/job-file/) lists the
 TOML fields and their defaults. For JSON results, exit codes and
 retries, see [Scripting the CLI](/gdac/automation/scripts/).
 
