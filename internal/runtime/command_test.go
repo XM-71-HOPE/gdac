@@ -150,10 +150,11 @@ func TestPrivateVenvAcrossAttempts(t *testing.T) {
 		if err := b.PrepareInstance(t.Context(), i); err != nil {
 			t.Fatal(err)
 		}
-		session, err := b.OpenSession(i.Job, fmt.Sprintf("a%d", n+1), i.ID, "venv", nil, nil)
+		session, err := b.OpenSession(i.Job, fmt.Sprintf("venv-a%d", n+1), i.ID, "venv", nil, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
+		owner := trackTestScratch(t, b, session, i.ID)
 		id := "command-" + session.Attempt
 		if err := b.ExecCommand(Command{ID: id, Session: session, Script: script}); err != nil {
 			t.Fatal(err)
@@ -163,6 +164,7 @@ func TestPrivateVenvAcrossAttempts(t *testing.T) {
 			data, _, _ := b.LogsForCommand(id, 0)
 			t.Fatalf("%+v %s", v, data)
 		}
+		checkScratchCleanup(t, b, session, owner)
 	}
 	if err := b.DestroyInstance(i.ID, i.Job); err != nil {
 		t.Fatal(err)
@@ -286,6 +288,7 @@ test ! -e outputs/value
 if touch "$VIRTUAL_ENV/leak"; then exit 1; fi
 python -c 'import sys; assert sys.version_info[:2] == tuple(map(int,"` + minor + `".split(".")))'
 echo "$GDAC_JOB_ID" >outputs/value`
+		owner := trackTestScratch(t, b, s, i.ID)
 		id := "cmd-" + i.Job
 		if err := b.ExecCommand(Command{ID: id, Session: s, Script: script}); err != nil {
 			t.Fatal(err)
@@ -294,6 +297,7 @@ echo "$GDAC_JOB_ID" >outputs/value`
 			data, _, _ := b.LogsForCommand(id, 0)
 			t.Fatalf("%+v: %s", v, data)
 		}
+		checkScratchCleanup(t, b, s, owner)
 		if err := b.DestroyInstance(i.ID, i.Job); err != nil {
 			t.Fatal(err)
 		}

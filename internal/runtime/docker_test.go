@@ -40,6 +40,12 @@ esac
 	if err != nil {
 		t.Fatal(err)
 	}
+	owner := trackTestScratch(t, b, a, "i")
+	writeScratchValue(t, a.Tmp)
+	writeScratchValue(t, a.Outputs)
+	if err := os.Symlink(a.Outputs, a.Tmp+"/outside"); err != nil {
+		t.Fatal(err)
+	}
 	cmd, err := execution(Command{Session: a, Script: "bash train.sh", Reason: "pause"})
 	if err != nil || cmd.Args[len(cmd.Args)-1] != "bash train.sh" {
 		t.Fatal(err, cmd)
@@ -54,6 +60,10 @@ esac
 	if err != nil || c.Container != a.Container || c.Tmp == a.Tmp {
 		t.Fatal(err, c)
 	}
+	writeScratchValue(t, c.Tmp)
+	checkScratchCleanup(t, b, a, owner)
+	checkScratchValue(t, c.Tmp)
+	checkScratchValue(t, c.Outputs)
 	if b.CloseSession(a) == nil {
 		t.Fatal("stale session closed a new attempt")
 	}

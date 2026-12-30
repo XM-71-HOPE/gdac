@@ -29,6 +29,7 @@ import (
 )
 
 type server struct {
+	scratch     scratchQueue
 	publishing  *publicationScan
 	gcMu        sync.Mutex
 	nextGC      time.Time
@@ -184,6 +185,10 @@ func (s *server) loop(ctx context.Context, cert *tls.Config) error {
 	}
 	api := &http.Server{Handler: s.routes(), TLSConfig: cert, ReadHeaderTimeout: 5 * time.Second, IdleTimeout: 30 * time.Second}
 	defer api.Close()
+	if s.cfg.Kind().Executes() {
+		stopScratch := s.scratch.start(ctx, s.executor.Backend)
+		defer stopScratch()
+	}
 	failed := make(chan error, 1)
 	go func() { failed <- api.Serve(tls.NewListener(listener, cert)) }()
 	log.Printf("node %s listening on %s (voter=%t)", s.cfg.ID, listener.Addr(), s.cfg.Kind().Votes())
@@ -314,6 +319,10 @@ func (s *server) tick(parent context.Context) error {
 	}
 	if f[s.cfg.ID].Session != s.executor.Session {
 		return cluster.ErrNoSession
+	}
+	// Use the majority read *before* Step changes any release evidence.
+	if ids := s.scratch.request(); len(ids) > 0 {
+		s.scratch.confirm(releasedScratch(st, s.cfg.ID, ids))
 	}
 	before := map[string]string{}
 	for id, j := range st.Jobs {

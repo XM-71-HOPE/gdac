@@ -598,6 +598,16 @@ resume="test ! -f tmp/yield || exit 3; for i in $(seq 1200); do test -f outputs/
 	if peak := st.Plan.Nodes["n0"].Peak.VRAM["virtual-0"]; peak != 14*domain.GiB {
 		t.Fatal(peak)
 	}
+	// Both victims still hold allocations, but their previous commands
+	// have released. Scratch must not wait for either job to close.
+	r.wait("n0", func(s api.Status) bool {
+		for _, id := range []string{id1, id2} {
+			if !s.Jobs[id].Latest().Released || !scratchGone(r.dir+"/deployment/nodes/n0/work/sessions/"+id+"-a1/tmp") {
+				return false
+			}
+		}
+		return true
+	})
 	end(id3)
 	st = await(id2)
 	if len(st.Jobs[id1].Attempts) != 1 || len(st.Jobs[id2].Attempts) != 2 {

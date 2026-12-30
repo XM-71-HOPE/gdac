@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log"
 	"maps"
 	"os"
 	"path/filepath"
@@ -70,7 +71,15 @@ func (e *Executor) localSession(j *control.Job) (runtime.Session, error) {
 	if err != nil {
 		return session, err
 	}
-	return session, local.Write(path, session)
+	if err := local.Write(path, session); err != nil {
+		return session, err
+	}
+	// Ownership must be established before running any user script. A
+	// missing witness disables reclamation, never execution or release.
+	if err := e.Backend.TrackScratch(session, a.Instance); err != nil {
+		log.Printf("node %s: preserving unverified scratch for attempt %s: %v", e.Backend.Node, a.ID, err)
+	}
+	return session, nil
 }
 
 // Step is called repeatedly on new, majority-confirmed snapshots. The same

@@ -14,12 +14,14 @@ import (
 	"gdac/internal/domain"
 	"gdac/internal/identity"
 	"gdac/internal/packages"
+	"gdac/internal/runtime"
 	"gdac/internal/scheduler"
 )
 
 // A worker never reads the replicated record or writes a replacement job.
 // Only observations are returned. The gateway derives the node from mTLS.
 type workerPoll struct {
+	Scratch []string `json:",omitempty"`
 	storageReports
 	Facts    control.Facts
 	Evidence []attemptEvidence
@@ -32,10 +34,11 @@ type attemptEvidence struct {
 	Released     bool
 }
 type remoteView struct {
-	Publication *control.PublicationTask  `json:",omitempty"`
-	Policy      *control.NodePolicy       `json:",omitempty"`
-	Prepare     []string                  `json:",omitempty"`
-	Storage     *control.StorageOperation `json:",omitempty"`
+	Scratch     map[string]runtime.ScratchOwner `json:",omitempty"`
+	Publication *control.PublicationTask        `json:",omitempty"`
+	Policy      *control.NodePolicy             `json:",omitempty"`
+	Prepare     []string                        `json:",omitempty"`
+	Storage     *control.StorageOperation       `json:",omitempty"`
 	State       control.State
 	Labels      []string
 	Gateways    map[string]string
@@ -64,6 +67,10 @@ func (s *server) workerRequest(w http.ResponseWriter, r *http.Request) {
 	switch r.URL.Path {
 	case "/v1/worker/poll":
 		if !readJSON(w, r, &poll) {
+			return
+		}
+		if len(poll.Scratch) > scratchBatchSize {
+			http.Error(w, "too many scratch lookups", 400)
 			return
 		}
 	case "/v1/worker/invalid":
@@ -184,7 +191,11 @@ func (s *server) workerRequest(w http.ResponseWriter, r *http.Request) {
 			if r.URL.Path == "/v1/worker/invalid" {
 				respond(w, true)
 			} else {
-				respond(w, scopedView(st, v, id, f, true))
+				// RecordRemote succeeded. Include proof even when scopedView
+				// omits this job or exposes only its newer attempt.
+				reply := scopedView(st, v, id, f, true)
+				reply.Scratch = releasedScratch(st, id, poll.Scratch)
+				respond(w, reply)
 			}
 			return
 		}
@@ -428,6 +439,7 @@ func recordEvidence(st *control.State, id, session string, e attemptEvidence) er
 // conflict or restart is safe; losing a response never grants permission.
 func (s *server) workerTick(parent, ctx context.Context) error {
 	var reply remoteView
+	s.pending.Scratch = s.scratch.request()
 	s.pending.Facts = s.facts
 	s.pending.Facts.StorageOps = true
 	if err := s.worker.Call(ctx, "", "/v1/worker/poll", s.pending, &reply); err != nil {
@@ -436,6 +448,7 @@ func (s *server) workerTick(parent, ctx context.Context) error {
 	if reply.Retired {
 		return cluster.ErrRetired
 	}
+	s.scratch.confirm(reply.Scratch)
 	s.worker.RememberGateways(reply.Gateways)
 	st := &reply.State
 	s.remoteStorageTick(parent, reply)

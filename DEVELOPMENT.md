@@ -15,16 +15,45 @@ the release criteria. This page records what has actually been tested.
 
 ## Attempt scratch cleanup after Alpha 3 (T89–T89c)
 
-The [cleanup rules](docs/design/FILES_AND_ENVIRONMENT.md#临时目录的生命周期)
-and [acceptance cases](docs/design/DESIGN_REVIEW.md#验收计划) describe
-planned behavior. Source review at `322c0cc` confirmed that Native and
-venv use a per-attempt directory under `sessions/`. Docker puts scratch
-under the instance. The executor calls `CloseSession` before recording
-release. A forgotten attempt can satisfy `Settled()` without a confirmed
-exit. Neither event alone proves that scratch can be removed.
+Compute and Worker now reclaim [per-attempt temporary files](docs/design/FILES_AND_ENVIRONMENT.md#临时目录的生命周期)
+in the background. Compute checks a committed snapshot before running
+the next executor step. Worker asks for up to 64 local attempt IDs in a
+poll. A voter only returns matching release records after the transaction
+commits. A missing job, a closed session, and administrative abandonment
+cannot authorize deletion. Cleanup failures log the original attempt and
+retry with backoff from one second to one minute.
 
-This review checked the design against the code. The new cleanup cases
-await implementation and execution. No live files were removed.
+The [acceptance cases](docs/design/DESIGN_REVIEW.md#验收计划) ran in
+temporary directories on Linux with loopback TLS and virtual GPUs.
+Both `go test ./...` and `go test -race ./...` passed 282 top-level
+tests each, including 43 integration tests. The live NVIDIA probe was
+skipped. `go vet ./...` passed. The four targeted integration tests also
+passed with the CLI and daemon built with race detection.
+
+```sh
+GDAC_RACE_DAEMONS=1 go test -race -count=1 ./integration -run 'TestScratch|TestNestedPreemption'
+```
+
+- **T89** exercised success, failure and cancellation on both roles.
+  Hooks could still read scratch, including after a failed interrupt.
+  Logs, command records, exported outputs and an in-place publication survived.
+- **T89a** covered nested preemption and a pinned Worker instance with
+  automatic GC off and 30-day retention. A blocked cleanup did not delay
+  resume. After a daemon restart the old directory disappeared and the
+  new attempt kept its same-named file and output checkpoint.
+- **T89b** took the only voter offline before the main command exited.
+  The Worker kept scratch until it could run the authorized finalizer once.
+  Unit tests simulated stale reports, lost acknowledgements, forgotten
+  attempts and a crash partway through deletion.
+- **T89c** exercised directory replacement, links, altered records and
+  repeated cleanup. Real Bubblewrap and uv tests covered private and shared
+  environments. The Docker test used a simulated CLI and a real temporary
+  directory tree. It did not run a container engine.
+
+The node records ownership outside job mounts when creating a new
+session. Older directories without this record are left alone. If Linux
+cannot report directory identity including birth time, the daemon logs
+the issue and preserves the files. No existing deployments were changed.
 
 ## Security reporting before public release
 

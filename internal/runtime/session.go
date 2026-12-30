@@ -36,14 +36,18 @@ func (b Backend) OpenSession(job, attempt, instance, kind string, inputs map[str
 			s.Instance = filepath.Join(b.Root, "bases", i.Base)
 		}
 	}
-	s.Tmp = filepath.Join(s.Work, "tmp")
-	for _, dir := range []string{s.Tmp, s.Outputs} {
+	for _, dir := range []string{s.Work, s.Outputs} {
 		if err := os.MkdirAll(dir, 0700); err != nil {
 			return Session{}, err
 		}
 	}
 	if kind == "docker" {
 		if err := s.openContainer(); err != nil {
+			return Session{}, err
+		}
+	} else {
+		s.Tmp = filepath.Join(s.Work, "tmp")
+		if err := s.createScratch(); err != nil {
 			return Session{}, err
 		}
 	}

@@ -47,7 +47,7 @@ func (s *Session) openContainer() error {
 	expected := containerBinding{s.GPUs, s.Inputs, s.Attempt}
 	scratch := filepath.Join(s.Instance, "scratch")
 	s.Tmp = filepath.Join(scratch, s.Attempt)
-	if err := os.MkdirAll(s.Tmp, 0700); err != nil {
+	if err := os.MkdirAll(scratch, 0700); err != nil {
 		return err
 	}
 	err := local.Read(record, &s.Container)
@@ -126,6 +126,11 @@ func (s *Session) openContainer() error {
 		if err := local.Write(binding, expected); err != nil {
 			return err
 		}
+	}
+	// The parent is a persistent bind mount. Never adopt a directory
+	// planted by an earlier attempt in the same container.
+	if err := s.createScratch(); err != nil {
+		return err
 	}
 	if err := exec.CommandContext(ctx, "docker", "start", s.Container).Run(); err != nil {
 		return fmt.Errorf("start container: %w", err)

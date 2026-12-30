@@ -34,6 +34,8 @@ type Session struct {
 	Inputs    map[string]string
 	GPUs      []string
 	Container string
+
+	createdScratch directoryID // captured before container start, never read from metadata
 }
 
 type Command struct {
