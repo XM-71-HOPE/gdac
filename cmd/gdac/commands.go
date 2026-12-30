@@ -151,7 +151,7 @@ func (o *commonOptions) parseCommand(args []string) ([]string, error) {
 
 func nodeSetting(word string) bool {
 	switch word {
-	case "labels", "sharing", "auto-transfer", "backfill", "max-cpu-only-jobs":
+	case "labels", "sharing", "auto-transfer", "backfill", "max-cpu-only-jobs", "max-parallel-preparations", "preparation-lookahead", "auto-gc", "instance-retention":
 		return true
 	}
 	return false

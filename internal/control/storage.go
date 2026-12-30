@@ -5,6 +5,7 @@ import "gdac/internal/packages"
 // StorageOperation is a voter-issued grant keyed by target. Only the addressed
 // session sees it. The worker supplies observations, never a path or version.
 type StorageOperation struct {
+	After                                string `json:",omitempty"`
 	ID, Session, Kind, Ref, Path, Digest string
 	Apply                                bool
 	CompletedAt                          int64
@@ -12,6 +13,7 @@ type StorageOperation struct {
 }
 
 type StorageReport struct {
+	Next                       string             `json:",omitempty"`
 	Integrity                  packages.Integrity `json:",omitempty"`
 	ID, Digest, Error, Invalid string
 	Size                       int64

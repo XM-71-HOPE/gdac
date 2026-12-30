@@ -193,7 +193,9 @@ func (s *State) Build(f Fleet) (scheduler.Snapshot, map[string]string) {
 		}
 		r.VendorByNode = map[string]string{}
 		for node, n := range f {
-			r.VendorByNode[node] = n.Prepared[id].Vendor
+			if p := n.Prepared[id]; j.Started || p.Generation == j.Generation {
+				r.VendorByNode[node] = p.Vendor
+			}
 			if j.Rejected[node] != "" {
 				r.Unavailable[node] = j.Rejected[node]
 			} else if why := s.prepared(j, node, n); why != "" {

@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"time"
 
@@ -19,10 +20,12 @@ import (
 // Instance belongs to exactly one job. Only the runtime interprets the
 // contents of the on-disk record. Published definitions remain immutable.
 type Instance struct {
-	ID     string
-	Job    string
-	Env    domain.Environment
-	Inputs map[string]string
+	Base    string            `json:",omitempty"`
+	Digests map[string]string `json:",omitempty"`
+	ID      string
+	Job     string
+	Env     domain.Environment
+	Inputs  map[string]string
 }
 
 func (b Backend) instancePath(id string) (string, error) {
@@ -44,6 +47,16 @@ func (b Backend) CheckInstance(id, job string) (Instance, error) {
 	if inst.ID != id || inst.Job != job {
 		return Instance{}, errors.New("instance identity mismatch")
 	}
+	if inst.Base != "" || !domain.Enabled(inst.Env.Writable) {
+		if !validBase(inst) {
+			return Instance{}, errors.New("invalid shared environment")
+		}
+		base := filepath.Join(b.Root, "bases", inst.Base)
+		if err := checkReference(root, base); err != nil {
+			return Instance{}, err
+		}
+		root = base
+	}
 	if inst.Env.Runtime == "venv" {
 		if _, err := os.Stat(filepath.Join(root, "venv", "bin", "python")); err != nil {
 			return inst, err
@@ -60,21 +73,49 @@ func (b Backend) PrepareInstance(ctx context.Context, i Instance) error {
 	if !identity.ValidName(i.Job) || i.Env.Package != "" {
 		return errors.New("unresolved environment or job")
 	}
+	if i.Base != "" {
+		return errors.New("instance base must be selected by runtime")
+	}
+	if !domain.Enabled(i.Env.Writable) {
+		i.Base, err = baseKey(i)
+		if err != nil {
+			return err
+		}
+		unlock := lockBase(i.Base)
+		defer unlock()
+	}
 	if err := os.MkdirAll(filepath.Dir(dir), 0700); err != nil {
 		return err
+	}
+	if i.Base != "" {
+		// Only the venv needs a fixed build path. Publish the per-job
+		// reference and its metadata together, never a half-created instance.
+		if _, err := os.Lstat(dir); errors.Is(err, os.ErrNotExist) {
+			tmp, err := os.MkdirTemp(filepath.Dir(dir), ".base-ref-")
+			if err != nil {
+				return err
+			}
+			defer os.RemoveAll(tmp)
+			if err := b.attachBase(ctx, tmp, i); err != nil {
+				return err
+			}
+			if err := local.Write(filepath.Join(tmp, "instance"), i); err != nil {
+				return err
+			}
+			if err := os.Rename(tmp, dir); err != nil {
+				return err
+			}
+			return local.SyncDir(filepath.Dir(dir))
+		} else if err != nil {
+			return err
+		}
+		return b.matchInstance(i)
 	}
 	if err := os.Mkdir(dir, 0700); err != nil {
 		if !errors.Is(err, os.ErrExist) {
 			return err
 		}
-		prev, err := b.CheckInstance(i.ID, i.Job)
-		if err != nil {
-			return fmt.Errorf("incomplete instance, refusing to overwrite: %w", err)
-		}
-		if !reflect.DeepEqual(prev, i) {
-			return errors.New("instance configuration changed")
-		}
-		return nil
+		return b.matchInstance(i)
 	}
 	switch i.Env.Runtime {
 	case "", "native":
@@ -104,6 +145,17 @@ func (b Backend) PrepareInstance(ctx context.Context, i Instance) error {
 	return local.Write(filepath.Join(dir, "instance"), i)
 }
 
+func (b Backend) matchInstance(i Instance) error {
+	prev, err := b.CheckInstance(i.ID, i.Job)
+	if err != nil {
+		return fmt.Errorf("incomplete instance, refusing to overwrite: %w", err)
+	}
+	if !reflect.DeepEqual(prev, i) {
+		return errors.New("instance configuration changed")
+	}
+	return nil
+}
+
 func (b Backend) prepareVenv(ctx context.Context, dir string, i Instance) error {
 	uv, err := exec.LookPath("uv")
 	if err != nil {
@@ -116,23 +168,47 @@ func (b Backend) prepareVenv(ctx context.Context, dir string, i Instance) error 
 			return err
 		}
 	}
+	var lock *os.File
+	if i.Base != "" {
+		lock, err = b.baseBuildLock(false)
+		if err != nil {
+			return err
+		}
+		defer lock.Close()
+	}
 	run := func(args ...string) error {
-		bw := append(baseArgs(), "--bind", env, env, "--bind", cache, "/cache", "--ro-bind", uv, "/gdac-uv")
+		bw := append(baseArgs(), "--die-with-parent", "--bind", env, env, "--bind", cache, "/cache", "--ro-bind", uv, "/gdac-uv")
 		for alias, path := range i.Inputs {
 			if !identity.ValidName(alias) || !filepath.IsAbs(path) {
 				return errors.New("invalid project mapping")
 			}
 			bw = append(bw, "--ro-bind", path, "/job/inputs/"+alias)
 		}
+		if lock != nil {
+			// Keep bwrap's PID 1 monitor alive to hold the inherited file
+			// description. The build itself must not receive the descriptor.
+			bw = slices.DeleteFunc(bw, func(arg string) bool { return arg == "--as-pid-1" })
+			bw = append(bw, "--sync-fd", "3")
+		}
 		cmd := exec.CommandContext(ctx, "bwrap", append(append(bw, "/gdac-uv"), args...)...)
+		if lock != nil {
+			cmd.ExtraFiles = []*os.File{lock}
+		}
 		cmd.Env = []string{"PATH=/usr/local/bin:/usr/bin:/bin", "HOME=/tmp", "UV_CACHE_DIR=/cache", "UV_LINK_MODE=copy", "UV_PYTHON_DOWNLOADS=never", "UV_PROJECT_ENVIRONMENT=" + env}
+		if os.Getenv("UV_OFFLINE") == "1" {
+			cmd.Env = append(cmd.Env, "UV_OFFLINE=1")
+		}
 		out, err := cmd.CombinedOutput()
 		if err != nil {
 			return fmt.Errorf("uv %s: %w: %.1024s", args[0], err, out)
 		}
 		return nil
 	}
-	if err := run("venv", "--python", "/usr/bin/python3", env); err != nil {
+	python, err := interpreter(i)
+	if err != nil {
+		return err
+	}
+	if err := run("venv", "--python", python, env); err != nil {
 		return err
 	}
 	conf := i.Env.Config
@@ -140,7 +216,7 @@ func (b Backend) prepareVenv(ctx context.Context, dir string, i Instance) error 
 		if _, ok := i.Inputs[conf.Project]; !ok {
 			return errors.New("venv project input not found")
 		}
-		return run("sync", "--locked", "--project", "/job/inputs/"+conf.Project)
+		return run("sync", "--locked", "--python", python, "--project", "/job/inputs/"+conf.Project)
 	}
 	if len(conf.Dependencies) > 0 {
 		return run(append([]string{"pip", "install", "--python", env + "/bin/python", "--"}, conf.Dependencies...)...)
@@ -151,12 +227,13 @@ func (b Backend) prepareVenv(ctx context.Context, dir string, i Instance) error 
 // DestroyInstance is called only after the control plane has withdrawn all
 // rights to use the instance. Outputs and package paths are outside this tree.
 func (b Backend) DestroyInstance(id, job string) error {
-	if _, err := b.CheckInstance(id, job); err != nil {
+	i, err := b.CheckInstance(id, job)
+	if err != nil {
 		return err
 	}
 	dir, _ := b.instancePath(id)
 	var container string
-	err := local.Read(filepath.Join(dir, "container"), &container)
+	err = local.Read(filepath.Join(dir, "container"), &container)
 	if err == nil {
 		if !validContainerID(container) {
 			return errors.New("invalid container identity")
@@ -169,5 +246,22 @@ func (b Backend) DestroyInstance(id, job string) error {
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
-	return os.RemoveAll(dir)
+	if i.Base == "" {
+		return os.RemoveAll(dir)
+	}
+	unlock := lockBase(i.Base)
+	defer unlock()
+	if _, err := b.CheckInstance(id, job); err != nil {
+		return err
+	}
+	// Detach atomically after the second identity check. Startup can
+	// finish an interrupted deletion without revisiting any live instance.
+	retired := filepath.Join(filepath.Dir(dir), ".base-gc-"+id)
+	if err := os.Rename(dir, retired); err != nil {
+		return err
+	}
+	if err := os.RemoveAll(retired); err != nil {
+		return err
+	}
+	return b.dropUnusedBase(i.Base)
 }

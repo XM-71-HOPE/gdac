@@ -256,6 +256,10 @@ func (s *detailSheet) node(id string) {
 	s.field("Auto-copy", yes(!facts.DeclineAuto))
 	if facts.Policy != nil {
 		s.field("CPU-only jobs", n.CPULimit())
+		s.field("Parallel prep", facts.Policy.Parallel())
+		s.field("Lookahead", facts.Policy.Lookahead())
+		s.field("Auto GC", yes(facts.Policy.AutomaticGC()))
+		s.field("Retention", facts.Policy.Retention())
 	}
 	s.field("Labels", strings.Join(n.Labels, ", "))
 	sample := ""

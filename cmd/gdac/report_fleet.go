@@ -302,7 +302,7 @@ func (r *report) node(st api.Status, n nodeDetail) {
 			}
 			r.fields([2]string{"Sharing", onOff(n.Hardware.Concurrent)}, [2]string{"Backfill", onOff(n.Hardware.Backfill)}, [2]string{"Auto-transfer", onOff(!n.DeclineAuto)}, [2]string{"Labels", labels})
 			if n.Policy != nil {
-				r.fields([2]string{"CPU-only limit", fmt.Sprint(n.Hardware.CPULimit())})
+				r.fields([2]string{"CPU-only limit", fmt.Sprint(n.Hardware.CPULimit())}, [2]string{"Parallel prep", fmt.Sprint(n.Policy.Parallel())}, [2]string{"Lookahead", fmt.Sprint(n.Policy.Lookahead())}, [2]string{"Auto GC", onOff(n.Policy.AutomaticGC())}, [2]string{"Retention", n.Policy.Retention().String()})
 			}
 		})
 	} else {
@@ -353,7 +353,7 @@ func (r *report) node(st api.Status, n nodeDetail) {
 			r.heading("Settings")
 			fmt.Fprintf(r, "  Sharing %s  Backfill %s  Auto-transfer %s  Labels [%s]\n", onOff(h.Concurrent), onOff(h.Backfill), onOff(!n.DeclineAuto), safeText(strings.Join(h.Labels, ", ")))
 			if n.Policy != nil {
-				fmt.Fprintf(r, "  CPU-only limit %d\n", h.CPULimit())
+				fmt.Fprintf(r, "  CPU-only limit %d  Parallel prep %d  Lookahead %d  Auto GC %s  Retention %s\n", h.CPULimit(), n.Policy.Parallel(), n.Policy.Lookahead(), onOff(n.Policy.AutomaticGC()), n.Policy.Retention())
 			}
 		}
 	}

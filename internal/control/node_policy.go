@@ -4,7 +4,9 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
+	"time"
 	"unicode"
 
 	"gdac/internal/diagnostic"
@@ -14,12 +16,16 @@ import (
 // Only explicitly edited fields override the node's own configuration.
 // A non-nil, empty label list clears all node labels.
 type NodePolicy struct {
-	MaxCPUOnlyJobs     *int      `json:"max_cpu_only_jobs,omitempty"`
-	Revision           uint64    `json:"revision"`
-	Concurrent         *bool     `json:"concurrent,omitempty"`
-	Backfill           *bool     `json:"backfill,omitempty"`
-	AcceptAutoTransfer *bool     `json:"accept_auto_transfer,omitempty"`
-	Labels             *[]string `json:"labels,omitempty"`
+	MaxCPUOnlyJobs          *int      `json:"max_cpu_only_jobs,omitempty"`
+	MaxParallelPreparations *int      `json:"max_parallel_preparations,omitempty"`
+	PreparationLookahead    *int      `json:"preparation_lookahead,omitempty"`
+	AutoGC                  *bool     `json:"auto_gc,omitempty"`
+	InstanceRetention       string    `json:"instance_retention,omitempty"`
+	Revision                uint64    `json:"revision"`
+	Concurrent              *bool     `json:"concurrent,omitempty"`
+	Backfill                *bool     `json:"backfill,omitempty"`
+	AcceptAutoTransfer      *bool     `json:"accept_auto_transfer,omitempty"`
+	Labels                  *[]string `json:"labels,omitempty"`
 }
 
 type NodeEdit struct {
@@ -72,7 +78,7 @@ func (s *State) ApplyNodePolicy(a Action, f Fleet) error {
 	if e.Session != "" && (n.Session != e.Session || p.Revision != e.Revision) {
 		return errors.New("node settings changed, review and try again")
 	}
-	if e.Concurrent == nil && e.Backfill == nil && e.AcceptAutoTransfer == nil && e.Labels == nil && e.MaxCPUOnlyJobs == nil {
+	if e.Concurrent == nil && e.Backfill == nil && e.AcceptAutoTransfer == nil && e.Labels == nil && e.MaxCPUOnlyJobs == nil && e.MaxParallelPreparations == nil && e.PreparationLookahead == nil && e.AutoGC == nil && e.InstanceRetention == "" {
 		return errors.New("no node settings supplied")
 	}
 	if e.MaxCPUOnlyJobs != nil {
@@ -80,6 +86,27 @@ func (s *State) ApplyNodePolicy(a Action, f Fleet) error {
 			return errors.New("CPU-only limit must be nonnegative")
 		}
 		p.MaxCPUOnlyJobs = e.MaxCPUOnlyJobs
+	}
+	if e.MaxParallelPreparations != nil {
+		if *e.MaxParallelPreparations < 1 {
+			return errors.New("parallel preparation limit must be positive")
+		}
+		p.MaxParallelPreparations = e.MaxParallelPreparations
+	}
+	if e.PreparationLookahead != nil {
+		if *e.PreparationLookahead < 0 {
+			return errors.New("preparation lookahead must be nonnegative")
+		}
+		p.PreparationLookahead = e.PreparationLookahead
+	}
+	if e.AutoGC != nil {
+		p.AutoGC = e.AutoGC
+	}
+	if e.InstanceRetention != "" {
+		p.InstanceRetention = e.InstanceRetention
+		if p.Retention() <= 0 {
+			return errors.New("expected a positive retention duration, e.g. 7d or 24h")
+		}
 	}
 	if e.Labels != nil {
 		seen := map[string]bool{}
@@ -144,4 +171,35 @@ func (s *State) ApplyNodePolicy(a Action, f Fleet) error {
 	s.NodePolicies[e.ID] = p
 	s.Requests[a.RequestID] = Receipt{Fingerprint: key}
 	return nil
+}
+
+func (p *NodePolicy) Retention() time.Duration {
+	if p == nil || p.InstanceRetention == "" {
+		return 7 * 24 * time.Hour
+	}
+	if days, ok := strings.CutSuffix(p.InstanceRetention, "d"); ok {
+		n, err := strconv.ParseUint(days, 10, 16)
+		if err != nil {
+			return 0
+		}
+		return time.Duration(n) * 24 * time.Hour
+	}
+	d, err := time.ParseDuration(p.InstanceRetention)
+	if err != nil {
+		return 0
+	}
+	return d
+}
+func (p *NodePolicy) AutomaticGC() bool { return p == nil || p.AutoGC == nil || *p.AutoGC }
+func (p *NodePolicy) Parallel() int {
+	if p != nil && p.MaxParallelPreparations != nil {
+		return *p.MaxParallelPreparations
+	}
+	return 1
+}
+func (p *NodePolicy) Lookahead() int {
+	if p != nil && p.PreparationLookahead != nil {
+		return *p.PreparationLookahead
+	}
+	return 1
 }

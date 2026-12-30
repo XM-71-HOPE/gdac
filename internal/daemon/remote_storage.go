@@ -12,6 +12,7 @@ import (
 	"gdac/internal/config"
 	"gdac/internal/control"
 	"gdac/internal/diagnostic"
+	"gdac/internal/identity"
 	"gdac/internal/packages"
 )
 
@@ -165,10 +166,13 @@ func observeStorage(st *control.State, node, session string, r *control.StorageR
 				result.Invalid = "invalid verification report"
 			}
 		}
-	case op.Kind == "gc":
-		if data, _ := json.Marshal(r.Rows); len(data) > maxStorageRowsBytes {
+	case isInstanceAction(op.Kind):
+		if r.Next != "" && (op.Kind != "gc" || !identity.ValidName(r.Next) || r.Next <= op.After || len(r.Rows) != gcPage || r.Rows[len(r.Rows)-1].Ref != r.Next) {
+			result.Error = "invalid cleanup cursor"
+		} else if data, _ := json.Marshal(r.Rows); len(data) > maxStorageRowsBytes {
 			result.Error = "remote node cleanup report too large"
 		} else {
+			result.Next = r.Next
 			result.Rows = []control.Cleanup{}
 			for _, row := range r.Rows {
 				result.Rows = append(result.Rows, control.Cleanup{Ref: safeStorageText(row.Ref), Reason: safeStorageText(row.Reason)})
@@ -237,8 +241,14 @@ func (s *server) runStorage(ctx context.Context, op control.StorageOperation) co
 		}
 	case "delete":
 		err = s.storage.DeleteManaged(op.Digest)
-	case "gc":
-		r.Rows, err = s.collect(ctx, op.Apply)
+	case "gc", "instance-pin", "instance-unpin":
+		if op.Kind == "gc" {
+			s.gcMu.Lock()
+			r.Rows, r.Next, err = s.collectPage(ctx, op.Apply, false, time.Now, op.After, true, s.gcEvidence)
+			s.gcMu.Unlock()
+		} else {
+			r.Rows, err = s.instanceAction(ctx, op.Kind, op.Path, op.Apply)
+		}
 		if data, _ := json.Marshal(r.Rows); len(data) > maxStorageRowsBytes {
 			r.Rows = nil
 			err = errors.New("cleanup report too large, inspect the node before retrying")

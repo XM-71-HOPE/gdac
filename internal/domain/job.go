@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"regexp"
 	"slices"
 	"strings"
 	"unicode"
@@ -33,13 +34,17 @@ type JobRequirements struct {
 	Packages map[string]PackageRequirement `json:"package,omitempty"`
 }
 
+var pythonMinor = regexp.MustCompile(`^3[.](0|[1-9][0-9]?)$`)
+
 type Environment struct {
-	Package string            `json:"package,omitempty"`
-	Runtime string            `json:"runtime,omitempty"`
-	Config  EnvironmentConfig `json:"config,omitempty"`
+	Writable *bool             `json:"writable,omitempty"`
+	Package  string            `json:"package,omitempty"`
+	Runtime  string            `json:"runtime,omitempty"`
+	Config   EnvironmentConfig `json:"config,omitempty"`
 }
 
 type EnvironmentConfig struct {
+	Python       string   `json:"python,omitempty"`
 	Manager      string   `json:"manager,omitempty"`
 	Dependencies []string `json:"dependencies,omitempty"`
 	Project      string   `json:"project,omitempty"`
@@ -146,37 +151,8 @@ func (s Spec) Validate() error {
 	if p := s.Prefers.GPU; s.Requires.GPU.IsZero() && (p.Model != "" || p.Vendor != "" || len(p.Labels) > 0) {
 		return errors.New("GPU preferences require a GPU request")
 	}
-	e := s.Environment
-	if e.Package != "" {
-		if e.Requirement().Validate() != nil || e.Runtime != "" || e.Config.Manager != "" || len(e.Config.Dependencies) > 0 || e.Config.Project != "" || e.Config.Image != "" {
-			return errors.New("specify an environment package as name@selector without inline runtime settings")
-		}
-	}
-	switch e.Runtime {
-	case "", "native":
-		if e.Config.Manager != "" || len(e.Config.Dependencies) > 0 || e.Config.Project != "" || e.Config.Image != "" {
-			return errors.New("native jobs do not accept runtime configuration")
-		}
-	case "venv":
-		if e.Config.Manager != "" && e.Config.Manager != "uv" || e.Config.Image != "" {
-			return errors.New("venv requires uv and no container image")
-		}
-		if p := e.Config.Project; p != "" {
-			if _, ok := s.Requires.Packages[p]; !ok || len(e.Config.Dependencies) > 0 {
-				return errors.New("venv project must be one input alias, without inline dependencies")
-			}
-		}
-		for _, dep := range e.Config.Dependencies {
-			if strings.TrimSpace(dep) == "" || strings.HasPrefix(strings.TrimSpace(dep), "-") {
-				return errors.New("invalid venv dependency")
-			}
-		}
-	case "docker":
-		if e.Config.Image == "" || strings.HasPrefix(e.Config.Image, "-") || e.Config.Project != "" || e.Config.Manager != "" || len(e.Config.Dependencies) > 0 {
-			return errors.New("docker requires an image and no venv configuration")
-		}
-	default:
-		return fmt.Errorf("unsupported runtime %q", e.Runtime)
+	if err := s.ValidateEnvironment(false); err != nil {
+		return err
 	}
 	for _, rule := range s.Require {
 		id, event := Dependency(rule)
@@ -199,6 +175,49 @@ func (e Environment) Requirement() PackageRequirement {
 	return PackageRequirement{Name: name, Version: version}
 }
 
+// ValidateEnvironment allows the reserved project alias only after resolving an environment package.
+func (s Spec) ValidateEnvironment(resolved bool) error {
+	e := s.Environment
+	if e.Config.Python != "" && (e.Runtime != "venv" || !ValidPythonMinor(e.Config.Python)) {
+		return errors.New("environment.config.python requires a venv and a Python minor version such as 3.12")
+	}
+	if e.Package == "" && e.Runtime != "venv" && e.Writable != nil {
+		return errors.New("writable is only supported for venv environments")
+	}
+	if e.Package != "" {
+		if e.Requirement().Validate() != nil || e.Runtime != "" || e.Config.Manager != "" || len(e.Config.Dependencies) > 0 || e.Config.Project != "" || e.Config.Image != "" {
+			return errors.New("specify an environment package as name@selector without inline runtime settings")
+		}
+	}
+	switch e.Runtime {
+	case "", "native":
+		if e.Config.Manager != "" || len(e.Config.Dependencies) > 0 || e.Config.Project != "" || e.Config.Image != "" {
+			return errors.New("native jobs do not accept runtime configuration")
+		}
+	case "venv":
+		if e.Config.Manager != "" && e.Config.Manager != "uv" || e.Config.Image != "" {
+			return errors.New("venv requires uv and no container image")
+		}
+		if p := e.Config.Project; p != "" {
+			if _, ok := s.Requires.Packages[p]; (!ok && !(resolved && p == "gdac-environment")) || len(e.Config.Dependencies) > 0 {
+				return errors.New("venv project must be one input alias, without inline dependencies")
+			}
+		}
+		for _, dep := range e.Config.Dependencies {
+			if strings.TrimSpace(dep) == "" || strings.HasPrefix(strings.TrimSpace(dep), "-") {
+				return errors.New("invalid venv dependency")
+			}
+		}
+	case "docker":
+		if e.Config.Image == "" || strings.HasPrefix(e.Config.Image, "-") || e.Config.Project != "" || e.Config.Manager != "" || len(e.Config.Dependencies) > 0 {
+			return errors.New("docker requires an image and no venv configuration")
+		}
+	default:
+		return fmt.Errorf("unsupported runtime %q", e.Runtime)
+	}
+	return nil
+}
+
 func Dependency(rule string) (string, string) {
 	id, event, ok := strings.Cut(rule, ":")
 	if !ok {
@@ -207,4 +226,5 @@ func Dependency(rule string) (string, string) {
 	return id, event
 }
 
-func Enabled(p *bool) bool { return p == nil || *p }
+func Enabled(p *bool) bool           { return p == nil || *p }
+func ValidPythonMinor(v string) bool { return pythonMinor.MatchString(v) }

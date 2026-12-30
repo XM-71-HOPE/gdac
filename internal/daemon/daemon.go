@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"sync"
 	"time"
 
 	"gdac/internal/api"
@@ -28,6 +29,8 @@ import (
 )
 
 type server struct {
+	gcMu        sync.Mutex
+	nextGC      time.Time
 	entry       *api.Client
 	worker      *api.Client
 	pending     workerPoll
@@ -86,6 +89,12 @@ func Serve(ctx context.Context, root string) error {
 	}
 	if tlsConfig.Certificates[0].Leaf.Subject.CommonName != "node-"+cfg.ID {
 		return errors.New("node API identity mismatch")
+	}
+	if cfg.Kind().Executes() {
+		backend := runtime.Backend{Root: filepath.Join(dir, "work"), Node: cfg.ID}
+		if err := backend.RecoverBases(); err != nil {
+			return fmt.Errorf("recover shared environment cache: %w", err)
+		}
 	}
 	if !cfg.Kind().Votes() {
 		c, err := api.WorkerClient(dir, cfg)
@@ -314,7 +323,7 @@ func (s *server) tick(parent context.Context) error {
 	s.recoverCleanup(st)
 	s.copyTick(parent, st)
 	if s.cfg.Kind().Executes() {
-		s.updateFacts(parent, st, f)
+		s.updateFacts(parent, st, f, st.PreparationOrder(s.cfg.ID, f))
 		info, err := json.Marshal(s.facts)
 		if err != nil {
 			return err

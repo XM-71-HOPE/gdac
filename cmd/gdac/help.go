@@ -71,7 +71,11 @@ var subcommands = map[string][]helpTopic{
 		{"auto-transfer NODE on|off", "Allow incoming automatic transfers", ""},
 		{"labels NODE LIST", "Replace node labels", "Use a comma-separated list, or an empty string to clear the labels."},
 		{"max-cpu-only-jobs NODE COUNT", "Limit CPU-only jobs (default 1, 0 disables)", ""},
-		{"gc NODE [--dry-run | --apply]", "Preview or apply cleanup of unused environment instances", "Select a voting host or an online worker."},
+		{"max-parallel-preparations NODE COUNT", "Limit concurrent preparations (default 1)", ""},
+		{"preparation-lookahead NODE COUNT", "Limit additional queued jobs to prepare (default 1)", ""},
+		{"auto-gc NODE on|off", "Clean up eligible job environments automatically (default on)", ""},
+		{"instance-retention NODE DURATION", "Retain eligible environments before auto-GC (default 7d)", ""},
+		{"gc NODE [--dry-run | --apply | --pin ID | --unpin ID]", "Preview or apply cleanup of unused environment instances", "Select a voting host or an online worker."},
 	},
 	"network": {
 		{"list [--short | --shortstat]", "List members, roles, access and endpoints", summaries},

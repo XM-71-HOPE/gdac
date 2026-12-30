@@ -79,8 +79,13 @@ func storageArgs(a *api.StorageAction, args []string) error {
 	args = operands
 	switch a.Kind {
 	case "gc":
+		if len(args) == 3 && (args[1] == "--pin" || args[1] == "--unpin") && identity.ValidName(args[2]) {
+			a.Kind = "instance-" + strings.TrimPrefix(args[1], "--")
+			a.Target, a.Path, a.Apply = args[0], args[2], true
+			return nil
+		}
 		if len(args) < 1 || len(args) > 2 || len(args) == 2 && args[1] != "--apply" && args[1] != "--dry-run" {
-			return errors.New("usage: gdac node gc NODE [--dry-run | --apply]")
+			return errors.New("usage: gdac node gc NODE [--dry-run | --apply | --pin ID | --unpin ID]")
 		}
 		a.Target = args[0]
 		a.Apply = len(args) == 2 && args[1] == "--apply"
@@ -263,7 +268,7 @@ func (o commonOptions) storage(ctx context.Context, args []string, in io.Reader,
 		switch a.Kind {
 		case "storage":
 			result = new(control.Catalog)
-		case "gc", "prune", "forget":
+		case "gc", "instance-pin", "instance-unpin", "prune", "forget":
 			result = new([]api.Cleanup)
 		case "transfer":
 			result = new(control.Transfer)

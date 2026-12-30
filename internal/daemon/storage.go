@@ -168,24 +168,34 @@ func (s *server) storageAction(w http.ResponseWriter, r *http.Request) {
 				http.Error(w, "storage target must match the serving node or an active worker or entry", 400)
 				return
 			}
-			if a.Kind == "gc" && member.Kind() == cluster.Entry {
+			if isInstanceAction(a.Kind) && member.Kind() == cluster.Entry {
 				http.Error(w, "entry nodes have no job environments to collect", 400)
 				return
 			}
 			node, remote = a.Target, a.Target
 		}
 	}
-	if a.Kind == "gc" {
+	if isInstanceAction(a.Kind) {
 		var rows []api.Cleanup
 		var err error
 		if remote != "" {
-			var report *control.StorageReport
-			report, err = s.remoteOperation(ctx, remote, &control.StorageOperation{Kind: "gc", Apply: a.Apply})
-			if err == nil {
-				rows = report.Rows
+			rows = []api.Cleanup{}
+			var after, session string
+			for {
+				op := &control.StorageOperation{Kind: a.Kind, Apply: a.Apply, Path: a.Path, After: after, Session: session}
+				var report *control.StorageReport
+				report, err = s.remoteOperation(ctx, remote, op)
+				if err != nil {
+					break
+				}
+				rows = append(rows, report.Rows...)
+				if report.Next == "" {
+					break
+				}
+				after, session = report.Next, op.Session
 			}
 		} else {
-			rows, err = s.collect(ctx, a.Apply)
+			rows, err = s.instanceAction(ctx, a.Kind, a.Path, a.Apply)
 		}
 		if err != nil {
 			writeAPIError(w, err, 409)

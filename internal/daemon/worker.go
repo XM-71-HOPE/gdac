@@ -33,6 +33,7 @@ type attemptEvidence struct {
 }
 type remoteView struct {
 	Policy   *control.NodePolicy       `json:",omitempty"`
+	Prepare  []string                  `json:",omitempty"`
 	Storage  *control.StorageOperation `json:",omitempty"`
 	State    control.State
 	Labels   []string
@@ -56,6 +57,7 @@ func (s *server) workerRequest(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	var poll workerPoll
 	var invalid invalidReplica
+	var instances map[string]string
 	var clientID string
 	switch r.URL.Path {
 	case "/v1/worker/poll":
@@ -68,6 +70,10 @@ func (s *server) workerRequest(w http.ResponseWriter, r *http.Request) {
 		}
 	case "/v1/worker/authorize":
 		if !readJSON(w, r, &clientID) {
+			return
+		}
+	case "/v1/worker/instances":
+		if !readJSON(w, r, &instances) {
 			return
 		}
 	case "/v1/worker/view", "/v1/worker/leave":
@@ -92,6 +98,10 @@ func (s *server) workerRequest(w http.ResponseWriter, r *http.Request) {
 		}
 		if p.Phase != cluster.Active {
 			http.Error(w, "inactive worker", 403)
+			return
+		}
+		if r.URL.Path == "/v1/worker/instances" {
+			respond(w, cleanupEvidence(st, id, instances))
 			return
 		}
 		if r.URL.Path == "/v1/worker/authorize" {
@@ -246,6 +256,7 @@ func scopedView(st *control.State, v cluster.View, id string, f control.Fleet, p
 	if poll {
 		out.Labels = f[id].Hardware.Labels
 		out.Policy = f[id].Policy
+		out.Prepare = st.PreparationOrder(id, f)
 	}
 	// Only workers need their complete local inventory for preparation.
 	c := &out.State.Catalog
@@ -412,7 +423,7 @@ func (s *server) workerTick(parent, ctx context.Context) error {
 	if reply.Policy != nil {
 		reply.Policy.ApplyTo(&effective)
 	}
-	s.updateFacts(parent, st, control.Fleet{s.cfg.ID: effective})
+	s.updateFacts(parent, st, control.Fleet{s.cfg.ID: effective}, reply.Prepare)
 	// Diff the local executor's evidence, never send a mutated Job or Spec.
 	revisions := map[string]uint64{}
 	before := map[string]control.Command{}

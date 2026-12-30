@@ -31,13 +31,22 @@ func nodePolicy(ctx context.Context, c *api.Client, o commonOptions, args []stri
 	switch args[2] {
 	case "labels":
 		e.Labels = parseNodeLabels(args[3])
-	case "max-cpu-only-jobs":
+	case "max-cpu-only-jobs", "max-parallel-preparations", "preparation-lookahead":
 		n, err := strconv.Atoi(args[3])
 		if err != nil {
 			return errors.New("expected an integer")
 		}
-		e.MaxCPUOnlyJobs = &n
-	case "sharing", "backfill", "auto-transfer":
+		switch args[2] {
+		case "max-cpu-only-jobs":
+			e.MaxCPUOnlyJobs = &n
+		case "max-parallel-preparations":
+			e.MaxParallelPreparations = &n
+		case "preparation-lookahead":
+			e.PreparationLookahead = &n
+		}
+	case "instance-retention":
+		e.InstanceRetention = args[3]
+	case "sharing", "backfill", "auto-transfer", "auto-gc":
 		enabled := args[3] == "on" || args[3] == "true"
 		if !enabled && args[3] != "off" && args[3] != "false" {
 			return errors.New("choose on or off")
@@ -47,6 +56,8 @@ func nodePolicy(ctx context.Context, c *api.Client, o commonOptions, args []stri
 			e.Concurrent = &enabled
 		case "backfill":
 			e.Backfill = &enabled
+		case "auto-gc":
+			e.AutoGC = &enabled
 		case "auto-transfer":
 			e.AcceptAutoTransfer = &enabled
 		}

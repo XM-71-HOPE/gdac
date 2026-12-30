@@ -150,6 +150,7 @@ func definition(path string, input control.Input) (domain.Environment, string, e
 		Version  string
 		Type     string
 		Runtime  string
+		Writable *bool
 		Config   domain.EnvironmentConfig
 		Requires struct {
 			Node struct {
@@ -159,7 +160,7 @@ func definition(path string, input control.Input) (domain.Environment, string, e
 			}
 		}
 	}
-	data, err := os.ReadFile(filepath.Join(path, "gdac.toml"))
+	data, err := packages.ReadSmall(path, "gdac.toml", 1<<20)
 	if err != nil {
 		return domain.Environment{}, "", err
 	}
@@ -173,7 +174,7 @@ func definition(path string, input control.Input) (domain.Environment, string, e
 	if host.OS != "" && host.OS != goruntime.GOOS || host.Arch != "" && host.Arch != goruntime.GOARCH && !(host.Arch == "x86_64" && goruntime.GOARCH == "amd64") {
 		return domain.Environment{}, "", errors.New("environment host requirements do not match")
 	}
-	env := domain.Environment{Runtime: def.Runtime, Config: def.Config}
+	env := domain.Environment{Runtime: def.Runtime, Config: def.Config, Writable: def.Writable}
 	if env.Runtime == "venv" && env.Config.Project == "" && len(env.Config.Dependencies) == 0 {
 		if _, err := os.Stat(filepath.Join(path, "uv.lock")); err == nil {
 			env.Config.Project = "gdac-environment"
@@ -182,7 +183,7 @@ func definition(path string, input control.Input) (domain.Environment, string, e
 	return env, host.Vendor, nil
 }
 
-func (s *server) updateFacts(ctx context.Context, st *control.State, fleet control.Fleet) {
+func (s *server) updateFacts(ctx context.Context, st *control.State, fleet control.Fleet, order []string) {
 	s.catalog = st.Catalog
 	for len(s.completed) > 0 {
 		done := <-s.completed
@@ -245,9 +246,27 @@ func (s *server) updateFacts(ctx context.Context, st *control.State, fleet contr
 	}
 	out := map[string]control.Preparation{}
 	hardware := s.facts.Hardware
-	hardware.Labels = fleet[s.cfg.ID].Hardware.Labels
-	hardware.MaxCPUOnlyJobs = fleet[s.cfg.ID].Hardware.MaxCPUOnlyJobs
-	for _, id := range slices.Sorted(maps.Keys(st.Jobs)) {
+	facts := fleet[s.cfg.ID]
+	if facts.Policy != nil && facts.Policy.AutomaticGC() && time.Now().After(s.nextGC) {
+		s.nextGC = time.Now().Add(time.Minute)
+		go s.automaticCleanup(ctx)
+	}
+	hardware.Labels = facts.Hardware.Labels
+	hardware.MaxCPUOnlyJobs = facts.Hardware.MaxCPUOnlyJobs
+	remaining := facts.Policy.Parallel()
+	for _, p := range s.preparing {
+		if p.Problem == control.Preparing {
+			remaining--
+		}
+	}
+	// Refresh all previously built instances. Only new builds consume a slot.
+	rank := map[string]int{}
+	for i, id := range order {
+		rank[id] = i + 1
+	}
+	ids := slices.Sorted(maps.Keys(st.Jobs))
+	slices.SortStableFunc(ids, func(a, b string) int { return rank[a] - rank[b] })
+	for _, id := range ids {
 		j := st.Jobs[id]
 		if j.Result != "" || j.Intent == control.Pause || j.Spec.Requires.Node.ID != "" && j.Spec.Requires.Node.ID != s.cfg.ID {
 			continue
@@ -283,8 +302,12 @@ func (s *server) updateFacts(ctx context.Context, st *control.State, fleet contr
 			out[id] = p
 			continue
 		}
+		if rank[id] == 0 || remaining <= 0 {
+			continue
+		}
+		remaining--
 		verify := s.verifier(inputs, paths)
-		s.preparing[instance] = control.Preparation{Generation: j.Generation, Problem: "preparing environment"}
+		s.preparing[instance] = control.Preparation{Generation: j.Generation, Problem: control.Preparing}
 		out[id] = s.preparing[instance]
 		i := runtime.Instance{ID: instance, Job: id, Env: j.Spec.Environment, Inputs: paths}
 		generation := j.Generation
@@ -293,12 +316,35 @@ func (s *server) updateFacts(ctx context.Context, st *control.State, fleet contr
 			problem := verify()
 			if problem == nil && i.Env.Package != "" {
 				i.Env, p.Vendor, problem = definition(paths["gdac-environment"], inputs["gdac-environment"])
-				if problem == nil && i.Env.Config.Project != "gdac-environment" {
+				if problem == nil && spec.Environment.Writable != nil {
+					if !domain.Enabled(i.Env.Writable) && *spec.Environment.Writable {
+						problem = errors.New("environment requires read-only use")
+					} else {
+						i.Env.Writable = spec.Environment.Writable
+					}
+				}
+				if problem == nil {
 					spec.Environment = i.Env
-					problem = spec.Validate()
+					problem = spec.ValidateEnvironment(true)
+					if problem == nil && p.Vendor != "" {
+						var merged domain.Requirements
+						merged, problem = scheduler.WithVendor(spec.Requires.Requirements, p.Vendor)
+						if problem == nil {
+							problem = hardware.MatchesIdle(merged)
+						}
+					}
 				}
 			}
 			if problem == nil {
+				if !domain.Enabled(i.Env.Writable) {
+					i.Digests = map[string]string{}
+					for alias, input := range inputs {
+						i.Digests[alias] = input.Digest
+					}
+					if len(inputs) == 0 {
+						i.Digests = nil
+					}
+				}
 				problem = s.executor.Prepare(ctx, i)
 			}
 			if problem != nil {

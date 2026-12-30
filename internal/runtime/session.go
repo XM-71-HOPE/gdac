@@ -26,6 +26,16 @@ func (b Backend) OpenSession(job, attempt, instance, kind string, inputs map[str
 	s := Session{Job: job, Attempt: attempt, Node: b.Node, Inputs: inputs, GPUs: gpus, Runtime: kind,
 		Instance: filepath.Join(b.Root, "instances", instance), Work: filepath.Join(b.Root, "sessions", attempt),
 		Outputs: filepath.Join(b.Root, "outputs", job)}
+	if kind == "venv" {
+		i, err := b.CheckInstance(instance, job)
+		if err != nil {
+			return Session{}, err
+		}
+		if i.Base != "" {
+			s.ReadOnly = true
+			s.Instance = filepath.Join(b.Root, "bases", i.Base)
+		}
+	}
 	s.Tmp = filepath.Join(s.Work, "tmp")
 	for _, dir := range []string{s.Tmp, s.Outputs} {
 		if err := os.MkdirAll(dir, 0700); err != nil {
@@ -96,7 +106,11 @@ func execution(c Command) (*exec.Cmd, error) {
 	args = append(args, "--ro-bind", exe, "/gdac-init")
 	if s.Runtime == "venv" {
 		env := filepath.Join(s.Instance, "venv")
-		args = append(args, "--bind", env, env)
+		bind := "--bind"
+		if s.ReadOnly {
+			bind = "--ro-bind"
+		}
+		args = append(args, bind, env, env)
 		if uv, err := exec.LookPath("uv"); err == nil {
 			args = append(args, "--ro-bind", uv, "/gdac-tools/uv")
 		}

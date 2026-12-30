@@ -244,3 +244,64 @@ func TestCheckpointBoundariesT11(t *testing.T) {
 		t.Run(stage, func(t *testing.T) { run(t, stage) })
 	}
 }
+
+func TestConcurrentReadOnlyVenvT81(t *testing.T) {
+	b, _ := startSession(t)
+	if _, err := exec.LookPath("uv"); err != nil {
+		t.Skip("uv unavailable")
+	}
+	python, err := exec.Command("/usr/bin/python3", "-c", "import sys;print('%d.%d'%sys.version_info[:2])").Output()
+	if err != nil {
+		t.Skip("no system python")
+	}
+	minor := strings.TrimSpace(string(python))
+	if _, err := os.Stat("/usr/bin/python" + minor); err != nil {
+		t.Skip("missing versioned python")
+	}
+	env := domain.Environment{Runtime: "venv", Writable: new(false), Config: domain.EnvironmentConfig{Python: minor}}
+	jobs := []Instance{{ID: "env-a", Job: "job-a", Env: env}, {ID: "env-b", Job: "job-b", Env: env}}
+	results := make(chan error, len(jobs))
+	for _, i := range jobs {
+		go func() { results <- b.PrepareInstance(t.Context(), i) }()
+	}
+	for range jobs {
+		if err := <-results; err != nil {
+			t.Fatal(err)
+		}
+	}
+	var base string
+	for _, i := range jobs {
+		inst, err := b.CheckInstance(i.ID, i.Job)
+		if err != nil || inst.Base == "" || base != "" && base != inst.Base {
+			t.Fatalf("base %s, got %+v: %v", base, inst, err)
+		}
+		base = inst.Base
+		s, err := b.OpenSession(i.Job, i.Job+"-a1", i.ID, "venv", nil, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		script := `set -eu
+test -z "$CUDA_VISIBLE_DEVICES"
+test ! -e outputs/value
+if touch "$VIRTUAL_ENV/leak"; then exit 1; fi
+python -c 'import sys; assert sys.version_info[:2] == tuple(map(int,"` + minor + `".split(".")))'
+echo "$GDAC_JOB_ID" >outputs/value`
+		id := "cmd-" + i.Job
+		if err := b.ExecCommand(Command{ID: id, Session: s, Script: script}); err != nil {
+			t.Fatal(err)
+		}
+		if v := waitStatus(t, b, id, true); !v.Started || v.Exit != 0 {
+			data, _, _ := b.LogsForCommand(id, 0)
+			t.Fatalf("%+v: %s", v, data)
+		}
+		if err := b.DestroyInstance(i.ID, i.Job); err != nil {
+			t.Fatal(err)
+		}
+		if data, err := os.ReadFile(filepath.Join(s.Outputs, "value")); err != nil || string(data) != i.Job+"\n" {
+			t.Fatal(string(data), err)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(b.Root, "bases", base)); !os.IsNotExist(err) {
+		t.Fatal("unused base retained", err)
+	}
+}

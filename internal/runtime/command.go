@@ -22,6 +22,7 @@ type Backend struct {
 }
 
 type Session struct {
+	ReadOnly  bool `json:",omitempty"`
 	Job       string
 	Attempt   string
 	Node      string
