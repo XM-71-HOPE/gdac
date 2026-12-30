@@ -108,6 +108,16 @@ func (s *detailSheet) job(j *control.Job) {
 	if selected, ok := j.Inputs["gdac-environment"]; ok {
 		s.field("Selected", selected.Version)
 	}
+	if len(j.Publications) > 0 {
+		s.section("Publications")
+		for _, ref := range slices.Sorted(maps.Keys(j.Publications)) {
+			p := j.Publications[ref]
+			s.field(ref, p.Status+" ("+p.Path+")")
+			if p.Error != "" {
+				s.wrap(p.Error)
+			}
+		}
+	}
 	s.section("Scheduling")
 	s.field("Queue order", j.Sequence)
 	s.field("Can preempt", yes(domain.Enabled(j.Spec.CanPreempt)))

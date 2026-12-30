@@ -256,6 +256,8 @@ func (o commonOptions) remote(ctx context.Context, args []string, in io.Reader, 
 			return errors.New("usage: gdac tui [--overview]")
 		}
 		return tui(c, o.via, o.dir, out, start)
+	case "package-export", "job-export":
+		return o.export(ctx, c, args, out)
 	case "fetch", "logs":
 		var st api.Status
 		if err := c.Call(ctx, o.via, "/v1/status", nil, &st); err != nil {
@@ -289,6 +291,16 @@ func (o commonOptions) remote(ctx context.Context, args []string, in io.Reader, 
 	}
 	a := control.Action{Kind: args[0], RequestID: o.request}
 	switch a.Kind {
+	case "publish":
+		if len(args) != 4 {
+			return errors.New("usage: gdac job publish JOB SUBDIR NAME@VERSION")
+		}
+		a.Job, a.Output, a.Ref = args[1], args[2], args[3]
+	case "retry-publish", "abandon-publish":
+		if len(args) != 3 {
+			return fmt.Errorf("usage: gdac job %s JOB NAME@VERSION", a.Kind)
+		}
+		a.Job, a.Ref = args[1], args[2]
 	case "submit", "check":
 		if len(args) < 2 {
 			return errors.New("expected a job TOML file")
@@ -299,6 +311,30 @@ func (o commonOptions) remote(ctx context.Context, args []string, in io.Reader, 
 		var name, description *string
 		for i := 1; i < len(args); i++ {
 			option, value, inline := strings.Cut(args[i], "=")
+			if option == "--publish" {
+				if !inline {
+					i++
+					if i == len(args) {
+						return errors.New("expected --publish NAME@VERSION=SUBDIR")
+					}
+					value = args[i]
+				}
+				ref, path, ok := strings.Cut(value, "=")
+				if !ok {
+					return errors.New("expected --publish NAME@VERSION=SUBDIR")
+				}
+				if err := domain.ValidateOutput(ref, path); err != nil {
+					return err
+				}
+				if opts.Publish == nil {
+					opts.Publish = map[string]string{}
+				}
+				if _, dup := opts.Publish[ref]; dup {
+					return fmt.Errorf("duplicate publication %s", ref)
+				}
+				opts.Publish[ref] = path
+				continue
+			}
 			if option == "--name" || option == "--description" {
 				target := &name
 				if option == "--description" {
@@ -368,6 +404,15 @@ func (o commonOptions) remote(ctx context.Context, args []string, in io.Reader, 
 		if opts.Requires.GPU.Exclusive != "" {
 			spec.Requires.Exclusive = opts.Requires.GPU.Exclusive
 			spec.Requires.GPU.Exclusive = ""
+		}
+		for ref, path := range opts.Publish {
+			if spec.Publish == nil {
+				spec.Publish = map[string]string{}
+			}
+			if _, dup := spec.Publish[ref]; dup {
+				return fmt.Errorf("duplicate publication %s", ref)
+			}
+			spec.Publish[ref] = path
 		}
 		spec.AutoTransfer = spec.AutoTransfer || opts.AutoTransfer
 		spec.Require = append(spec.Require, opts.Require...)

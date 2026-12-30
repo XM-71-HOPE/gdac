@@ -20,7 +20,7 @@ func (o commonOptions) validateOptions(args []string) error {
 	}
 	if o.request != "" {
 		switch args[0] {
-		case "submit", "new", "describe", "rename", "priority", "preemptible", "can-preempt", "pause", "resume", "cancel", "retry-cancel", "kill", "retry":
+		case "publish", "retry-publish", "abandon-publish", "submit", "new", "describe", "rename", "priority", "preemptible", "can-preempt", "pause", "resume", "cancel", "retry-cancel", "kill", "retry":
 		case "node":
 			if len(args) != 4 {
 				return errors.New("--request-id requires a node policy change")

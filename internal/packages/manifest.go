@@ -36,7 +36,26 @@ func DigestOK(s string) bool {
 	return len(s) == 64 && err == nil && strings.ToLower(s) == s
 }
 
-func (m Manifest) Identify() (string, int64, error) {
+// The limit applies to the canonical JSON that is hashed, not framing,
+// the stored newline, or the aggregate file sizes. Verification and export
+// of existing records do not impose a new admission policy.
+const MaxManifestBytes = 128 << 20
+
+var ErrManifestTooLarge = errors.New("package manifest exceeds 128 MiB; split the package into smaller packages")
+
+func checkManifestSize(n, limit int) error {
+	if limit > 0 && n > limit {
+		return ErrManifestTooLarge
+	}
+	return nil
+}
+
+func (m Manifest) Identify() (string, int64, error) { return m.identify(0) }
+func (m Manifest) IdentifyForRegistration() (string, int64, error) {
+	return m.identify(MaxManifestBytes)
+}
+
+func (m Manifest) identify(limit int) (string, int64, error) {
 	var size int64
 	seen := map[string]bool{".": true}
 	last := ""
@@ -55,6 +74,9 @@ func (m Manifest) Identify() (string, int64, error) {
 	}
 	data, err := json.Marshal(m)
 	if err != nil {
+		return "", 0, err
+	}
+	if err := checkManifestSize(len(data), limit); err != nil {
 		return "", 0, err
 	}
 	h := sha256.Sum256(data)

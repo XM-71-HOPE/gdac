@@ -119,3 +119,28 @@ ram="8 GiB"
 		}
 	}
 }
+
+func TestEnvironmentAndOutputDeclarationsT81T83(t *testing.T) {
+	for _, tail := range []string{
+		"[publish]\n'data/pkg@1.0.0'='sub/dir'",
+		"[environment]\nruntime='venv'\nwritable=false\n[environment.config]\npython='3.12'",
+		"[environment]\npackage='envs/lab@1.0.0'\nwritable=false",
+	} {
+		if _, err := ParseSpec([]byte(sample + tail)); err != nil {
+			t.Fatal(tail, err)
+		}
+	}
+	for _, tail := range []string{
+		"[publish]\n'data/pkg'='sub'",
+		"[publish]\n'data/pkg@1.0.0'='.'",
+		"[publish]\n'data/pkg@1.0.0'='sub/../other'",
+		"[publish]\n'data/pkg@1.0.0'='/tmp/sub'",
+		"[environment]\nruntime='native'\nwritable=false",
+		"[environment]\nruntime='venv'\n[environment.config]\npython='/tmp/python3'",
+		"[environment]\nruntime='venv'\n[environment.config]\npython='3.13.0'",
+	} {
+		if _, err := ParseSpec([]byte(sample + tail)); err == nil {
+			t.Fatal("accepted", tail)
+		}
+	}
+}

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"maps"
 	"regexp"
 	"slices"
@@ -52,18 +53,19 @@ type EnvironmentConfig struct {
 }
 
 type Spec struct {
-	Name         string          `json:"name"`
-	Description  string          `json:"description,omitempty"`
-	Commands     Commands        `json:"commands"`
-	Requires     JobRequirements `json:"requires"`
-	Prefers      Preference      `json:"prefers,omitempty"`
-	Environment  Environment     `json:"environment,omitempty"`
-	Priority     Priority        `json:"priority"`
-	CanPreempt   *bool           `json:"can_preempt,omitempty"`
-	Preemptible  *bool           `json:"preemptible,omitempty"`
-	Require      []string        `json:"require,omitempty"`
-	When         []string        `json:"when,omitempty"`
-	AutoTransfer bool            `json:"auto_transfer,omitempty"`
+	Publish      map[string]string `json:"publish,omitempty"`
+	Name         string            `json:"name"`
+	Description  string            `json:"description,omitempty"`
+	Commands     Commands          `json:"commands"`
+	Requires     JobRequirements   `json:"requires"`
+	Prefers      Preference        `json:"prefers,omitempty"`
+	Environment  Environment       `json:"environment,omitempty"`
+	Priority     Priority          `json:"priority"`
+	CanPreempt   *bool             `json:"can_preempt,omitempty"`
+	Preemptible  *bool             `json:"preemptible,omitempty"`
+	Require      []string          `json:"require,omitempty"`
+	When         []string          `json:"when,omitempty"`
+	AutoTransfer bool              `json:"auto_transfer,omitempty"`
 }
 
 func ParseSpec(data []byte) (Spec, error) { return ParseNamedSpec(data, nil) }
@@ -136,6 +138,20 @@ func (s Spec) Validate() error {
 	}
 	if (c.Interrupt == "") != (c.Resume == "") {
 		return errors.New("interrupt and resume must be specified together")
+	}
+	for _, ref := range slices.Sorted(maps.Keys(s.Publish)) {
+		if err := ValidateOutput(ref, s.Publish[ref]); err != nil {
+			return err
+		}
+		name, v, _ := strings.Cut(ref, "@")
+		if env := s.Environment.Requirement(); env.Name == name && env.requiresExactly(v) {
+			return fmt.Errorf("cannot publish required environment %s", ref)
+		}
+		for _, input := range s.Requires.Packages {
+			if input.Name == name && input.requiresExactly(v) {
+				return fmt.Errorf("cannot publish required input %s", ref)
+			}
+		}
 	}
 	if err := s.Requires.Validate(); err != nil {
 		return err
@@ -216,6 +232,20 @@ func (s Spec) ValidateEnvironment(resolved bool) error {
 		return fmt.Errorf("unsupported runtime %q", e.Runtime)
 	}
 	return nil
+}
+
+func ValidateOutput(ref, path string) error {
+	name, version, ok := strings.Cut(ref, "@")
+	if !ok || !PackageName(name) || !ValidVersion(version) {
+		return fmt.Errorf("expected a publication target name@major.minor.patch with optional -prerelease, got %q", ref)
+	}
+	if !OutputPath(path) {
+		return fmt.Errorf("expected a subdirectory relative to outputs for %s", ref)
+	}
+	return nil
+}
+func OutputPath(path string) bool {
+	return path != "." && fs.ValidPath(path) && len(path) <= 4096 && !strings.Contains(path, `\`) && strings.IndexFunc(path, unicode.IsControl) < 0
 }
 
 func Dependency(rule string) (string, string) {

@@ -29,6 +29,7 @@ import (
 )
 
 type server struct {
+	publishing  *publicationScan
 	gcMu        sync.Mutex
 	nextGC      time.Time
 	entry       *api.Client
@@ -322,7 +323,9 @@ func (s *server) tick(parent context.Context) error {
 	}
 	s.recoverCleanup(st)
 	s.copyTick(parent, st)
+	var publication *control.PublicationResult
 	if s.cfg.Kind().Executes() {
+		publication = s.publicationTick(parent, st.NextPublication(s.cfg.ID))
 		s.updateFacts(parent, st, f, st.PreparationOrder(s.cfg.ID, f))
 		info, err := json.Marshal(s.facts)
 		if err != nil {
@@ -342,6 +345,10 @@ func (s *server) tick(parent context.Context) error {
 		if err := st.Reconcile(f); err != nil {
 			return err
 		}
+	}
+	// Only committed publications can feed a preparation or a transfer.
+	if publication != nil {
+		st.ObservePublication(s.cfg.ID, *publication)
 	}
 	for id, j := range st.Jobs {
 		if a := j.Latest(); a != nil && (a.Released && before[id] == a.ID || !a.Released && before[id] != a.ID) {

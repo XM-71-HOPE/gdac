@@ -64,3 +64,23 @@ start="true"
 		t.Fatal("unexpected remaining instances", len(entries), err)
 	}
 }
+func TestExportJobSubtreeT83(t *testing.T) {
+	r := newRig(t, 1)
+	file := r.file("subtree.toml", `name="scoped-export"
+[requires]
+ram="1 GiB"
+[commands]
+start="mkdir -p outputs/good/sub; echo ok >outputs/good/sub/file; ln -s good outputs/bad"
+`)
+	id := strings.Fields(r.cli("submit", file))[0]
+	r.wait("n0", func(s api.Status) bool {
+		j := s.Jobs[id]
+		return j.Result != "" && j.Latest() != nil && j.Latest().Released
+	})
+	r.reject("job", "export", id, r.dir+"/full")
+	r.reject("job", "export", id, r.dir+"/bad", "--path", "bad/sub")
+	r.cli("job", "export", id, r.dir+"/export", "--path", "good/sub")
+	if b, err := os.ReadFile(r.dir + "/export/file"); err != nil || string(b) != "ok\n" {
+		t.Fatal(err, string(b))
+	}
+}

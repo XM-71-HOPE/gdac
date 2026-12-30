@@ -37,6 +37,10 @@ func (s *server) checkReplica(ctx context.Context, remote, session string, v *co
 		return empty, nil, errors.New("missing replica")
 	}
 	op := &control.StorageOperation{Kind: "verify", Session: session, Ref: v.Ref(), Digest: v.Digest}
+	if r.Origin == "publish" {
+		op.OutputJob = r.Job
+		op.Path = r.Path
+	}
 	if r.Origin == "link" {
 		op.Path = r.Path
 	}

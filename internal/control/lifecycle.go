@@ -155,6 +155,14 @@ func (j *Job) close(result Outcome) bool {
 		return false
 	}
 	j.Result, j.ClosedAt = result, time.Now().UnixMilli()
+	if result != Succeeded {
+		for ref, p := range j.Publications {
+			if p.Status == Reserved {
+				p.Status = Released
+				j.Publications[ref] = p
+			}
+		}
+	}
 	return true
 }
 

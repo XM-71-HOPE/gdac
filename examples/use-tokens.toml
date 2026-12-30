@@ -1,0 +1,14 @@
+# A consumer that requests GPU capacity. The demo command runs on the CPU.
+name = "use-tokens"
+
+[requires]
+ram = "1 GiB"
+
+[requires.gpu]
+vram = "1 GiB"
+
+[requires.package]
+tokens = { name = "demo/tokens", version = "1.0.0" }
+
+[commands]
+start = "wc -l < inputs/tokens/words.txt > outputs/count.txt && cat outputs/count.txt"

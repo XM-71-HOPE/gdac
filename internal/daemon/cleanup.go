@@ -252,7 +252,7 @@ func (s *server) recoverCleanup(st *control.State) {
 		if v == nil || v.Digest != digest {
 			continue
 		}
-		if r, ok := v.Replicas[p.Target]; ok && r.Origin != "link" {
+		if r, ok := v.Replicas[p.Target]; ok && !r.Reference() {
 			path := s.storage.Path(digest)
 			if _, err := os.Lstat(path); errors.Is(err, os.ErrNotExist) {
 				delete(v.Replicas, p.Target)

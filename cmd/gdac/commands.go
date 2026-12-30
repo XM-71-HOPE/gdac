@@ -89,7 +89,7 @@ func (o *commonOptions) parseCommand(args []string) ([]string, error) {
 			}
 		}
 	}
-	if subcommands[root] == nil {
+	if subcommands[root] == nil || root == "job" && len(rest) == 2 {
 		return rest, nil
 	}
 	if len(rest) == 1 {
@@ -136,7 +136,14 @@ func (o *commonOptions) parseCommand(args []string) ([]string, error) {
 		case "forget":
 			action = "forget-node"
 		}
+	case "job":
+		if action == "export" {
+			action = "job-export"
+		}
 	case "package":
+		if action == "export" {
+			action = "package-export"
+		}
 		if action == "list" {
 			action = "storage"
 		}

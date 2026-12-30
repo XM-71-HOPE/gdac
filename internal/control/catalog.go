@@ -14,10 +14,11 @@ import (
 )
 
 type Replica struct {
+	Job          string             `json:"job,omitempty"`
 	Integrity    packages.Integrity `json:"integrity,omitempty"`
 	Availability string             `json:"availability,omitempty"`
-	Origin       string             `json:"origin"`         // link, import, manual, auto
-	Path         string             `json:"path,omitempty"` // only for link
+	Origin       string             `json:"origin"`         // link, publish, import, manual, auto
+	Path         string             `json:"path,omitempty"` // absolute for links, relative to outputs for publications
 	Invalid      string             `json:"invalid,omitempty"`
 	Pinned       bool               `json:"pinned,omitempty"`
 	LastUsed     int64              `json:"last_used"`
@@ -97,7 +98,7 @@ func (c *Catalog) Register(node, ref, digest string, size int64, r Replica) erro
 		return diagnostic.Errorf("version_conflict", "%s was already published with a different manifest", ref)
 	}
 	if prev, ok := v.Replicas[node]; ok {
-		if prev.Invalid == "" && prev.Origin != "link" && prev.Origin != "auto" {
+		if prev.Invalid == "" && !prev.Reference() && prev.Origin != "auto" {
 			return nil
 		}
 		r.Pinned = prev.Pinned
@@ -306,7 +307,7 @@ func (s *State) PruneCandidate(ref, node string, f Fleet, auto bool, before time
 		if other == node || f[other].Ephemeral || f[other].Session == "" || !c.Available(ref, other) {
 			continue
 		}
-		if v.Replicas[other].Origin == "link" {
+		if v.Replicas[other].Reference() {
 			why = "external copy was verified but remains writable"
 			continue
 		}
@@ -326,6 +327,9 @@ func (s *State) ReplicaProtection(ref, node string, auto bool, before time.Time)
 	r, ok := v.Replicas[node]
 	if !ok {
 		return "not on this node"
+	}
+	if r.Origin == "publish" {
+		return "job output, use package unlink"
 	}
 	if r.Origin == "link" {
 		return "external directory"

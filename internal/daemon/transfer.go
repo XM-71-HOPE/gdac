@@ -61,7 +61,7 @@ func (s *server) peer(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		v := c.Versions[p.Ref]
-		if v.Digest != id || v.Replicas[s.cfg.ID].Origin == "link" {
+		if v.Digest != id || v.Replicas[s.cfg.ID].Reference() {
 			deny()
 			return
 		}
@@ -82,6 +82,11 @@ func (s *server) peer(w http.ResponseWriter, r *http.Request) {
 		deny()
 		return
 	}
+	path, err := s.replicaPath(v)
+	if err != nil {
+		deny()
+		return
+	}
 	var m packages.Manifest
 	if err := local.Read(s.manifestPath(t.Digest), &m); err != nil {
 		http.Error(w, "manifest unavailable", 409)
@@ -98,11 +103,6 @@ func (s *server) peer(w http.ResponseWriter, r *http.Request) {
 	}
 	digest, _, err := m.Identify()
 	if err != nil || digest != t.Digest {
-		deny()
-		return
-	}
-	path, err := s.replicaPath(v)
-	if err != nil {
 		deny()
 		return
 	}
@@ -152,21 +152,34 @@ type copyResult struct {
 }
 
 func (s *server) receive(ctx context.Context, t control.Transfer) error {
-	if packages.Verify(s.storage.Path(t.Digest), t.Digest) == nil {
-		m, err := packages.Scan(s.storage.Path(t.Digest))
-		if err != nil {
+	if m, err := packages.Scan(s.storage.Path(t.Digest)); err == nil {
+		if digest, _, err := m.IdentifyForRegistration(); errors.Is(err, packages.ErrManifestTooLarge) {
 			return err
+		} else if err == nil && digest == t.Digest {
+			return s.saveManifest(m, t.Digest)
 		}
-		return s.saveManifest(m, t.Digest)
 	}
 	body, err := s.peerGet(ctx, t.Source, "manifest/"+t.ID)
 	if err != nil {
 		return err
 	}
 	var m packages.Manifest
-	err = json.NewDecoder(io.LimitReader(body, 128<<20)).Decode(&m)
+	// Bound the wire independently. The newline from json.Encoder does
+	// not count towards the canonical manifest limit.
+	wire := &io.LimitedReader{R: body, N: packages.MaxManifestBytes + (256 << 10)}
+	dec := json.NewDecoder(wire)
+	err = dec.Decode(&m)
+	if err == nil && dec.Decode(new(any)) != io.EOF {
+		err = errors.New("trailing manifest data")
+	}
 	body.Close()
+	if wire.N == 0 {
+		return packages.ErrManifestTooLarge
+	}
 	if err != nil {
+		return err
+	}
+	if _, _, err = m.IdentifyForRegistration(); err != nil {
 		return err
 	}
 	err = s.storage.Receive(m, t.Digest, func(i int, _ packages.Entry) (io.ReadCloser, error) {
@@ -255,7 +268,7 @@ func (s *server) removeReplica(ctx context.Context, target, ref string, before t
 		shared = false
 		for other, v := range c.Versions {
 			if other != ref && v.Digest == digest {
-				if r, ok := v.Replicas[target]; ok && r.Origin != "link" {
+				if r, ok := v.Replicas[target]; ok && !r.Reference() {
 					shared = true
 				}
 			}

@@ -228,7 +228,12 @@ func (s *server) runStorage(ctx context.Context, op control.StorageOperation) co
 		r.Digest, r.Size, err = s.stagePackage(op.Kind, op.Path, op.Digest)
 	case "verify":
 		path := s.storage.Path(op.Digest)
-		if op.Path != "" {
+		if op.OutputJob != "" {
+			path, err = s.outputPath(op.OutputJob, op.Path)
+			if err != nil {
+				return control.StorageReport{ID: op.ID, Error: err.Error()}
+			}
+		} else if op.Path != "" {
 			if !s.permitted(op.Path) {
 				return control.StorageReport{ID: op.ID, Error: "link outside approved roots"}
 			}
@@ -270,7 +275,7 @@ func (s *server) stagePackage(kind, path, expected string) (string, int64, error
 	if err != nil {
 		return "", 0, err
 	}
-	digest, size, err := m.Identify()
+	digest, size, err := m.IdentifyForRegistration()
 	if err != nil {
 		return "", 0, err
 	}

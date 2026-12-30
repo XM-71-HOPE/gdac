@@ -48,3 +48,27 @@ func TestPrereleaseSelectorsT87(t *testing.T) {
 		}
 	}
 }
+
+func TestPrereleaseSelfDependencyT87(t *testing.T) {
+	const v = "1.3.0-alpha.x"
+	for _, selector := range []string{v, "==" + v, ">=" + v + ", <=" + v, "1.*.0-alpha.*", ">=1.0.0, <2.0.0"} {
+		for _, env := range []bool{false, true} {
+			s := Spec{Name: "test", Commands: Commands{Start: "true"}, Publish: map[string]string{"pkg@" + v: "out"}}
+			s.Requires.RAM = GiB
+			if env {
+				s.Environment.Package = "pkg@" + selector
+			} else {
+				s.Requires.Packages = map[string]PackageRequirement{"data": {"pkg", selector}}
+			}
+			err := s.Validate()
+			if (err != nil) != strings.Contains(selector, v) {
+				t.Fatal(selector, env, err)
+			}
+		}
+	}
+	for _, ref := range []string{"pkg@1.*.0-alpha.*", "pkg@1.x.0", "pkg@1.2.0+build", "pkg@>=1.2.0"} {
+		if ValidateOutput(ref, "data") == nil {
+			t.Fatal(ref)
+		}
+	}
+}

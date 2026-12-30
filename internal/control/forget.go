@@ -11,6 +11,15 @@ func (s *State) ForgetNode(node string) {
 		if a == nil || a.Node != node || a.Forgotten {
 			continue
 		}
+		if j.Result == Succeeded {
+			for ref, p := range j.Publications {
+				if p.Status == Reserved {
+					p.Status, p.Error = PublishFailed, NodeForgotten
+					j.Publications[ref] = p
+					j.Revision++
+				}
+			}
+		}
 		if a.Released && j.Allocation == nil && (j.Result != "" || !j.Started) {
 			// A closed, released job or a failed admission returned to the queue.
 			continue

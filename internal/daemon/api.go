@@ -36,9 +36,13 @@ func respond(w http.ResponseWriter, v any) {
 	}
 }
 func readJSON(w http.ResponseWriter, r *http.Request, v any) bool {
+	return readLimitedJSON(w, r, v, 256<<10)
+}
+
+func readLimitedJSON(w http.ResponseWriter, r *http.Request, v any, limit int64) bool {
 	// encoding/json replaces invalid bytes with U+FFFD. Reject them before
 	// decoding so different descriptions cannot collapse to the same receipt.
-	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 256<<10))
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, limit))
 	if err != nil {
 		writeAPIError(w, err, http.StatusBadRequest)
 		return false
@@ -70,7 +74,9 @@ func (s *server) routes() http.Handler {
 	mux.HandleFunc("POST /v1/recover", s.require(cluster.None, s.network))
 	mux.HandleFunc("GET /v1/status", s.require(cluster.Viewer, s.status))
 	mux.HandleFunc("GET /v1/snapshot", s.require(cluster.Viewer, s.status))
+	mux.HandleFunc("GET /v1/exports/{digest}", s.exportPackage)
 	mux.HandleFunc("GET /v1/outputs/{id}", s.require(cluster.Operator, s.outputs))
+	mux.HandleFunc("GET /v1/outputs/{id}/subtree", s.require(cluster.Operator, s.outputs))
 	mux.HandleFunc("POST /v1/storage", s.require(cluster.Viewer, s.storageAction))
 
 	mux.HandleFunc("GET /v1/logs/{id}", s.require(cluster.Operator, s.logs))
@@ -85,17 +91,22 @@ func (s *server) routes() http.Handler {
 			s.peer(w, r)
 			return
 		}
-		if s.cfg.Kind() == cluster.Entry {
+		exporting := r.Method == "GET" && (strings.HasPrefix(r.URL.Path, "/v1/exports/"))
+		if s.cfg.Kind() == cluster.Entry && !exporting {
 			s.relay(w, r)
 			return
 		}
 		if s.worker != nil {
-			if r.Method != "GET" || !(strings.HasPrefix(r.URL.Path, "/v1/logs/") || strings.HasPrefix(r.URL.Path, "/v1/outputs/")) {
+			if r.Method != "GET" || !(exporting || strings.HasPrefix(r.URL.Path, "/v1/logs/") || strings.HasPrefix(r.URL.Path, "/v1/outputs/")) {
 				http.Error(w, "worker does not serve the control API", 403)
 				return
 			}
 		} else if r.Method == "POST" && (strings.HasPrefix(r.URL.Path, "/v1/worker/") || strings.HasPrefix(r.URL.Path, "/v1/entry/")) {
-			ctx, cancel := context.WithTimeout(r.Context(), 8*time.Second)
+			timeout := 8 * time.Second
+			if r.URL.Path == "/v1/worker/publication" {
+				timeout = 2 * time.Minute
+			}
+			ctx, cancel := context.WithTimeout(r.Context(), timeout)
 			defer cancel()
 			if strings.HasPrefix(r.URL.Path, "/v1/entry/") {
 				s.entryRequest(w, r.WithContext(ctx))
@@ -113,7 +124,7 @@ func (s *server) routes() http.Handler {
 			return
 		}
 		timeout := 8 * time.Second
-		if r.URL.Path == "/v1/storage" || strings.HasPrefix(r.URL.Path, "/v1/outputs/") {
+		if exporting || r.URL.Path == "/v1/storage" || strings.HasPrefix(r.URL.Path, "/v1/outputs/") {
 			timeout = 24 * time.Hour
 		}
 		ctx, cancel := context.WithTimeout(r.Context(), timeout)
@@ -228,6 +239,12 @@ func (s *server) action(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		_, replay := st.Requests[a.RequestID]
+		if !replay && (a.Kind == "publish" || a.Kind == "retry-publish") {
+			if j, _ := control.ResolveJob(st.Jobs, a.Job); j != nil && j.Latest() != nil && v.Network.Nodes[j.Latest().Node].Phase != cluster.Active {
+				http.Error(w, "output node is no longer a member", 409)
+				return
+			}
+		}
 		if replay && r.URL.Path == "/v1/check" {
 			http.Error(w, "check requires a fresh request ID", 409)
 			return

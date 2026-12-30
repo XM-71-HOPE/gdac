@@ -167,3 +167,26 @@ func (r PackageRequirement) evaluate(x packageVersion) (bool, error) {
 	}
 	return eligible && match, nil
 }
+
+// A range that merely includes the output may also resolve another input.
+func (r PackageRequirement) requiresExactly(v string) bool {
+	if !r.Matches(v) {
+		return false
+	}
+	var lower, upper bool
+	for part := range strings.SplitSeq(r.Version, ",") {
+		op, value := constraint(part)
+		if value != v {
+			continue
+		}
+		switch op {
+		case "==":
+			return true
+		case ">=":
+			lower = true
+		case "<=":
+			upper = true
+		}
+	}
+	return lower && upper
+}

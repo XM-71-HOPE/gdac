@@ -104,9 +104,10 @@ func (a *Attempt) Commands() []*Command {
 }
 
 type Job struct {
-	Generation uint64      `json:"generation,omitempty"`
-	ID         string      `json:"id"`
-	Spec       domain.Spec `json:"spec"`
+	Publications map[string]Publication `json:"publications,omitempty"`
+	Generation   uint64                 `json:"generation,omitempty"`
+	ID           string                 `json:"id"`
+	Spec         domain.Spec            `json:"spec"`
 	domain.Rank
 	Intent     Intent                `json:"intent"`
 	Started    bool                  `json:"started"`
@@ -188,6 +189,8 @@ func Decode(data []byte) (*State, error) {
 }
 
 type Action struct {
+	Ref         string           `json:"ref,omitempty"`
+	Output      string           `json:"output,omitempty"`
 	Node        *NodeEdit        `json:"node,omitempty"`
 	Name        string           `json:"name,omitempty"`
 	Description string           `json:"description,omitempty"`
@@ -234,6 +237,16 @@ func (s *State) Apply(a Action) (*Job, error) {
 	if a.Node != nil {
 		return nil, errors.New("unexpected node settings in job action")
 	}
+	switch a.Kind {
+	case "publish", "retry-publish", "abandon-publish":
+		if a.Spec != nil || a.Name != "" || a.Priority != nil || a.Preemptible != nil || a.CanPreempt != nil || a.Ref == "" || a.Kind != "publish" && a.Output != "" {
+			return nil, errors.New("invalid publication action")
+		}
+	default:
+		if a.Output != "" || a.Ref != "" {
+			return nil, errors.New("unexpected publication arguments")
+		}
+	}
 	if a.Kind == "describe" {
 		if a.Spec != nil || a.Name != "" || a.Priority != nil || a.Preemptible != nil || a.CanPreempt != nil {
 			return nil, errors.New("describe only accepts a job reference and description")
@@ -272,8 +285,12 @@ func (s *State) Apply(a Action) (*Job, error) {
 		if spec.When, err = s.bind(spec.When); err != nil {
 			return nil, err
 		}
+		pubs, err := s.reserve(spec.Publish, a.RequestID)
+		if err != nil {
+			return nil, err
+		}
 		s.Sequence++
-		j = &Job{ID: s.newID(), Spec: spec, Intent: Run, Rank: domain.Rank{Priority: spec.Priority, Sequence: s.Sequence}}
+		j = &Job{ID: s.newID(), Spec: spec, Publications: pubs, Intent: Run, Rank: domain.Rank{Priority: spec.Priority, Sequence: s.Sequence}}
 		s.Jobs[j.ID] = j
 	} else {
 		j, err = ResolveJob(s.Jobs, a.Job)
@@ -285,7 +302,11 @@ func (s *State) Apply(a Action) (*Job, error) {
 				return nil, err
 			}
 		}
-		if err := j.change(a); err != nil {
+		if a.Kind == "publish" || a.Kind == "retry-publish" || a.Kind == "abandon-publish" {
+			if err := s.editPublication(j, a); err != nil {
+				return nil, err
+			}
+		} else if err := j.change(a); err != nil {
 			return nil, err
 		}
 	}

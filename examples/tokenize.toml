@@ -1,0 +1,15 @@
+# A CPU-only producer. Use a fresh package version for each run.
+name = "tokenize"
+
+[requires]
+ram = "1 GiB"
+
+[commands]
+start = """
+set -eu
+mkdir -p outputs/tokens
+printf '%s\\n' alpha beta gamma > outputs/tokens/words.txt
+"""
+
+[publish]
+"demo/tokens@1.0.0" = "tokens"

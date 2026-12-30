@@ -32,14 +32,15 @@ type attemptEvidence struct {
 	Released     bool
 }
 type remoteView struct {
-	Policy   *control.NodePolicy       `json:",omitempty"`
-	Prepare  []string                  `json:",omitempty"`
-	Storage  *control.StorageOperation `json:",omitempty"`
-	State    control.State
-	Labels   []string
-	Gateways map[string]string
-	Peers    map[string]cluster.Participant
-	Retired  bool
+	Publication *control.PublicationTask  `json:",omitempty"`
+	Policy      *control.NodePolicy       `json:",omitempty"`
+	Prepare     []string                  `json:",omitempty"`
+	Storage     *control.StorageOperation `json:",omitempty"`
+	State       control.State
+	Labels      []string
+	Gateways    map[string]string
+	Peers       map[string]cluster.Participant
+	Retired     bool
 }
 type invalidReplica struct {
 	Integrity packages.Integrity `json:",omitempty"`
@@ -59,6 +60,7 @@ func (s *server) workerRequest(w http.ResponseWriter, r *http.Request) {
 	var invalid invalidReplica
 	var instances map[string]string
 	var clientID string
+	var export exportRequest
 	switch r.URL.Path {
 	case "/v1/worker/poll":
 		if !readJSON(w, r, &poll) {
@@ -66,6 +68,10 @@ func (s *server) workerRequest(w http.ResponseWriter, r *http.Request) {
 		}
 	case "/v1/worker/invalid":
 		if !readJSON(w, r, &invalid) {
+			return
+		}
+	case "/v1/worker/export":
+		if !readJSON(w, r, &export) {
 			return
 		}
 	case "/v1/worker/authorize":
@@ -76,7 +82,7 @@ func (s *server) workerRequest(w http.ResponseWriter, r *http.Request) {
 		if !readJSON(w, r, &instances) {
 			return
 		}
-	case "/v1/worker/view", "/v1/worker/leave":
+	case "/v1/worker/view", "/v1/worker/leave", "/v1/worker/publication":
 	default:
 		http.NotFound(w, r)
 		return
@@ -88,7 +94,7 @@ func (s *server) workerRequest(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		p := v.Network.Nodes[id]
-		if p.Kind() != cluster.Worker {
+		if p.Kind() != cluster.Worker && !(p.Kind() == cluster.Entry && (r.URL.Path == "/v1/worker/export")) {
 			http.Error(w, "worker membership required", 403)
 			return
 		}
@@ -98,6 +104,14 @@ func (s *server) workerRequest(w http.ResponseWriter, r *http.Request) {
 		}
 		if p.Phase != cluster.Active {
 			http.Error(w, "inactive worker", 403)
+			return
+		}
+		if r.URL.Path == "/v1/worker/publication" {
+			s.receivePublication(w, r, id)
+			return
+		}
+		if r.URL.Path == "/v1/worker/export" {
+			respond(w, exportReplica(st, v, id, export))
 			return
 		}
 		if r.URL.Path == "/v1/worker/instances" {
@@ -257,6 +271,7 @@ func scopedView(st *control.State, v cluster.View, id string, f control.Fleet, p
 		out.Labels = f[id].Hardware.Labels
 		out.Policy = f[id].Policy
 		out.Prepare = st.PreparationOrder(id, f)
+		out.Publication = st.NextPublication(id)
 	}
 	// Only workers need their complete local inventory for preparation.
 	c := &out.State.Catalog
@@ -281,6 +296,8 @@ func scopedView(st *control.State, v cluster.View, id string, f control.Fleet, p
 		copy.Rejected = nil
 		copy.Problem = ""
 		copy.Spec.Description = ""
+		copy.Spec.Publish = nil
+		copy.Publications = nil
 		copy.Spec.Require, copy.Spec.When = nil, nil
 		copy.Spec.Prefers = domain.Preference{}
 		if own && (!a.Released || j.Started && j.Result == "") {
@@ -416,6 +433,7 @@ func (s *server) workerTick(parent, ctx context.Context) error {
 	s.worker.RememberGateways(reply.Gateways)
 	st := &reply.State
 	s.remoteStorageTick(parent, reply)
+	s.publicationTick(parent, reply.Publication)
 	// Prepare against the same labels the gateway used to select candidates.
 	// Do not feed overrides back into the worker's own hardware sample.
 	effective := s.facts

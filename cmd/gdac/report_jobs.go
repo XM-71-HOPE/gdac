@@ -174,6 +174,16 @@ func (r *report) job(st api.Status, j *control.Job) {
 		}
 		r.description(j.Spec.Description)
 	}
+	if len(j.Publications) > 0 {
+		var rows []reportRow
+		for _, ref := range slices.Sorted(maps.Keys(j.Publications)) {
+			p := j.Publications[ref]
+			rows = append(rows, row(ref, p.Path, p.Status, p.Error))
+		}
+		fmt.Fprintln(r)
+		r.heading("Publications")
+		r.table([]string{"Package", "Output", "State", "Error"}, rows, true)
+	}
 	if j.Latest() != nil {
 		fmt.Fprintln(r)
 		r.hint(fmt.Sprintf(`use "gdac logs %s" for command output`, shortID(st.Jobs, j.ID)))
@@ -241,6 +251,7 @@ func (r *report) network(nodes map[string]cluster.Participant, mode reportMode) 
 
 func (r *report) action(a control.Action, j *control.Job) {
 	verb := map[string]string{
+		"publish": "Requested publication for", "retry-publish": "Retried publication for", "abandon-publish": "Abandoned publication for",
 		"submit": "Submitted", "rename": "Renamed", "policy": "Updated settings for",
 		"describe": "Updated description for",
 		"pause":    "Requested pause for", "resume": "Requested resume for",

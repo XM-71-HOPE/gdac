@@ -6,6 +6,7 @@ import "gdac/internal/packages"
 // session sees it. The worker supplies observations, never a path or version.
 type StorageOperation struct {
 	After                                string `json:",omitempty"`
+	OutputJob                            string `json:",omitempty"`
 	ID, Session, Kind, Ref, Path, Digest string
 	Apply                                bool
 	CompletedAt                          int64

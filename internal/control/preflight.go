@@ -24,11 +24,12 @@ type NodeCheck struct {
 }
 
 type InputCheck struct {
-	Name       string `json:"name"`
-	Constraint string `json:"constraint"`
-	Code       string `json:"code"`
-	Version    string `json:"version,omitempty"`
-	Source     string `json:"source,omitempty"`
+	ExpectedFrom map[string]string `json:"expected_from,omitempty"`
+	Name         string            `json:"name"`
+	Constraint   string            `json:"constraint"`
+	Code         string            `json:"code"`
+	Version      string            `json:"version,omitempty"`
+	Source       string            `json:"source,omitempty"`
 }
 
 // Messages preserves the original check API and CLI JSON shape.
@@ -112,6 +113,25 @@ func (s *State) PreflightNode(j *Job, id string, online Fleet) NodeCheck {
 		if len(req) > 1 || j.Spec.AutoTransfer {
 			why = alias + ": " + why
 		}
+		for _, producer := range s.keys() {
+			if producer == j.ID {
+				continue
+			}
+			job := s.Jobs[producer]
+			for _, ref := range slices.Sorted(maps.Keys(job.Publications)) {
+				p := job.Publications[ref]
+				name, version, _ := strings.Cut(ref, "@")
+				if name != i.Name || !p.Holds() || !req[alias].Matches(version) {
+					continue
+				}
+				if i.ExpectedFrom == nil {
+					i.ExpectedFrom = map[string]string{}
+				}
+				i.ExpectedFrom[ref] = producer
+				why += fmt.Sprintf(" (%s %s by job %s)", ref, p.Status, producer)
+			}
+		}
+		check.Inputs[alias] = i
 		missing = append(missing, why)
 	}
 	if len(missing) > 0 {

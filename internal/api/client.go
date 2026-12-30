@@ -218,7 +218,7 @@ func (c *Client) request(ctx context.Context, node, addr, path string, in, out a
 		tr.DialContext = dial
 	}
 	h := http.Client{Transport: tr, Timeout: 15 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-	if path == "/v1/storage" || strings.HasPrefix(path, "/v1/outputs/") {
+	if path == "/v1/worker/publication" || path == "/v1/storage" || strings.HasPrefix(path, "/v1/outputs/") || strings.HasPrefix(path, "/v1/exports/") {
 		h.Timeout = 24 * time.Hour
 	}
 	method := http.MethodGet

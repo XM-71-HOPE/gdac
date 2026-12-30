@@ -45,3 +45,7 @@ vram = "8 GiB"      # Memory per GPU.
 # [requires.package]
 # code = { name = "projects/train", version = "1.0.0" }
 # data = { name = "datasets/books", version = "1.4.0" }
+
+# Publish a directory under outputs/ after a successful job.
+# [publish]
+# "datasets/tokens@1.0.0" = "tokens"

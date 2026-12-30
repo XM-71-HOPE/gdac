@@ -12,7 +12,7 @@ type helpTopic struct {
 
 const (
 	summaries     = "Use -s or --short for a compact list, --shortstat for just the totals."
-	submitOptions = "Options: --name NAME, --description TEXT, --auto-transfer,\n--require JOB[:start|closed|success],\n--when JOB:running, --exclusive or --exclusive-node.\nInputs accept exact versions, comparisons and whole-field patterns such as\n1.*.0-alpha.* (one field per *). Stable selectors skip prereleases.\nPrerelease comparisons opt in only their own base version. Build metadata (+build) is unsupported."
+	submitOptions = "Options: --name NAME, --description TEXT, --auto-transfer,\n--publish NAME@VERSION=SUBDIR (repeatable),\n--require JOB[:start|closed|success],\n--when JOB:running, --exclusive or --exclusive-node.\nInputs accept exact versions, comparisons and whole-field patterns such as\n1.*.0-alpha.* (one field per *). Stable selectors skip prereleases.\nPrerelease comparisons opt in only their own base version. Publication\nrequires an exact version. Build metadata (+build) is unsupported."
 	nodeDir       = "Use --dir NODE_DIR or GDAC_NODE_DIR to select a local node explicitly."
 )
 
@@ -37,7 +37,7 @@ var helpGroups = []struct {
 		{"check FILE|@TEMPLATE [options]", "Check a job without submitting it", submitOptions + "\nCheck confirmed online nodes at idle capacity. Prefer local inputs.\nWith --auto-transfer or auto_transfer=true, check possible sources too.\nNo files are copied, environments prepared or resources reserved.\nExit 0 for a match, 1 for no match, 2 for invalid or inconclusive checks.\nUse --details for JSON with results, reason codes and per-input sources.\nFor current contention, see gdac job JOB or gdac plan --live."},
 		{"submit FILE|@TEMPLATE [options]", "Submit a job from a file or template", submitOptions},
 		{"logs JOB [COMMAND_ID]", "Read output from a job command (Operator or higher)", "Raw output from the latest main command by default. Does not support --json."},
-		{"fetch JOB NEW_DIR", "Copy job outputs into a new directory (Operator or higher)", "Use gdac --json fetch JOB NEW_DIR for a job_id and directory receipt."},
+		{"fetch JOB NEW_DIR", "Compatibility alias for job export JOB NEW_DIR", "Use gdac --json fetch JOB NEW_DIR for a job_id and directory receipt."},
 		{"plan [--json] <snapshot.json | - | --live>", "Simulate one scheduling round", "Read the network with --live, a file, or stdin with -. No jobs will run."},
 		{"snapshot", "Export the scheduler input as JSON", "Example: gdac snapshot > snapshot.json"},
 	}},
@@ -89,13 +89,20 @@ var subcommands = map[string][]helpTopic{
 		{"recover --out NEW_FILE [--file CODE_FILE]", "Use a recovery code to become an Admin", "Run outside the TUI without --via. Read the current code from a private file or stdin. Save the replacement before submitting. Never pass a code on the command line."},
 		{"revoke [--dir DEPLOYMENT_DIR] NODE", "Update offline certificate revocation lists", "Run outside the TUI on the signing host. The default root is GDAC_ROOT.\nDistribute revoked.der to nodes and clients, then restart daemons.\nVoter membership is unchanged."},
 	},
+	"job": {
+		{"export JOB NEW_DIR [--path SUBDIR]", "Copy verified job outputs to a new directory", "Select a directory relative to outputs. Requires Operator access."},
+		{"publish JOB SUBDIR NAME@VERSION", "Register a successful job's output directory in place", "Use a path relative to outputs. Follow progress with gdac job JOB."},
+		{"retry-publish JOB NAME@VERSION", "Retry one failed publication without rerunning the job", ""},
+		{"abandon-publish JOB NAME@VERSION", "Release one failed publication's reservation", "Keeps the output files. This publication cannot be retried."},
+	},
 	"package": {
+		{"export NAME@VERSION NEW_DIR [--node NODE] [--path SUBDIR]", "Copy a verified package or subdirectory to a new directory", "Select a source with --node. Requires Operator access."},
 		{"list [NAME@VERSION] [--node NODE] [--auto] [--unused-for 7d]", "Show replicas and transfers", "Use gdac --via VOTER package list --node WORKER to filter the catalog."},
 		{"inspect NAME@VERSION [--node NODE]", "Show replicas and transfers for one version", ""},
 		{"link /node/path NAME@VERSION [--node NODE] [--expected-digest HEX]", "Register an external package directory", publicationHelp},
 		{"import /node/path NAME@VERSION [--node NODE] [--expected-digest HEX]", "Copy a package into managed storage", publicationHelp},
 		{"verify NAME@VERSION [--node NODE]", "Check the contents of a replica", replicaTarget + "\nOn a mismatch, exit 1 and keep the invalid replica record on JSON stdout."},
-		{"unlink NAME@VERSION [--node NODE]", "Unregister a link without deleting external files", replicaTarget},
+		{"unlink NAME@VERSION [--node NODE]", "Unregister a link or published output without deleting files", replicaTarget},
 		{"transfer NAME@VERSION --to NODE", "Request a copy on another node", "Any online storage node, including an entry, can send or receive packages.\nCheck error and done before polling gdac package list by ID. An existing copy can finish immediately with an empty ID."},
 		{"pin NAME@VERSION [--node NODE]", "Protect a replica from cleanup", replicaTarget},
 		{"unpin NAME@VERSION [--node NODE]", "Allow normal cleanup of a replica", replicaTarget},

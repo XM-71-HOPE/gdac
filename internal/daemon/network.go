@@ -325,6 +325,13 @@ func retireMember(st *control.State, n *cluster.Network, id string, abandon bool
 			if a := j.Latest(); a != nil && a.Node == id && (!a.Released || j.Allocation != nil || j.Started && j.Result == "") {
 				return fmt.Errorf("node still owns job %s", j.ID)
 			}
+			if a := j.Latest(); a != nil && a.Node == id {
+				for _, pub := range j.Publications {
+					if pub.Holds() {
+						return fmt.Errorf("resolve pending publication for job %s first", j.ID)
+					}
+				}
+			}
 		}
 		for _, t := range st.Catalog.Transfers {
 			if !t.Done && (t.Source == id || t.Target == id) {

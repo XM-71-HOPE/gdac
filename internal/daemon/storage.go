@@ -128,6 +128,9 @@ func (s *server) replicaPath(v *control.Version) (string, error) {
 	if !ok || !packages.DigestOK(v.Digest) {
 		return "", errors.New("missing local replica")
 	}
+	if r.Origin == "publish" {
+		return s.outputPath(r.Job, r.Path)
+	}
 	if r.Origin == "link" {
 		if !s.permitted(r.Path) {
 			return "", errors.New("link outside approved roots")
@@ -239,12 +242,18 @@ func (s *server) storageAction(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "expected name@version and an absolute path under the node inbox or an approved link root", 400)
 			return
 		}
+		// Avoid copying a large tree when the name is already taken.
+		// Check again inside the catalog transaction after staging.
+		st, _, err := s.state(ctx)
+		if err != nil {
+			readError(w, err)
+			return
+		}
+		if err := st.CheckReservation(a.Ref); err != nil {
+			writeAPIError(w, err, 409)
+			return
+		}
 		if remote != "" {
-			st, _, err := s.state(ctx)
-			if err != nil {
-				readError(w, err)
-				return
-			}
 			op = &control.StorageOperation{Kind: a.Kind, Path: a.Path, Ref: a.Ref, Digest: a.ExpectedDigest}
 			if known := st.Catalog.Versions[a.Ref]; known != nil {
 				if op.Digest != "" && op.Digest != known.Digest {
@@ -354,6 +363,9 @@ func (s *server) storageAction(w http.ResponseWriter, r *http.Request) {
 		}
 		switch a.Kind {
 		case "link", "import":
+			if err := st.CheckReservation(a.Ref); err != nil {
+				return err
+			}
 			if err := c.Register(node, a.Ref, digest, size, reg); err != nil {
 				return err
 			}
@@ -393,8 +405,11 @@ func (s *server) storageAction(w http.ResponseWriter, r *http.Request) {
 				}
 				rep = verified
 			case "unlink":
-				if rep.Origin != "link" {
-					return errors.New("unlink only applies to external directories")
+				if !rep.Reference() {
+					return errors.New("unlink only applies to external directories or job outputs")
+				}
+				if rep.Pinned && rep.Origin == "publish" {
+					return errors.New("unpin this output first")
 				}
 				if inUse(st, v, node) {
 					return errors.New("replica in use")
@@ -472,7 +487,7 @@ func (s *server) prune(ctx context.Context, a api.StorageAction) ([]api.Cleanup,
 		row.Reason = fmt.Sprintf("eligible if %s confirms protected copy", keeper)
 		row.Bytes = ver.Size
 		for alt, other := range st.Catalog.Versions {
-			if alt != ref && other.Digest == ver.Digest && other.Replicas[node].Origin != "" && other.Replicas[node].Origin != "link" {
+			if alt != ref && other.Digest == ver.Digest && other.Replicas[node].Origin != "" && !other.Replicas[node].Reference() {
 				row.Bytes = 0
 			}
 		}
