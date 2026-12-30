@@ -1,0 +1,100 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  checks:
+    name: ${{ matrix.suite }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    env:
+      GOTOOLCHAIN: local
+      UV_OFFLINE: '1'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - suite: Go
+            go: '1.26.x'
+          - suite: Race
+            go: '1.27.x'
+          - suite: Docs
+            go: '1.27.x'
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: ${{ matrix.go }}
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: '0.13.14'
+          enable-cache: false
+
+      # Missing tools would cause parts of the Go suite to skip.
+      - name: Check the Linux runtime
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends bubblewrap
+          uv --version
+          /usr/bin/python3 --version
+          bwrap --unshare-user --unshare-pid --ro-bind / / --proc /proc /bin/true
+
+      - name: Check formatting, dependencies and Go diagnostics
+        if: matrix.suite == 'Go'
+        shell: bash
+        run: |
+          unformatted=$(git ls-files -z -- '*.go' | xargs -0 -r gofmt -l)
+          if [[ -n "$unformatted" ]]; then
+            printf 'Run gofmt on these files\n%s\n' "$unformatted"
+            exit 1
+          fi
+          go mod download
+          go mod verify
+          go vet ./...
+          make build
+          git diff --exit-code -- go.mod go.sum
+
+      - name: Run unit and integration tests
+        if: matrix.suite == 'Go'
+        run: go test -count=1 -timeout=25m ./...
+
+      - name: Run the race detector
+        if: matrix.suite == 'Race'
+        run: go test -race -count=1 -timeout=25m ./...
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        if: matrix.suite == 'Docs'
+        with:
+          node-version: '26.x'
+          cache: npm
+          cache-dependency-path: website/package-lock.json
+      - name: Build the site and check downloads and CLI examples
+        if: matrix.suite == 'Docs'
+        working-directory: website
+        env:
+          ASTRO_TELEMETRY_DISABLED: '1'
+        run: |
+          npm ci --no-audit --no-fund
+          npm run check
+      - name: Run the Book exercises on loopback
+        if: matrix.suite == 'Docs'
+        working-directory: website
+        run: npm run test:loopback
+      - name: Exercise the CLI and TUI in a pseudo-terminal
+        if: matrix.suite == 'Docs'
+        run: /usr/bin/python3 integration/terminal.py

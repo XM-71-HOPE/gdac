@@ -55,6 +55,25 @@ session. Older directories without this record are left alone. If Linux
 cannot report directory identity including birth time, the daemon logs
 the issue and preserves the files. No existing deployments were changed.
 
+## Local CI checks before the first push
+
+We tested the [CI commands](#reproduce-validation) in clean local clones
+on Linux. `actionlint` 1.7.12 accepted the workflow. The formatting check
+rejected an intentionally unformatted file in a temporary repository.
+
+- At `c1fbe04`, we ran the normal suite on Go 1.26.11 and Go 1.27.5,
+  and the race suite on Go 1.27.5. Each run passed 273 top-level tests,
+  including 40 integration tests. Only the opt-in NVIDIA probe skipped.
+- At `cb92943`, Go 1.26.11 passed the build, vet, all tests under
+  `cmd/` and `internal/`, and the four scratch and nested preemption
+  integration tests.
+- Both revisions passed the 30-page site build, link and download
+  checks, 25 offline examples, six loopback exercises and the
+  pseudo-terminal test with Node.js 26.13.1 and Go 1.27.5.
+
+The tests used virtual GPU budgets and real local processes. The first
+GitHub run still needs to confirm setup on the hosted Ubuntu image.
+
 ## Security reporting before public release
 
 We checked the [security policy](SECURITY.md) against the node roles,
@@ -780,20 +799,47 @@ exercise a running engine.
 
 ## Reproduce validation
 
+The [CI workflow](.github/workflows/ci.yml) runs the regular Go tests on
+Go 1.26 and the race detector on Go 1.27. Start in the repository root
+on Linux. Both `gofmt -l` and `git diff` should produce no output.
+
 ```sh
-go build -o bin/ ./cmd/...
-go test -short ./...
-go test -count=1 ./...
-go test -race -count=1 ./...
+uv --version
+/usr/bin/python3 --version
+bwrap --unshare-user --unshare-pid --ro-bind / / --proc /proc /bin/true
+git ls-files -z -- '*.go' | xargs -0 -r gofmt -l
+go mod download
+go mod verify
 go vet ./...
+make build
+git diff --exit-code -- go.mod go.sum
+UV_OFFLINE=1 go test -count=1 -timeout=25m ./...
+UV_OFFLINE=1 go test -race -count=1 -timeout=25m ./...
 ```
 
-Use Linux with loopback sockets, Bubblewrap, user namespaces, uv, and
-`/usr/bin/python3`. Missing external prerequisites can skip individual tests.
-Use `-v` to see skips. `GDAC_RACE_DAEMONS=1 go test -race -count=1 ./integration`
+For a quick local pass, use `go test -short ./...`. Missing external
+prerequisites can skip individual tests. Use `-v` to see skips.
+`GDAC_RACE_DAEMONS=1 go test -race -count=1 ./integration`
 also instruments the subprocess binaries built by the harness. Integration
 tests use temporary deployments and real processes. The regular suite uses
 virtual GPU budgets. `GDAC_TEST_NVIDIA=1` enables the additional hardware probe.
+
+For the Docs check, use Node.js 26 and Go 1.27. The
+[documentation guide](website/README.md#test-the-exercises) lists the
+loopback ports and explains how to run one exercise at a time.
+
+```sh
+(
+  set -e
+  export UV_OFFLINE=1 ASTRO_TELEMETRY_DISABLED=1
+  cd website
+  npm ci --no-audit --no-fund
+  npm run check
+  npm run test:loopback
+  cd ..
+  /usr/bin/python3 integration/terminal.py
+)
+```
 
 ## Acceptance evidence
 

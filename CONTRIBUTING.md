@@ -16,6 +16,23 @@ Keep design proposals and reviews in [the design directory](docs/design/README.m
 and add them to its index.
 Include a regression test when implementing or changing a scheduling rule.
 
+## Continuous integration
+
+The [CI workflow](.github/workflows/ci.yml) runs on pull requests targeting
+`main`, pushes to `main` and manual runs. It checks three things in parallel.
+
+| Check | What it covers |
+| --- | --- |
+| Go | Formatting, module integrity, `go vet`, a build of both programs and the full test suite on Go 1.26. |
+| Race | The same Go tests with the race detector on Go 1.27. |
+| Docs | The site, downloads, CLI examples, Book exercises and an interactive terminal session on Go 1.27 and Node.js 26. |
+
+To [reproduce the checks](DEVELOPMENT.md#reproduce-validation), use a
+Linux machine with Bubblewrap, user namespaces, uv and system Python.
+The integration tests start real processes on loopback with virtual GPU
+budgets. A passing run gives no evidence about physical GPUs or a live
+Docker engine.
+
 ## User documentation
 
 See the [documentation guide](website/README.md) to preview the English
