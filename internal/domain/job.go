@@ -145,9 +145,8 @@ func (s Spec) Validate() error {
 	}
 	e := s.Environment
 	if e.Package != "" {
-		name, version, ok := strings.Cut(e.Package, "@")
-		if !ok || !PackageName(name) || !ValidVersion(version) || e.Runtime != "" || e.Config.Manager != "" || len(e.Config.Dependencies) > 0 || e.Config.Project != "" || e.Config.Image != "" {
-			return errors.New("an environment package must be a single name@version")
+		if e.Requirement().Validate() != nil || e.Runtime != "" || e.Config.Manager != "" || len(e.Config.Dependencies) > 0 || e.Config.Project != "" || e.Config.Image != "" {
+			return errors.New("specify an environment package as name@selector without inline runtime settings")
 		}
 	}
 	switch e.Runtime {
@@ -189,6 +188,12 @@ func (s Spec) Validate() error {
 		}
 	}
 	return nil
+}
+
+// Requirement uses the same selector grammar as an ordinary input.
+func (e Environment) Requirement() PackageRequirement {
+	name, version, _ := strings.Cut(e.Package, "@")
+	return PackageRequirement{Name: name, Version: version}
 }
 
 func Dependency(rule string) (string, string) {

@@ -165,7 +165,7 @@ func Scan(path string) (Manifest, error) {
 func ParseRef(ref string) (string, string, error) {
 	name, v, ok := strings.Cut(ref, "@")
 	if !ok || !domain.PackageName(name) || !domain.ValidVersion(v) {
-		return "", "", fmt.Errorf("expected name@major.minor.patch, got %q", ref)
+		return "", "", fmt.Errorf("expected name@major.minor.patch with optional -prerelease, got %q", ref)
 	}
 	return name, v, nil
 }

@@ -12,7 +12,7 @@ type helpTopic struct {
 
 const (
 	summaries     = "Use -s or --short for a compact list, --shortstat for just the totals."
-	submitOptions = "Options: --name NAME, --description TEXT, --auto-transfer,\n--require JOB[:start|closed|success],\n--when JOB:running, --exclusive or --exclusive-node."
+	submitOptions = "Options: --name NAME, --description TEXT, --auto-transfer,\n--require JOB[:start|closed|success],\n--when JOB:running, --exclusive or --exclusive-node.\nInputs accept exact versions, comparisons and whole-field patterns such as\n1.*.0-alpha.* (one field per *). Stable selectors skip prereleases.\nPrerelease comparisons opt in only their own base version. Build metadata (+build) is unsupported."
 	nodeDir       = "Use --dir NODE_DIR or GDAC_NODE_DIR to select a local node explicitly."
 )
 
@@ -112,7 +112,7 @@ var subcommands = map[string][]helpTopic{
 
 const replicaRoute = "For a voting target, --via must match. For a worker or entry, --via selects the serving voter."
 const replicaTarget = "Select a voting host, worker or entry with --node. Defaults to the configured voting host.\n" + replicaRoute
-const publicationHelp = replicaTarget + "\nFor a new version on a worker or entry, confirm the manifest interactively or supply\n--expected-digest with all 64 lowercase hex digits. Existing versions must match."
+const publicationHelp = replicaTarget + "\nUse an exact version, e.g. data@1.3.0-alpha.2. No wildcards or +build.\nFor a new version on a worker or entry, confirm the manifest interactively or supply\n--expected-digest with all 64 lowercase hex digits. Existing versions must match."
 
 func helpFlag(arg string) bool { return arg == "--help" || arg == "-h" }
 

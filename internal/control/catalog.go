@@ -153,12 +153,11 @@ func (i Input) Ref() string { return i.Name + "@" + i.Version }
 
 func (j *Job) Requirements() map[string]domain.PackageRequirement {
 	req := maps.Clone(j.Spec.Requires.Packages)
-	if env := j.Spec.Environment.Package; env != "" {
-		name, v, _ := packages.ParseRef(env)
+	if j.Spec.Environment.Package != "" {
 		if req == nil {
 			req = map[string]domain.PackageRequirement{}
 		}
-		req["gdac-environment"] = domain.PackageRequirement{Name: name, Version: v}
+		req["gdac-environment"] = j.Spec.Environment.Requirement()
 	}
 	return req
 }

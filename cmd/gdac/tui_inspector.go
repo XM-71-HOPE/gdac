@@ -103,6 +103,9 @@ func (s *detailSheet) job(j *control.Job) {
 	s.field("Host RAM", r.RAM)
 	s.field("Access", jobAccess(g.Exclusive))
 	s.field("Environment", runtime)
+	if selected, ok := j.Inputs["gdac-environment"]; ok {
+		s.field("Selected", selected.Version)
+	}
 	s.section("Scheduling")
 	s.field("Queue order", j.Sequence)
 	s.field("Can preempt", yes(domain.Enabled(j.Spec.CanPreempt)))
