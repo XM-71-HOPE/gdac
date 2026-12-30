@@ -798,7 +798,22 @@ Both full suites passed 282 top-level tests each, including 43 integration
 tests. Only the opt-in NVIDIA probe skipped. Both versions passed
 `go vet ./...`. T76 and T77 also passed with Bubblewrap 0.13.1 and
 `GDAC_RACE_DAEMONS=1` on Go 1.27.5 with `-race`. These were isolated
-local tests. A hosted run of the fix is still pending.
+local tests.
+
+In Actions run `52784569133` at `df24f2b`, both Go jobs still found the
+first voter's lock busy five seconds after Bubblewrap exited. A local
+test overlay removed `--die-with-parent` to simulate a daemon surviving
+its wrapper. It reproduced the timeout. T77 now starts each wrapper in
+its own process group. The test rig stops the whole group and reaps the
+wrapper. T77 still checks the lock before restarting the voters.
+
+The same overlay passed after this change. On Go 1.27.5 the unmodified
+T77 test also passed twice per mode (ordinary and race) with each of
+Bubblewrap 0.13.1 and 0.11.1. The 0.13.1 race runs used
+`GDAC_RACE_DAEMONS=1`. The full `go test ./...` and `go test -race ./...`
+suites passed with caching disabled, as did `go vet ./...`. These tests
+used loopback, temporary node directories and virtual GPUs. No live
+cluster was involved.
 
 ## Device access and trusted voting hosts
 

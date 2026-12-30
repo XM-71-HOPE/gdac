@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -147,7 +148,15 @@ func (r *rig) stop(id string) {
 	if cmd == nil {
 		return
 	}
-	_ = cmd.Process.Kill()
+	if attr := cmd.SysProcAttr; attr != nil && attr.Setpgid && attr.Pgid == 0 {
+		// Only signal groups created by this rig, before Wait reaps the leader.
+		if err := syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL); err != nil && err != syscall.ESRCH {
+			r.t.Errorf("stop %s process group: %v", id, err)
+			_ = cmd.Process.Kill()
+		}
+	} else {
+		_ = cmd.Process.Kill()
+	}
 	_ = cmd.Wait()
 	delete(r.procs, id)
 }

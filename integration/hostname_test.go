@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -153,6 +154,9 @@ func TestVoterIPChangeT77(t *testing.T) {
 		}
 		for _, n := range nodes {
 			cmd := run("gdacd", "--dir", "/lab/dns/nodes/"+n.ID)
+			// Give each voter its own process group so the rig can stop
+			// both bwrap and the daemon that holds the directory lock.
+			cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 			f, err := os.Create(r.dir + "/" + n.ID + ".log")
 			if err != nil {
 				t.Fatal(err)
@@ -207,8 +211,7 @@ func TestVoterIPChangeT77(t *testing.T) {
 	}
 }
 
-// The rig waits for bwrap, but gdacd inside the PID namespace owns the
-// directory lock. Confirm all voters stopped before reusing their data.
+// Wait reaps bwrap. Check that gdacd released its lock before reusing the data.
 func waitVoterUnlock(t *testing.T, dir string) {
 	t.Helper()
 	f, err := os.OpenFile(dir+"/daemon.lock", os.O_RDWR|unix.O_NOFOLLOW, 0)
