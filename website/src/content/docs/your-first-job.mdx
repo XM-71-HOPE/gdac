@@ -1,13 +1,14 @@
 ---
 title: Your First Job
-description: Submit a small shell command on a private virtual node, inspect its result and fetch a file.
+description: Submit a small shell command on a private virtual node, read its log and export a file.
 ---
 
 import { Code } from '@astrojs/starlight/components';
 import hello from '../../../../examples/hello.toml?raw';
 
 By the end of this exercise you'll have a file called `greeting.txt` on your
-machine. The job writes it on a node. You bring it back with `gdac fetch`.
+machine. The job writes it on a node. You'll use `gdac job export` to
+copy it into a directory you choose.
 
 Use a Bash terminal with [GDAC and Bubblewrap ready](/gdac/installation/).
 Keep the terminal where you added `bin/` to your path open through
@@ -104,27 +105,26 @@ jobs by default. Press `a` to include closed jobs, just as you did with
 the full job ID with your receipt.
 
 Press Esc to return to Jobs, then `q` to return to the shell. The node
-keeps running, so you can still fetch the file. For logs and GPU usage,
+keeps running, so you can still copy the file. For logs and GPU usage,
 see [Follow a job with gdac tui](/gdac/guides/dashboard/).
 
 ## 5. Bring the file back
 
-Use the same ID in both commands. The destination for `fetch` must be new.
+Use the same job ID to read the log and copy the files from `outputs/`.
+The destination directory `$demo/result` must not exist yet.
+
+On **Alpha 1 or 2**, replace `gdac job export` with `gdac fetch` in the
+second line.
 
 ```sh
 gdac logs JOB_ID
-gdac fetch JOB_ID "$demo/result"
+gdac job export JOB_ID "$demo/result"
 cat "$demo/result/greeting.txt"
 ```
 
-In Alpha 3, `gdac job export JOB_ID "$demo/result"` does
-the same thing. Run just one of the two commands. For larger jobs you
-can [select one output directory](/gdac/reference/commands/#reuse-a-jobs-outputs).
-
-If `fetch` asks you to wait for resource release, check
-`gdac --json job JOB_ID`. Wait for `released` to be true on the
-last attempt, then try the fetch again with a new destination.
-The job can succeed before the node has finished releasing its resources.
+A job can succeed before the node has released its resources. If the
+export asks you to wait, check `gdac --json job JOB_ID`. Once `released`
+is true on the last attempt, retry the export with a new destination.
 
 The log and the file should both say `Hello from local`. These are two
 different records. If you removed the `cat` line from the job, the file
@@ -142,7 +142,7 @@ echo "$demo"
 Stopping GDAC leaves running jobs alone. Confirm this job has closed
 before discarding the demo. Save the greeting elsewhere if you want it,
 then remove only the temporary directory printed above and close this
-terminal. That directory contains both the demo network and your fetched copy.
+terminal. That directory contains both the demo network and your copy of `greeting.txt`.
 
 In [Thinking in GDAC](/gdac/book/thinking-in-gdac/), you'll use the same
 distinction between a request and its result to reason about a busy GPU.

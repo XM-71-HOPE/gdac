@@ -7,8 +7,10 @@ The command `python train.py` says nothing about *where* or *when* to run
 the script. In a terminal, you choose the machine by opening a shell on it
 and the start time by pressing Enter.
 
-But what if your GPU won't be free for another few hours? Do you have
-to be there to press Enter?
+The awkward part is that you often know what you want to run long
+before you know when you can run it. If the GPU is busy, you can
+leave the command sitting at the prompt and come back later to
+press Enter. Later might be two in the morning.
 
 Of course, you could set up a cron job to start training at 2 a.m.
 But the current job might finish at midnight or still be running at two.
@@ -38,17 +40,12 @@ The trouble with holding the lock for the whole run is that even a
 small inference job has to wait. If it needs only 4 GiB, it could fit
 alongside either training run.
 
-Perhaps we could release the lock as soon as we've started Python.
-That would let the inference job in. Unfortunately, it would also
-let the second trainer in while the first was still starting up.
-How long do we need to hold the lock?
-
-Just long enough to let the other script know that we've claimed
-12 GiB. We could keep a file next to the lock for this purpose.
-While holding the lock, each script checks how much memory the
-others have claimed and, if there's room, adds its own entry. Then
-it can release the lock and start Python. When Python exits, the
-script takes the lock again to remove its entry.
+We only need the lock for the few moments it takes to decide who
+gets the memory. Keep a file next to the lock with one entry for each
+running program. Under the lock, a script checks the existing claims
+and, if there's room, writes down its own. It can release the lock
+before it even starts Python. When Python exits, the script takes
+the lock again to remove its entry.
 
 Even if the GPU still shows all 16 GiB free, the file says that
 12 GiB are spoken for. A second training run has to wait, but the
@@ -56,14 +53,14 @@ inference job can go ahead.
 
 ## Then along comes a second card
 
-Someday you finally decided that one GPU is just not enough. You bought a second GPU so you can work on both projects at
-once. For a while you are happy. You can put the scripts aside. You run Project A
-on GPU 0 and Project B on GPU 1.
+Eventually you buy a second GPU. For a while you can put the scripts
+aside. Project A runs on GPU 0, Project B on GPU 1, and you get to
+work on both at once.
 
-Now you'd like to queue a second run of Project A. You could have
-the script wait for GPU 0, of course. But if Project B finishes
-first, you'll have an idle GPU and a script waiting for a GPU to
-be idle, which sounds too wasteful, considering the second card is much more powerful than your first one.
+You have another run of Project A lined up. The old script can
+wait for GPU 0, but Project B might finish first. Then you'll have
+an idle GPU and a script waiting for a GPU to be idle. To make matters
+worse, the idle card is the faster one.
 
 You'd be happy to run the experiment on *either* card. If you
 already have a script watching each card, you might be tempted to
@@ -92,13 +89,15 @@ becomes available first, the program writes “GPU 1” in the empty
 cell and starts the experiment there. When GPU 0 becomes available,
 it can see that the experiment already has a card.
 
-Each entry in the list is called a **job**, as you decided in the script. That script itself managing
-which jobs to run is then named a **scheduler**. It makes the two decisions
-you used to make at the terminal. Now you can tell it *what* to run, and we might just forget about other questions like *when* and *where*.
+Each entry in this list is a **job**. The program looking after the
+list is a **scheduler**. It makes the two decisions you used to make
+at the terminal. You can put the command in the queue as soon as you
+know what to run, and leave *where* and *when* open.
 
 ## What if the other GPU is on another machine?
 
-Until you realized that it's pretty unlikely that you own a B300 at your household.
+Buying another card worked out well. Buying a B300 for the occasional
+experiment is a little harder to justify.
 
 Suppose you rent a Linux server with a GPU of its own. You could
 install a copy of the scheduler on it. But now you have two queues.
@@ -119,58 +118,82 @@ queue *before you even thought of renting a server*. If it's still
 waiting when the server joins, the scheduler can consider the new
 GPU for it too.
 
-## Which books did we train on?
+## How does the dataset get there?
 
-Of course, you might already have picked a machine without
-meaning to, just by the way you wrote the command.
-
-Take a training program that reads a collection of books. On the
-workstation you might run it like this.
+Suppose this is the command waiting in the queue when the server
+joins the network.
 
 ```sh
-python train.py --data /data/books
+python train.py --data /data/project-a
 ```
 
-That works on the workstation. On the server the books are in
-`/mnt/ssd/books`. We could arrange to make both directories
-available to the trainer under the same name, say `inputs/books`.
-Then we could put this in the queue.
+You've installed Project A's trainer on the server. The 200 GiB
+dataset it needs is still on the workstation.
+
+You could copy `/data/project-a` to `/mnt/ssd/project-a` on the
+server. You'd also have to change the command in the queue. And if
+a GPU on the workstation happened to free up first, you'd have to
+change it back.
+
+It would be convenient to tell the scheduler which dataset to use
+and let each machine look up the path for itself.
+
+Let's give the dataset a name, `datasets/project-a`, and keep a list
+of machines that have a copy. We'll call the collection of files a
+**package** and each copy a **replica**. You can put the workstation
+on the list by registering the directory right where it is.
+
+Now you can [ask for a copy on the server](/gdac/book/working-with-packages/#send-a-copy-to-another-node).
+You only have to say which package you want and where you want it.
+The scheduler can look up `datasets/project-a` and find the workstation.
+The two machines transfer the files directly. Once the transfer
+finishes, the server goes on the list too. The next dozen jobs on
+the server can use that copy. If you rent a third machine, the
+server can even supply the files.
+
+That leaves the path. In the job we can ask for `datasets/project-a`
+and give it a local name, `dataset`. Whichever machine gets the job
+makes its own copy available at `inputs/dataset`.
 
 ```sh
-python train.py --data inputs/books
+python train.py --data inputs/dataset
 ```
 
-How do we know the two directories contain the same books?
+You can put that job in the queue while the workstation is still
+the only machine on the list. When a new replica becomes available,
+the job you already submitted can use it.
 
-If you copied the directory yourself, you might be quite confident
-that they do. But suppose there's also a small index in that
-directory that tells the trainer which books to set aside for
-validation. A change to that one file could give the two machines
-different validation sets even if every book were identical.
+## Which dataset did we train on?
 
-Say you try two learning rates, one on each machine. If you get a
+Suppose you sent the dataset to the server last night. This morning
+you correct a mistake in `validation.txt`, the file that lists which
+samples to set aside for validation. You save it on the workstation.
+Both machines still have the same samples, but they now use
+different validation sets.
+
+Now you try two learning rates, one on each machine. If you get a
 lower validation loss on the server, did you pick a better learning
 rate or give the model an easier exam?
 
-You could compare the index files. There's a catch if the trainer
-reads the index once at startup. Even if the files agree today,
-you still need to know which index each trainer read. It would
-have been handy to record that alongside the learning rate.
+You could compare the two copies of `validation.txt`. But if the
+trainer reads the file once at startup, what you need to know is
+which copy it read *then*. It would have been handy to record that
+alongside the learning rate.
 
-For one file we could record a checksum. For a directory we could
-make a list of files with a checksum for each one. Use paths
-relative to the directory and we can check either copy against the
-same list.
+We already had to decide which files to send to the server. If we
+kept that list and recorded a checksum for each file, we could also
+check what arrived. We'll call that list a **manifest**. Using paths
+relative to the package directory lets us check either copy against
+the same manifest.
 
-We could give the collection a name and a version, say
-`datasets/books@1.3.0`. That's short enough to put in a training
-log. We'll call the collection a **package**, the list of files
-and checksums its **manifest**, and each local copy of that version
-a **replica**.
+Give the package a version, say `1.3.0`, and associate it with the
+manifest. Now we can put `datasets/project-a@1.3.0` in a transfer
+request, a job file and a training log. All three refer to exactly
+the same files, right down to `validation.txt`.
 
-A checksum can tell you that you've overwritten yesterday's index,
-but it can't give you yesterday's index back. So when you change
-the split, you might keep a copy of 1.3.0 and publish the new
+A checksum can tell you that you've overwritten yesterday's file,
+but it can't give you yesterday's file back. So when you change
+the split, you might keep a copy of 1.3.0 and register the new
 version as 1.4.0. Now you can repeat the comparison on either
 split by asking for the same version on both runs.
 
@@ -180,14 +203,12 @@ do. Why wait for a busy workstation with 1.4.0 if the server
 already has 1.3.0 and a free GPU? You can specify a range of
 versions and still find out exactly which one the job used.
 
-## Didn't we already send those?
+## Auto-transferring data
 
-How much data would you send to the server if you changed one
-line of `train.py`?
-
-If you were doing it by hand, you'd copy the code and leave the
-200 GiB of books alone. If we put the code and the books in one
-package, though, we've just made a new version of a 200 GiB package.
+Now you fix a typo in `train.py`. The server already has the
+dataset, so you'd usually copy just the script. If we put the
+code and the dataset in one package, though, we've made a new
+version of a 200 GiB package.
 
 There's a useful rule of thumb here. If you'd like to update two
 things independently, give them separate packages. Then the
@@ -197,7 +218,7 @@ scheduler can check the requirements for a job one at a time.
 | --- | --- | --- |
 | 12 GiB of GPU memory | Busy | Available |
 | Training code 0.7.1 | Ready | Missing |
-| Books 1.3.0 | Ready | Ready |
+| Dataset 1.3.0 | Ready | Ready |
 
 Between them the two machines have everything the job needs.
 Neither can start it.
@@ -205,24 +226,21 @@ Neither can start it.
 You could send the code to the server yourself. In this case you'd
 probably be happy to let the scheduler arrange the transfer while
 the server has nothing else to run. But what if the server had the
-code and was missing the books? Would you be equally happy to let
+code and was missing the dataset? Would you be equally happy to let
 a job start a 200 GiB transfer?
 
 We could make automatic transfers an option you choose when you
 submit a job. Even then, we can leave the GPU assignment open.
-If a card on the workstation frees up while the books are on
-their way to the server, training can start on the workstation.
-The server will have the books for the next run.
+If a card on the workstation frees up while the transfer is in
+progress, training can start on the workstation. The server will
+have the dataset for the next run.
 
-## Who saves the checkpoint?
+## One minute, just one minute.
 
-So far we've assumed you're willing to wait for a GPU to become
-available. What if you aren't?
-
-Go back to the single 16 GiB card. Project A is running and
-Project B is waiting. You'd like to generate an image on the same
-GPU. Generating it takes a minute. Project A has another eight
-hours to go, and the two won't fit on the card together.
+Go back to the days when you had just one card. Project A is
+running, Project B is waiting and you'd like to generate an image.
+Generating the image takes a minute. A has another eight hours to
+go, and the two won't fit on the card together.
 
 You could put the image generation job ahead of B in the queue.
 That would make it the first job to start eight hours from now.
@@ -256,7 +274,7 @@ command to succeed *and* for the trainer to exit. Writing a
 checkpoint can take quite a while, and a trainer that's finished
 writing may still have the whole model on the GPU.
 
-## Who gets the GPU back?
+## Return to the Sender
 
 When the image is ready, we could put A back in the queue. But B
 was already waiting. If the two have the same priority and we put
@@ -266,7 +284,7 @@ eight-hour wait.
 Why not put A at the front as soon as the image is ready?
 
 It might already be too late. Suppose A needs 12 GiB and image
-generation needs 8 GiB. While the image is being generated, the
+generation needs 8 GiB. While the image is being generated, the 16 GiB
 card has 8 GiB free. If the scheduler lets an ordinary 8 GiB job
 start on the strength of that reading, and it's still running a
 minute later, A can be first in the queue and still be 4 GiB short.
@@ -297,13 +315,23 @@ We can put both jobs in the queue before training even starts. A
 can stop and resume several times and the instruction still makes
 sense.
 
+## Something that Dispatches All Compute
+
+......
+
 And if you're comparing two training runs, could you have a job
-wait for both? Could you let the evaluations use a smaller GPU
+wait for both? Maybe yes, so you can add more `requirements` on the
+status of different jobs. You added that to your scheduler program.
+
+Could you let the evaluations use a smaller GPU
 and leave the big one free for the next run?
+Of course you could, so you decided that jobs should
+have preferences and requirements on specific hardware.
+So you put that into the program as well.
 
-And the list goes on forever…
+......
 
-It's 2 a.m. You're at your terminal after all.
+It's 2 a.m. You're still at your terminal after all.
 
 You started with two projects and a small script to help them share
 a GPU. Somewhere along the way, the script became a third project.

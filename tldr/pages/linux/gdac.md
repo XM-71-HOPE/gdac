@@ -34,4 +34,4 @@
 
 - Copy the outputs into a new local directory:
 
-`gdac fetch {{job_id}} {{path/to/new_directory}}`
+`gdac job export {{job_id}} {{path/to/new_directory}}`

@@ -1,0 +1,13 @@
+name = "dataset"
+
+[requires]
+ram = "1 GiB"
+
+[requires.gpu]
+vram = "1 GiB"
+
+[requires.package]
+dataset = { name = "datasets/project-a", version = ">=1.2.0, <2.0.0" }
+
+[commands]
+start = "cat inputs/dataset/validation.txt > outputs/validation.txt"

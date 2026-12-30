@@ -79,20 +79,23 @@ should still be empty.
 To run the command once, submit the file. Use the returned ID in
 place of `JOB_ID` and repeat the second command until the job
 succeeds. Check the last attempt in `gdac_desk --json job JOB_ID` for
-`released: true` before fetching.
+`released: true` before exporting the result.
 
 ```sh
 gdac_desk --request-id hello-17 submit "$demo/hello.toml"
 gdac_desk job JOB_ID
 ```
 
+Use `gdac_desk job export` to copy the files to `desk`. On Alpha 1 or 2,
+use `gdac_desk fetch` instead.
+
 ```sh
-gdac_desk fetch JOB_ID "$demo/result"
+gdac_desk job export JOB_ID "$demo/result"
 cat "$demo/result/greeting.txt"
 ```
 
-Look for `Hello from lab`. The client that fetched the file is
-on `desk`. The shell that wrote it ran on `lab`.
+Look for `Hello from lab`. The shell that wrote the file ran on `lab`,
+even though you submitted the job and collected the result from `desk`.
 
 If you repeat the exact submission with `hello-17` on this network,
 you get the original job ID. Try `gdac_desk jobs -a` to count the jobs.
@@ -142,5 +145,6 @@ Before giving back a worker, finish its jobs and transfers and collect
 your files. From the Admin client use `gdac network remove lab` and
 wait for `removed` in `gdac network list`. Its files remain on the
 machine, and its old ID stays reserved. See
-[Nodes and Networks](/gdac/book/nodes-and-networks/) for the trust
-and availability rules.
+[Trust and Access](/gdac/book/trust-and-access/#retiring-a-device)
+for certificate revocation and [Availability and Recovery](/gdac/book/availability-and-recovery/)
+if the worker is already unreachable.

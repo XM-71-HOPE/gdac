@@ -173,9 +173,10 @@ with spaced polls.
   `job has no attempts`, read `gdac job ID` for the state and wait reason.
   After closure check `released: true` on the last attempt.
   Report the ID, state, release and output location. Export only the requested files to a fresh destination.
-  `gdac fetch ID NEW_DIR` copies all outputs on all three releases.
-  In Alpha 3, use `gdac job export ID NEW_DIR --path SUBDIR` for a single
-  directory, or `gdac package export REF NEW_DIR` for a registered package.
+  Use `gdac job export ID NEW_DIR` for job outputs or `gdac package export REF NEW_DIR`
+  for a registered package. Add `--path SUBDIR` to select one directory.
+  On Alpha 1 and 2, `gdac fetch ID NEW_DIR` copies all job outputs. If only
+  a subset was requested, explain the limitation before copying anything.
 
 ## Hand results to another job (Alpha 3)
 

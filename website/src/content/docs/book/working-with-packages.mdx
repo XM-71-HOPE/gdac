@@ -1,0 +1,219 @@
+---
+title: Working with Packages
+description: Register a directory where it lives or keep a managed copy. Use an input in a job and transfer a version to another node.
+---
+
+import { Code } from '@astrojs/starlight/components';
+import dataset from '../../../../../examples/dataset.toml?raw';
+
+On your workstation, Project A's dataset lives in `/data/project-a`.
+In the job file you asked for `datasets/project-a@1.3.0`. To connect
+the two, you can register the directory right where it is.
+
+A **package** gives a collection of files a name in your GDAC network.
+A version identifies a particular set of contents. Each registered
+copy of that version is a **replica**. You can have one replica on your
+workstation and another on a server. You can also have just one, even
+though every machine in the network can look it up.
+
+## Register a directory
+
+Consider a workstation named `desk`. You have permission to manage its
+packages, and it is the voting node your client normally connects to.
+The commands in this section would register real files on that node.
+To try the same ideas with a disposable directory and a single text
+file, [start a private node below](#try-changing-the-original).
+
+GDAC only accepts directories under a **package root** that the node
+owner has approved. On a new node, the default root is its `inbox`.
+With **Alpha 3**, you can check the list from your terminal.
+
+```sh
+gdac node roots list --node desk
+```
+
+The list belongs to `desk`. If you're typing on a laptop, `/data/project-a`
+still refers to the directory on `desk`. On earlier releases, check the
+node's configured roots or use its inbox. See [where to register
+files](/gdac/reference/commands/#where-can-i-register-a-dataset)
+before adding a root.
+
+Assume `/data/project-a` is approved and contains only the dataset. For a
+large collection that you keep unchanged, you can register it in place.
+
+```sh
+gdac package link /data/project-a datasets/project-a@1.3.0
+gdac package inspect datasets/project-a@1.3.0
+```
+
+GDAC reads the files to record what belongs to this version. The
+directory itself is now the replica. The job sees read-only files,
+but your editor on `desk` can still change them. Keep this directory
+intact for as long as you use the link.
+
+That arrangement is less convenient for the training code. You may
+want to start editing tomorrow's experiment while today's is still in
+the queue. Put a clean copy of the source in an approved directory,
+say `/approved/project-a`, and import it.
+
+```sh
+gdac package import /approved/project-a projects/a@0.7.1
+```
+
+An **import** takes space for a separate copy under GDAC's management.
+You can edit the original after it finishes. Both operations include
+the directory's contents, so check for credentials, private files and
+unwanted build artifacts first. GDAC rejects symbolic links.
+
+## Read the files from a job
+
+The two input declarations in [Project A's job file](/gdac/book/from-a-command-to-a-job/)
+now have something to refer to.
+
+```toml
+[requires.package]
+code = { name = "projects/a", version = "0.7.1" }
+dataset = { name = "datasets/project-a", version = "1.3.0" }
+```
+
+The alias on the left determines the directory under `inputs/`. The
+right side selects the contents. If you move the experiment to a
+server, the following command still works there as long as the server
+has the packages and a suitable Python installation.
+
+```sh
+python inputs/code/train.py --data inputs/dataset --lr 0.0001
+```
+
+If you correct the validation split, keep the original directory intact
+and register the corrected dataset as `1.4.0`. In the next job, only
+the `dataset` line needs to change.
+
+## Send a copy to another node
+
+The lab server has a free GPU. On `desk`, run
+`gdac package inspect datasets/project-a@1.3.0`. If `desk` is the only
+node listed with a copy, the server can't start training yet. Both
+machines belong to the same network, but the program needs the files
+on the machine that runs the command.
+
+If you want the server ready ahead of time, request both copies.
+These operations can use disk space and network bandwidth immediately.
+
+```sh
+gdac package transfer datasets/project-a@1.3.0 --to server
+gdac package transfer projects/a@0.7.1 --to server
+gdac package list
+```
+
+You specify the destination. GDAC chooses an online source and copies
+the files, even when the source replica is a link. It leaves the
+original in place. A request for a copy already on its way joins the
+existing transfer. A usable copy already at the destination satisfies
+the request immediately.
+
+A transfer request can return before the files arrive. Follow its ID
+in `gdac package list` and check the replicas when it finishes.
+
+```sh
+gdac package inspect datasets/project-a@1.3.0
+gdac package inspect projects/a@0.7.1
+```
+
+Once `server` has both usable replicas it can read them independently
+of the original directories on `desk`. This says nothing about which
+machines the network needs for [a voting majority](/gdac/book/availability-and-recovery/).
+If `desk` is your only voter, keep it online to schedule new work.
+
+A manual copy also leaves the scheduler free to choose either machine.
+If you'd prefer to copy files only when there's work waiting for them,
+you can opt in to [automatic transfers](/gdac/book/packages-and-replicas/#who-moves-the-files)
+when you submit a job.
+
+## Try changing the original
+
+Use a fresh Bash terminal with [GDAC and Bubblewrap ready](/gdac/installation/).
+This starts a private node on loopback ports 31870–31872 and runs
+a real shell command with a simulated GPU budget. Keep the printed
+temporary directory private. It contains the node's credentials.
+
+```sh
+unset GDAC_HOME GDAC_NODE_DIR
+demo=$(mktemp -d)
+export GDAC_ROOT="${demo:?}/network"
+echo "$demo"
+gdac init --virtual 16GiB --port 31870
+gdac start
+gdac nodes
+```
+
+Wait until `local` is online and ready. Let's try the change to the
+validation split from [What Is GDAC?](/gdac/book/what-is-gdac/#which-dataset-did-we-train-on).
+For this exercise, the only file we need is `validation.txt`. Import
+it with `sample-17` set aside for validation, then edit the original
+to use `sample-42` instead.
+
+```sh
+dataset="$GDAC_ROOT/nodes/local/inbox/dataset"
+mkdir -p "$dataset"
+echo 'sample-17' > "$dataset/validation.txt"
+gdac package import "$dataset" datasets/project-a@1.3.0
+echo 'sample-42' > "$dataset/validation.txt"
+gdac package verify datasets/project-a@1.3.0
+```
+
+The verification succeeds. To see which sample the trainer would
+use, run a job that copies `validation.txt` into `outputs/`. The job
+accepts any 1.x release from 1.2.0 onwards. So far the only version
+you've registered is 1.3.0.
+
+<Code code={`cat > "$demo/dataset.toml" <<'TOML'
+${dataset.trimEnd()}
+TOML`} lang="sh" />
+
+```sh
+gdac --json check "$demo/dataset.toml" --details
+gdac submit "$demo/dataset.toml"
+```
+
+The check should show `1.3.0` under `nodes.local.inputs.dataset.version`.
+For the following commands, replace `JOB_ID` with the full ID from
+the submission receipt.
+
+```sh
+gdac job JOB_ID
+gdac --json job JOB_ID
+```
+
+Wait for `succeeded` and for `released` to be `true` on the last
+entry in `attempts`. Export the job's copy of `validation.txt` and compare
+it with the original. On Alpha 1 or 2, use `gdac fetch` in place of
+`gdac job export`.
+
+```sh
+gdac job export JOB_ID "$demo/result"
+cat "$demo/result/validation.txt"
+cat "$dataset/validation.txt"
+```
+
+The job read `sample-17` from the imported copy, even though the file
+you edited already said `sample-42` when you submitted the job. Now
+give the edit its own version and check the same job file again.
+
+```sh
+gdac package import "$dataset" datasets/project-a@1.4.0
+gdac --json check "$demo/dataset.toml" --details
+gdac --json job JOB_ID
+```
+
+The check proposes **1.4.0** for a new run. The finished job still
+lists **1.3.0** under `inputs.dataset.version`. You can use that
+record to reproduce the run with an exact requirement.
+
+Stop the private node with `gdac stop`. Keep any results you want,
+then discard only the temporary directory printed at the start and
+close the terminal.
+
+For Project A we now have the trainer and the dataset on the same
+machine. [Setting Up an Environment](/gdac/book/setting-up-an-environment/)
+covers the remaining word in our command, `python`.

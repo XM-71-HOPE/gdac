@@ -3,18 +3,16 @@ title: Dependencies
 description: Choose between start, closed, success and running. See why cancelling a job can let another one start.
 ---
 
-Suppose you want to compare two training runs. You've already
-submitted both. As soon as the models are available, you'd like
-a third job to evaluate them side by side.
+An evaluation script compares two models side by side. On a single
+GPU it might seem enough to queue the two training runs first, then
+give the evaluation a lower priority. As soon as the lab adds a
+third GPU, the comparison can start while both trainers are still
+running. Neither model is ready.
 
-You could give the evaluation a lower priority. But what if the
-training jobs are still running when a third GPU becomes available?
-The evaluation can get the card before either model exists.
-
-Give the evaluation two **dependencies** instead. Suppose your
-training jobs are still open under the names `baseline` and
-`candidate`. Each uses a foreground `finalize` command that
-publishes its model to a location the evaluation can read.
+In this example the trainers are called `baseline` and `candidate`.
+Each runs a foreground `finalize` command that uploads its model to a
+location the comparison can read. Both jobs are still open. To wait
+for both uploads, submit the evaluation with two **dependencies**.
 
 ```sh
 gdac submit compare.toml --require baseline:success --require candidate:success
@@ -76,6 +74,20 @@ another run called `candidate`. The comparison still waits for the
 original run. You can see the bound IDs in `spec.require` in
 `gdac --json job JOB_ID` for the comparison.
 
+### Why submission order matters
+
+Following the IDs also explains why you submit the trainers first.
+A new job can refer to existing jobs. An earlier job can't gain a
+dependency on a future submission just because the new job has a
+particular name. Every link you add this way points back in submission
+order. A chain of these links can't form a cycle.
+
+Your programs can still create a circular wait outside GDAC. A service
+may wait for a file that only its client can write. If the client
+requires the service to close before starting, neither can proceed.
+For a client that needs a live service, the condition to look at is
+[`when`](#what-if-you-need-another-job-running).
+
 ## One failure, two waiting jobs
 
 Add a fourth job, `report`, to summarize how the comparison went.
@@ -87,7 +99,8 @@ gdac submit report.toml --require compare
 ```
 
 Now imagine `baseline` succeeds but the upload for `candidate`
-fails. Will you get a report?
+fails. The report depends on the comparison, so the failure takes
+two steps to work through.
 
 | What just happened | `compare` | `report` |
 | --- | --- | --- |
@@ -149,10 +162,10 @@ queue both jobs before the files exist.
 
 ## Can you interrupt the job you need?
 
-Suppose inference uses 4 GiB of a 16 GiB GPU. A higher-priority
-job called `render` needs 13 GiB. It can only fit by interrupting
-inference. Could it start with `--require inference:start`?
-What about `--when inference:running`?
+An inference service uses 4 GiB of a 16 GiB GPU. A higher-priority
+job called `render` needs 13 GiB. The only way to start it here is
+to stop inference. The two conditions above lead to different plans,
+even while the service is running.
 
 Try both decisions offline. From the extracted release or source
 directory with [GDAC on your path](/gdac/installation/), run the
@@ -181,3 +194,15 @@ This time the plan says `Wait render`. Interrupting inference
 would defeat the very condition needed to start the new job.
 Raising the priority of `render` won't help. Finding another card
 could.
+
+
+## Putting the rules together
+
+A required event is a fact about a job's history. Once it holds,
+it continues to hold. A `when` condition describes what must be true
+at the first launch decision. All the conditions on the submission
+apply together, including any you added at the command line.
+
+Satisfying them lets a job compete for resources. It can still wait
+for a particular card, a package or a free slot. To follow that
+decision, start with [Resources and Placement](/gdac/book/resources-and-placement/).

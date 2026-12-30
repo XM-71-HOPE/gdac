@@ -1,102 +1,142 @@
 # GDAC Dispatches All Compute
 
-GDAC schedules jobs on Linux GPU hosts. You can use it on a single
-workstation or share a queue across a few machines.
+GDAC is a GPU scheduler for Linux workstations and small clusters.
+You can queue experiments, set priorities and monitor GPU usage across
+machines from a single terminal.
 
-Already connected to a GDAC network? Run [`gdac tui`](OPERATIONS.md#interactive-dashboard)
-to follow jobs in your terminal, or `gdac tui --overview` to watch GPU
-and memory usage.
+With GDAC, your training and inference tasks can share a GPU when
+there's enough GPU memory and system RAM for both.
+If you need the whole card for higher-priority work, GDAC can interrupt
+training and resume it afterward using the commands you provide.
 
-Suppose you're training on a 16 GiB card and want to generate some images.
-Your trainer needs 12 GiB. The image job needs 8 GiB. If the trainer knows
-how to save and resume, GDAC can ask it to yield the card and bring it back
-when the images are ready.
+[Installation](#installation) · [Quick start](#quick-start) · [Features](#features) · [Documentation](https://xm-71-hope.github.io/gdac/) · [Operator guide](OPERATIONS.md) · [Command reference](website/src/content/docs/reference/commands.md) · [tldr pages](tldr/README.md)
 
-While the image job runs, the card has 8 GiB free. How much can you give
-a third job without making the trainer wait longer? **4 GiB.** GDAC keeps
-track of what has to fit when the trainer comes back.
+## Installation
 
-## Try the scheduler
-
-From a source checkout on Linux with Go 1.26 or later and Make, run
+GDAC is in **alpha**. To build `main` from source, you'll need Linux,
+Go 1.26 or later and Make.
 
 ```sh
+git clone https://github.com/XM-71-HOPE/gdac.git
+cd gdac
 make build
 export PATH="$PWD/bin:$PATH"
-gdac plan examples/recovery.json
+gdac --version
 ```
 
-The [snapshot](examples/recovery.json) starts just after the image job
-has left. Look for `Start inference` and `Resume training`. Together
-they fill the card. The 16 GiB job in the queue has to wait.
+This builds the client (`gdac`) and daemon (`gdacd`) in `bin/` and puts
+them on the current shell's path. For a user installation, `make install`
+writes both programs to `~/.local/bin`, replacing any existing copies.
 
-This is an offline calculation. You don't need a GPU, a daemon or a
-running network. To see how much one more GiB matters, try
+If your clone includes the [Alpha 3 tag](website/src/content/docs/installation.md#build-from-source),
+you can build that release by running `git switch --detach v0.1.0-alpha.3`
+before `make build`. Use the same version on every machine.
+[Upgrades](OPERATIONS.md#upgrade-a-network) require a coordinated restart.
+
+## Quick start
+
+For a single workstation, `gdac init` creates a local queue and stores
+its credentials in `~/.gdac`. This setup uses an NVIDIA GPU visible to
+`nvidia-smi` and [Bubblewrap with unprivileged user namespaces](website/src/content/docs/installation.md#prepare-to-run-jobs).
+
+If you plan to [connect other machines](OPERATIONS.md#add-a-node-to-a-running-network),
+set `--my-host` during initialization. The default address is `127.0.0.1`.
 
 ```sh
-sed 's/"vram": "4 GiB"/"vram": "5 GiB"/' examples/recovery.json | gdac plan -
+gdac init
+gdac start
+gdac nodes
 ```
 
-## Run a job
+Once `gdac nodes` shows `local` as `ready`, run the
+[`hello` example](examples/hello.toml) from the repository root.
 
-Follow [Your First Job](website/src/content/docs/your-first-job.mdx)
-in the [local documentation site](website/README.md), or use the
-[operator guide](OPERATIONS.md#run-a-private-development-node) from the
-terminal. Both start a private node with simulated GPU capacity and run
-a real shell command on your CPU.
+```sh
+gdac submit examples/hello.toml
+gdac jobs -a
+```
 
-For a training job, declare the command, inputs and resources in
-[a TOML file](cmd/gdac/job.toml). GDAC chooses a node and a complete set of
-GPUs there. You supply the commands that save and restore your workload.
-Jobs without that pair can run to completion.
+After it succeeds, use the ID printed by `gdac submit` to read the log
+and export the output to a new directory.
 
-## Where to look next
+```sh
+gdac logs JOB_ID
+gdac job export JOB_ID ./result
+cat ./result/greeting.txt    # Hello from local
+```
 
-| I want to… | Start here |
-| --- | --- |
-| Understand why GDAC exists | [What Is GDAC?](website/src/content/docs/book/what-is-gdac.md) |
-| Find the right command | `gdac help`, `gdac help submit` or the [tldr pages](tldr/README.md) |
-| Follow a job over SSH | [`gdac tui` and keyboard controls](OPERATIONS.md#interactive-dashboard) |
-| Find out why a job is waiting | [Diagnose a queued job](OPERATIONS.md#diagnose-a-queued-job) |
-| Use a dataset without copying it | [Check package roots and register a directory](OPERATIONS.md#register-a-dataset-where-it-already-lives) |
-| Add a machine | [Roles, access and enrollment](OPERATIONS.md#deploy-multiple-nodes) |
-| Automate a workflow | [Scripts](website/src/content/docs/automation/scripts.md) and the [GDAC skill](skills/gdac/SKILL.md) |
-| Route an agent's compute through GDAC | [Install the skill](website/src/content/docs/guides/install-agent-skill.mdx) and [try a job](website/src/content/docs/automation/agents.md) |
-| Work on GDAC | [Contributing](CONTRIBUTING.md), [design notes](docs/design/README.md) and [validation](DEVELOPMENT.md) |
-| Report a suspected vulnerability | [How to report it privately](SECURITY.md) |
+Open [`gdac tui`](OPERATIONS.md#interactive-dashboard) to manage the queue.
+`gdac stop` stops the local daemon without cancelling running jobs.
 
-## Alpha releases
+**Without a GPU**, you can preview a schedule offline with
+`gdac plan examples/placement.json` or run shell commands on a
+[private node with simulated GPU capacity](OPERATIONS.md#run-a-private-development-node).
 
-GDAC targets small networks with trusted voting hosts and mutually
-trusted operators. A worker has access to the data and commands
-it runs. Use disposable inputs to test your own checkpoint and recovery
-scripts before trusting them with a long run.
+## Features
 
-For a new network, [build `v0.1.0-alpha.3`](website/src/content/docs/installation.md#build-from-source).
-You can now [preprocess a dataset once and share the result across training
-jobs](website/src/content/docs/book/from-preprocessing-to-training.mdx).
-Alpha 3 also adds [package roots](OPERATIONS.md#register-a-dataset-where-it-already-lives),
-[prerelease versions](OPERATIONS.md#choose-a-package-version) and
-[per-node storage limits](OPERATIONS.md#check-and-limit-storage).
+- **GPU placement.** Request a single GPU, several matching GPUs on one
+  host, or exclusive access to a machine. On hosts that allow sharing,
+  jobs can run side by side when their memory requests fit.
+- **Preemption and recovery.** You control which jobs can interrupt others
+  and which can give way. GDAC [keeps track of the resources](website/src/content/docs/book/preemption-and-recovery.md)
+  a preempted job will need when it returns.
+- **Job dependencies.** Start an evaluation after training succeeds or
+  run a report after the job closes, even if it failed.
+- **Versioned packages.** [Register a dataset in place](OPERATIONS.md#register-a-dataset-where-it-already-lives)
+  or copy it into managed storage. Jobs can request a specific version
+  and opt into automatic transfers.
+- **CPU-only jobs.** [Preprocess a dataset once](OPERATIONS.md#from-preprocessing-to-training)
+  and publish the result for several training jobs to use.
+- **Per-job environments.** Jobs can share a Python environment definition
+  while keeping their own writable environments across pauses and resumes.
+- **Multiple machines.** Add a worker to run jobs or connect a laptop to
+  manage the queue. A majority of voting hosts can elect a new scheduler
+  if the current one goes offline.
+- **Terminal and scripting interfaces.** Inspect GPU usage, read logs and
+  control jobs in the dashboard over SSH. Use [JSON reports](website/src/content/docs/automation/scripts.md)
+  in scripts or [install the GDAC skill](website/src/content/docs/guides/install-agent-skill.mdx)
+  for your agent.
 
-Already running GDAC? [Identify your build](website/src/content/docs/installation.md#check-the-revision)
-with `gdac --version`. [Package storage on an Entry](OPERATIONS.md#manage-packages-on-a-worker-or-entry)
-is available starting with `v0.1.0-alpha.2`.
+## Scope and limitations
 
-Run the same GDAC release on every node. Follow the
-[network upgrade procedure](OPERATIONS.md#upgrade-a-network) when changing
-versions. Rolling upgrades are unsupported.
+GDAC is designed for operators who trust one another. Operators can read
+each other's job logs and outputs. Voting hosts define the network.
+Workers have access to the commands and data of the jobs they run.
+See the [security policy](SECURITY.md) for the full trust model and
+private vulnerability reporting.
 
-Our tests include local networks and simulated GPU capacity. Real multi-GPU
-training, rented hosts and a live Docker engine still need validation.
-See [Transparency](website/src/content/docs/transparency.md)
-for how we use AI and what the examples establish.
+Each job runs on one host. GDAC can allocate several GPUs to that job,
+but it cannot split a training run across machines. Checkpointing is
+application-specific. Test your interrupt and resume commands before
+relying on them for a long run.
+
+We have tested GDAC on a single NVIDIA workstation and on local networks
+with simulated GPU capacity. Multi-GPU training, rented hosts and the
+experimental Docker runtime still need [validation](DEVELOPMENT.md).
+
+## Documentation
+
+- [The GDAC Book](website/src/content/docs/book/what-is-gdac.md) explains the ideas behind the scheduler.
+- [The job file reference](website/src/content/docs/reference/job-file.md) lists the TOML fields and their defaults.
+- [The operator guide](OPERATIONS.md) covers deployment, package management and troubleshooting.
+- [The site guide](website/README.md) covers local previews and full-text search.
+
+Use `gdac help` for the command index or ask for a specific operation
+with `gdac help package transfer`.
+
+## Contributing
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) for development and testing
+instructions, the [design notes](docs/design/README.md) for implementation
+decisions, and [Transparency](website/src/content/docs/transparency.md)
+for how we use AI in this project.
 
 ## Acknowledgments
 
-The Rust Book, Pro Git and Git's command line influenced how we explain
-and use GDAC. [Acknowledgments](website/src/content/docs/acknowledgments.md)
-describes what we learned from them and the other projects behind this work.
+The Rust Book, Pro Git and Git's command line shaped how we designed
+GDAC and wrote its documentation. We're grateful to their authors and
+to the [other projects and communities](website/src/content/docs/acknowledgments.md)
+we learned from.
 
 ## License
 

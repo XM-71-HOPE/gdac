@@ -1,36 +1,58 @@
 ---
 title: From a Command to a Job
-description: Write a training job with a GPU request, versioned inputs and a pair of commands for checkpointing and recovery.
+description: Submit two training runs at different learning rates. Keep the code and dataset fixed while leaving the choice of machine to GDAC.
 ---
 
-Suppose the command you want to run is
+On your workstation, you can start training from Project A's directory.
 
 ```sh
-python train.py --data /data/books --lr 0.0001
+python train.py --data /data/project-a --lr 0.0001
 ```
 
-You can run it from your project directory because you've already
-chosen a machine, changed into the right directory and put the books
-where the trainer expects them. Which of those decisions would you
-like to leave to GDAC?
+Python looks for `train.py` in the current directory. The absolute
+path `/data/project-a` works from any directory on the workstation, but
+it still depends on the machine. On the lab server the same dataset
+lives in `/mnt/ssd/project-a`.
 
-You might be happy to use any GPU with 12 GiB to spare. You'd
-probably be less happy to let the choice of GPU determine which
-edition of the dataset you train on.
+We'd like to try two learning rates. Either machine will do, as long
+as both runs use the same code revision and dataset version.
 
-## Write down what has to stay the same
+## A working directory for each run
 
-GDAC calls each machine a **node**. A **job** runs on a single
-node, even if it uses several GPUs. A **job specification** gives
-GDAC the command to run and enough information to choose a node.
+We'll submit each run to GDAC as a separate **job**. GDAC chooses a
+machine, or **node**, for each job and sets up a working directory
+there. We get to choose the names our program will use inside it.
 
-Here's a possible [job file](/gdac/reference/job-file/), `train.toml`. It uses a project's own scripts and
-packages and assumes Python and the training libraries are installed
-on the node. For a runnable example with no training dependencies,
-see [Your First Job](/gdac/your-first-job/).
+We've registered the code and the dataset as separate
+[packages](/gdac/book/working-with-packages/) so we can choose a
+version of each independently.
+
+| Package version | Name in this job | Path the trainer uses |
+| --- | --- | --- |
+| `projects/a@0.7.1` | `code` | `inputs/code/train.py` |
+| `datasets/project-a@1.3.0` | `dataset` | `inputs/dataset` |
+
+Now we can use the same command on either node.
+
+```sh
+python inputs/code/train.py --data inputs/dataset --lr 0.0001
+```
+
+The two directories under `inputs/` are read-only. Each job also gets
+its own writable `outputs/` directory. Both runs can save a checkpoint
+as `outputs/latest.pt`, even if they run side by side on the same node.
+
+## The job file
+
+Here is `train.toml` for the first run. It uses Project A's own
+scripts. For now, assume the two packages are already available and
+both nodes have Python and the training libraries installed. The
+next two chapters cover setting those up. If you want a self-contained
+example to try right away, [Your First Job](/gdac/your-first-job/)
+runs a shell command on a private node.
 
 ```toml
-name = "books-low-lr"
+name = "train-low-lr"
 
 [requires]
 ram = "24 GiB"
@@ -40,67 +62,67 @@ vram = "12 GiB"
 
 [requires.package]
 code = { name = "projects/a", version = "0.7.1" }
-books = { name = "datasets/books", version = "1.3.0" }
+dataset = { name = "datasets/project-a", version = "1.3.0" }
 
 [commands]
-start = "python inputs/code/train.py --data inputs/books --lr 0.0001"
+start = "python inputs/code/train.py --data inputs/dataset --lr 0.0001"
 interrupt = "python inputs/code/checkpoint.py"
-resume = "python inputs/code/train.py --data inputs/books --resume"
+resume = "python inputs/code/train.py --data inputs/dataset --resume"
 ```
 
-The job needs 24 GiB of host memory and 12 GiB on one GPU. A node
-with two 8 GiB cards can't meet that request. A node with a single
-16 GiB card might, depending on its other commitments.
+The first two tables ask for 24 GiB of host RAM and 12 GiB of VRAM
+on a single GPU. A node with two 8 GiB cards can't run this job, even
+if both are idle.
 
-## Give the command a working directory
+Under `[requires.package]`, the names on the left are the **aliases**
+we chose for the input directories. To try a different version of the
+dataset, change the version on the right. The trainer will still
+find the files at `inputs/dataset`.
 
-The two names under `[requires.package]` explain how the command
-can work on different machines. GDAC makes the requested versions
-available under those names in the job's working directory.
+Only `start` is required under `[commands]`. The other two commands
+let GDAC [interrupt and resume training](/gdac/book/preemption-and-recovery/).
+In Project A, `checkpoint.py` asks the trainer to save its state and
+exit, then waits for confirmation. The trainer's `--resume` option
+restores that state, including the learning rate, from `outputs/latest.pt`.
+For a program that can't resume, leave out both `interrupt` and `resume`.
 
-| Path the program uses | What the job finds there |
-| --- | --- |
-| `inputs/code/train.py` | The script in `projects/a` version 0.7.1 |
-| `inputs/books` | The contents of `datasets/books` version 1.3.0 |
-| `outputs/` | A writable directory shared by all attempts of this job |
+## Submitting the two runs
 
-The program still opens `inputs/books` if the books live in
-`/mnt/ssd/books` on the server. The input directories are read-only.
-
-You can register a directory in place with `gdac package link`.
-If you intend to edit the files in place, use `gdac package import`
-first to give GDAC a separate copy. Register both code and data.
-You can [send a package](/gdac/reference/commands/#manage-packages)
-to another node ahead of time with `gdac package transfer`.
-
-## Decide whether training can give way
-
-In this project, `checkpoint.py` asks the trainer to write a
-checkpoint under `outputs/` and exit. It waits for confirmation.
-The resume command loads that checkpoint. Your program determines
-what to save and how to signal the trainer.
-
-If you can't safely interrupt the program, leave out both
-`interrupt` and `resume`. A job with just a `start` command is
-perfectly useful. It can wait its turn and run to completion.
-
-## Put the job in the queue
-
-Once the packages are available, you can check the specification
-and submit it while all the cards are busy.
+With the packages registered, we can check which online nodes could
+run the first experiment if they were idle.
 
 ```sh
 gdac check train.toml
+```
+
+The check compares the resource requests with the hardware on each
+node and looks up the input versions in the package catalog. A node
+needs local copies of both packages by default. The check leaves the
+queue alone, so you can change the file and check it again.
+
+In our case, both nodes have the code and the dataset. We can submit
+the first run even if every GPU is busy.
+
+```sh
 gdac submit train.toml
 ```
 
-By default GDAC looks for a node that already has the packages.
-To allow an otherwise idle node to fetch missing inputs, add
-`--auto-transfer` to both commands. The check only considers the
-available sources. The submission authorizes the transfer, subject
-to the node and package settings.
+GDAC reads the [job file](/gdac/reference/job-file/) **at submission
+time**. Once the first submission succeeds, we can edit `train.toml`
+for the second run. Change the learning rate in `start` to `0.001`
+and the name to `train-high-lr`. The two jobs need distinct names
+while they're both open.
 
-You can press Enter now and leave the choice of *where* and *when*
-to GDAC. Keep the job ID from the submission receipt. In
-[Thinking in GDAC](/gdac/book/thinking-in-gdac/) we'll use it to
-follow the job, even if it changes processes along the way.
+```sh
+gdac submit train.toml
+gdac jobs -a
+```
+
+Even if both jobs are still queued, `train-low-lr` will run with
+`0.0001` and `train-high-lr` with `0.001`. Each submission returns a
+different job ID. Each job has its own history and outputs.
+
+So far we've taken the two entries in the package catalog for
+granted. In [Working with Packages](/gdac/book/working-with-packages/)
+you can register a directory of your own and make a copy available on
+another node.

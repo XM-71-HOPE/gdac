@@ -1,19 +1,20 @@
 ---
 title: Nodes and Networks
-next: false
-description: Choose which machines should run jobs and which should vote. Learn to distinguish membership, presence, readiness and client access.
+description: Add a GPU for the weekend, follow a job to the machine that runs it and take your files home again.
 ---
 
-Imagine you rent a GPU for the weekend. Now you can keep training
-at home while you run evaluations on the rented machine. On Monday
-morning you want to give the machine back.
+On Friday you rent a machine with a larger GPU. It should take the
+jobs that don't fit on your workstation. You'd like to keep submitting
+them from the same terminal, and you'd like the queue at home to carry
+on as usual when you give the machine back on Monday.
 
-If adding a second computer took two votes to make every decision,
-returning it on Monday would also put your home queue out of action.
-You'd need the machine you'd just given back to approve the next job.
+The second part is easy to overlook. Suppose both machines had to
+agree before starting a job. Returning the rental without first
+changing that arrangement would leave your workstation waiting for
+a vote from a machine you no longer have.
 
-You can avoid that particular problem on Friday, when you decide
-what the new machine should do.
+You can settle this on Friday by choosing how the new machine joins
+your **network**, the group of machines that share a GDAC queue.
 
 ## Who runs jobs? Who votes?
 
@@ -36,78 +37,104 @@ There is a cost to giving the workstation the only vote. If **it**
 goes offline, even a perfectly healthy worker can't get permission
 to start the next job.
 
+For this weekend, call the workstation `desk` and the worker `lab`.
+Here is how the two machines share the work of running one job.
+
+1. You submit a job to the network. It goes into the same queue as
+   everything else you submitted this week.
+2. Only `lab` has a card large enough. Once the inputs and environment
+   are ready, the voting side can authorize a start on `lab`.
+3. The daemon on `lab` receives the authorization and runs the command.
+   The output files stay on `lab`. You can read the job's status through
+   `desk` and collect the files before you return the machine.
+
+Adding the worker gives jobs a new place to run. A job that requests
+two cards still needs to find both on **one** node. The scheduler
+can't pair the card in `desk` with the one in `lab`.
+
 ### What can the laptop do?
 
-Your laptop can relay API requests as an `entry`. Starting with
-`v0.1.0-alpha.2`, it can also [supply a dataset](/gdac/book/packages-and-replicas/#can-you-close-the-laptop)
-to the workstation or keep a copy you send to it. Neither use
-gives it a vote or a job. Its administrators can read the files
-you put there.
+A laptop can join as an `entry`. It can relay client requests when
+you can't reach a voter directly. Starting with Alpha 2, it can also
+[supply a dataset](/gdac/book/packages-and-replicas/#can-you-close-the-laptop)
+or receive a copy for you to take home. In Alpha 3 you can
+[set a storage limit](/gdac/reference/commands/#check-node-storage)
+on any of the four roles.
 
-In Alpha 3, you can [check storage](/gdac/reference/commands/#check-node-storage)
-and set a limit for any of the four roles. Setting a limit on an Entry
-leaves its execution and voting rights unchanged.
+You can administer the network from an Entry or give its client no
+access at all. We'll look at [that choice](/gdac/book/trust-and-access/)
+in the next chapter.
 
-### What changes when you add a voter?
+## One network, two addresses
 
-The voters elect a leader and require a **majority** to approve new
-commands. Count the current voting members, including the offline ones.
-Take half, round down and add one. Workers and entries never enter
-this calculation. A new voting member only counts once promoted.
+If you ran [Your First Job](/gdac/your-first-job/), you already used a
+network with one member. It listened on `127.0.0.1`. From the rental
+that address refers to the rental itself. To use two physical machines,
+both have to advertise addresses the other can reach.
 
-| Voters | Votes needed | How many can be offline? |
-| ---: | ---: | ---: |
-| 1 | 1 | 0 |
-| 2 | 2 | 0 |
-| 3 | 2 | 1 |
-| 4 | 3 | 1 |
-| 5 | 3 | 2 |
+For a **new** network, you can give the first node a stable hostname
+when you create it. In the examples, replace `desk.lab.example` and
+`worker.lab.example` with names that resolve on your private network.
+Use matching GDAC releases. The commands below use real devices.
+To try the whole process with simulated GPUs on one machine, follow
+[Add a worker](/gdac/guides/add-a-worker/) instead.
 
-Suppose the workstation is a `compute` and you have two trusted
-`voter` machines. All three can reach the worker. If the workstation
-goes down, the other two have enough votes to take over. They can
-send work to the rental. They can't run it themselves.
+On the workstation, in a fresh deployment, run
 
-Give a machine a vote only if you trust its administrators with the
-entire network. Voting hosts hold credentials for the shared control
-store. Workers still need your trust with the files and commands sent
-to them and with the results they report.
+```sh
+gdac init --id desk --my-host desk.lab.example
+gdac start
+gdac nodes
+```
 
-## Who can use the client?
+If you already have a reachable network, keep it and skip initialization.
+A machine registered with a loopback address stays registered with that
+address. GDAC currently has no command to change it. Choose the name
+before you start submitting work.
 
-You might want to check the queue from your laptop without letting
-someone who borrows it start a job. Or you might want to administer
-the network from the laptop while it has no vote at all.
+The node ID `desk` is how you refer to the machine in a job. Its
+hostname is how other machines connect to it. When the IP behind a
+registered name changes, update name resolution and restart the affected
+daemon. Other members look up the name on new connections.
 
-A device's **client access** is independent of its service role.
-An invitation defaults to `entry` with `none`. Each level below
-adds permissions to the previous one.
+### Invite one worker
 
-| Access | What the device's client can do |
-| --- | --- |
-| `none` | No ordinary requests. A worker with this level can still execute assigned jobs. |
-| `viewer` | Inspect jobs, plans, nodes, membership and the package catalog. Open the dashboard. |
-| `operator` | Submit and control jobs, read logs and outputs, manage packages and change compute settings. |
-| `admin` | Invite or remove devices and change their access. |
+From an Admin client on the existing network, create an invitation.
 
-Suppose the laptop has `none` access. An Operator on the workstation
-can still request a transfer from it. The voter checks the Operator's
-credentials, and the laptop's daemon serves the authorized copy. The
-person at the laptop still can't use its client to request a transfer.
+```sh
+gdac network invite --id lab --role worker
+```
 
-Operators share authority over jobs. Use a network where they trust
-one another. Viewers can read descriptions and scheduling information.
-Keep secrets out of those fields.
+This writes `lab.invite` in the current directory. Whoever redeems
+it first gets that identity. Send just this file over a trusted channel.
+Keep `desk` running during enrollment. In this network it holds both
+the only vote and the keys that sign new certificates.
 
-An Admin can change access while the daemon keeps its role. Run
-`gdac network list` to check the current assignment. To change the
-role itself you'll need to retire the device and enroll a new ID.
+On the rental, in an empty deployment directory, join the existing
+network and start the daemon.
+
+```sh
+gdac network join lab.invite --my-host worker.lab.example
+gdac start
+```
+
+A plain `gdac init` here would create a second network with an empty
+queue. If joining is interrupted, retry with the same deployment and
+invitation before it expires. Remove the private invitation once the
+new member has joined.
 
 ## Is the machine available?
 
-Suppose you've accepted the invitation. You can see the rental in
-the network list, yet your evaluation won't start. There are four
-different things to check, in order.
+Back on `desk`, you can now see `lab` in two reports.
+
+```sh
+gdac network list
+gdac nodes
+```
+
+The first report can still list a machine you turned off yesterday.
+The second tells you whether GDAC has heard from it recently and
+what it can offer. For a particular job, check one step further.
 
 | Question | Where to look |
 | --- | --- |
@@ -120,40 +147,52 @@ These questions also explain why the fleet total can drop after a
 leader change. Wait for fresh reports before counting cards. GDAC
 counts ready capacity separately from membership.
 
-### Choosing where to ask
+Suppose `lab` is online and ready, but you submitted a job that
+requires `datasets/project-a@1.3.0`. If only `desk` has the dataset, both
+nodes can be ready and neither can run the job. Check the per-node
+reasons with `gdac check train.toml --details` before submitting, or
+inspect the job you already queued. The [package transfer](/gdac/book/working-with-packages/#send-a-copy-to-another-node)
+you learned earlier now has a destination.
 
-On a client that knows `desk` as an API endpoint, you can run
+## Choosing where to ask
+
+Three different machines can take part when you look up a result.
+You might be typing on a laptop, asking `desk` about a command that
+ran on `lab`.
 
 ```sh
-gdac --via desk jobs --node lab
+gdac --via desk jobs -a --node lab
 ```
 
-The client asks `desk` for jobs whose latest attempt was on `lab`.
-You may be able to inspect that history even when you can't reach
-`lab` to fetch a result. An entry can relay requests to a voter.
-Logs and output downloads still need a route to the execution node.
+`--via desk` selects a known API endpoint. `--node lab` filters the
+jobs by their latest attempt. Neither option moves a job. The `-a`
+includes closed jobs, so the evaluation is still there after it finishes.
 
-## What happens to work already underway?
+If you've enrolled your laptop as `book`, other clients can use it as
+a relay. Refresh their saved endpoints with `gdac network list` while
+a voter is reachable. Later, `gdac --via book status` can reach that
+voter through the laptop. The laptop needs its own route to the voter.
 
-Losing a vote can't undo a command. A running trainer may continue,
-and a node that already received a valid start grant can use it once
-while disconnected. A later `finalize` command needs its own approval.
+You can get a perfectly good status report this way and still be
+unable to read a log. A status report comes from the network's records.
+Logs and output downloads require the client to reach the execution
+node. A package transfer needs a route between the storage hosts.
+The default API and transfer port is TCP 9870. The two control ports,
+9871 and 9872, are for voting hosts.
 
-If GDAC can't establish what happened to an attempt, the job can show
-`unknown`. Its claim stays in place. Starting a replacement could
-leave two trainers writing to the same destination.
+## Before you give the machine back
 
-Restore connectivity and restart a stopped daemon manually with
-`gdac start` on the original machine, using its existing deployment
-directory. Give GDAC time to reconcile the reports. If the leader
-failed, a surviving majority can elect its replacement automatically.
-That election doesn't restart the failed daemon.
+On Monday, check `gdac jobs -a --node lab` again. A paused trainer can
+still depend on its original environment on `lab`. Finish outstanding
+work and transfers, collect the outputs you want to keep and check
+that you have another copy of any packages you need.
 
-On Monday, collect the results before returning the rental. Finish
-its jobs and transfers, preserve any packages you need and retire the
-worker while it's reachable. Treat permanently losing a machine as a
-separate decision. The [membership commands](/gdac/reference/commands/#manage-membership)
-explain what giving up reconciliation can cost.
+An Admin can then run `gdac network remove lab`. You can also run
+`gdac network leave` on the worker while it's still available. Keep a
+majority online until `gdac network list` shows `removed`. The old ID
+stays reserved. Choose a new ID next weekend.
 
-To try Friday's setup without renting anything, [add a second node
-on loopback](/gdac/guides/add-a-worker/).
+Retiring the member leaves its files on disk. Account for any data
+you put there before you return the machine. Withdrawing trust in its
+[certificates](/gdac/book/trust-and-access/#retiring-a-device) is a
+separate operation.

@@ -6,34 +6,30 @@ description: Follow one scheduling round and see how priorities, node preference
 import { Code } from '@astrojs/starlight/components';
 import queue from '../../../../../examples/queue.json?raw';
 
-One reason to buy a second GPU is to let two projects run at once.
-So it can be quite a surprise to find one job running, another
-waiting and the new GPU sitting idle.
+A second GPU gives two projects room to run together. Whether they
+actually start together can depend on one field in the job file.
 
-Suppose you have two machines, `desk` and `server`, each with one
-free GPU. Two jobs are ready. Both need a whole card.
+Here are two machines, `desk` and `server`, each with one idle GPU.
+Both jobs have their inputs and environments ready. Each needs a
+whole card. The training data is available on both machines, but a
+tool used for evaluation is installed only on `desk`.
 
 | Job | Priority | Where it can run |
 | --- | ---: | --- |
 | `train` | 10 | Either machine, preferably `desk` |
 | `eval` | 5 | Only `desk` |
 
-You can probably see a way to run both jobs. Send `train` to
-`server` and give `eval` the card on `desk`.
-
-GDAC puts `train` on `desk`.
+There's room for both. Put `train` on `server` and `eval` on `desk`.
+GDAC will leave `server` idle in this round.
 
 ## Who gets to choose first?
 
-GDAC makes a decision for the first job, accounts for it, then
-moves on to the next job. You can follow the entire round with
-two questions.
+For a moment, cover up the second row. The training run has two good
+placements. Its preference for `desk` breaks the tie. The planner
+accounts for the whole request on `desk` before considering `eval`.
 
-1. Where would you put `train` if it were the only job in the
-   queue? Both machines are free. Its preference settles the
-   choice in favor of `desk`.
-2. Given that decision, where can `eval` run? The only machine
-   it can use has just given its card to `train`.
+Now uncover the second row. The only machine `eval` can use has just
+given its card to a higher-priority job. The evaluation waits.
 
 The planner won't move `train` to accommodate `eval` later in the
 round. This is what **priority first** buys you. When a
@@ -65,10 +61,14 @@ make that choice.
 
 ## What happens in a tie?
 
-Higher numbers go first. The default priority is zero. You can
-also use `min` and `max` for the two ends of the range. Within one
-priority, the job that entered the queue earlier gets the first
-turn. If both values tie in a snapshot, the job ID breaks the tie.
+You can raise the priority of an open job with `gdac priority JOB VALUE`.
+Higher numbers go first. The default is zero. You can also use `min`
+and `max` for the two ends of the range. At the same priority, GDAC
+takes the job that entered the queue earlier. If both values tie in
+a snapshot, the job ID breaks the tie.
+
+A priority change leaves the original queue sequence alone. This
+matters when you need to undo one.
 
 Suppose you submitted A, B and C in that order. All three want
 the same card and have priority zero. While the card is busy, you
@@ -82,11 +82,23 @@ raise C's priority to 10, then set it back to zero.
 | Pause A before it starts | B, C |
 | Resume A before the card frees up | A, B, C |
 
-The original queue position stays with the job. A paused job
-sits out the round. You can change an open job's priority with
-`gdac priority JOB VALUE`. Changing it doesn't undo work that has
+A manual pause lets other jobs pass without costing A its original
+place. Bringing A back into consideration won't undo work that has
 already started. Interrupting a running job requires a separate
 [set of conditions](/gdac/book/preemption-and-recovery/#who-can-make-a-job-wait-longer).
+
+### Changing the order while a job is running
+
+A job's priority can change after it starts, and again while it's
+waiting to recover. This affects the next decision. For example, a
+trainer that has already stopped for image generation can be given
+a higher priority to protect its return against future requests.
+
+Priority alone can't make the image generator save its state.
+An interruption requires a safe way to stop it as well as permission
+on both sides. If you want a job to wait for a free card even when it
+outranks running work, set `can_preempt = false`. To protect that job
+from interruption by others, use `preemptible = false`.
 
 ## When can the next job go ahead?
 
@@ -151,10 +163,10 @@ Restore the first request for one 20 GiB card and the original
 tries `train` first. When that fails, `eval` can take the small
 card and 32 GiB of host RAM.
 
-Maybe `eval` will finish before `old` and you'll get a result
-while you wait. Maybe it'll still be there when the large card becomes ready.
-GDAC doesn't ask you to estimate either job's duration. Enabling
-backfill means accepting the possibility of that extra wait.
+If `eval` finishes before `old`, you get the result without delaying
+`train`. If it runs longer, `train` can still be waiting after the
+large card becomes free. GDAC doesn't ask for a runtime estimate.
+Enabling backfill means accepting that risk on this node.
 
 Two limits are worth keeping in mind.
 

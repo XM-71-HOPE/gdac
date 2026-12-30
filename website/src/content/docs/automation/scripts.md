@@ -150,7 +150,7 @@ digits from an independent trusted source. Here `desk` is a voter,
 `book` is the Entry and the directory is on `book`.
 
 ```sh
-gdac --json --via desk package import /approved/books datasets/books@1.4.0 \
+gdac --json --via desk package import /approved/dataset datasets/project-a@1.4.0 \
   --node book --expected-digest "${DIGEST:?}"
 ```
 
@@ -179,10 +179,11 @@ poll interval, a deadline and a way to report uncertainty.
    Require `succeeded` if a later step needs a successful result.
 3. To retrieve files, the job must have started, closed and released
    the last attempt. Look for `released: true` on that attempt.
-   A job cancelled before starting has no output directory to fetch.
-4. With Operator or Admin access, run `gdac --json fetch JOB_ID NEW_DIR`.
-   Keep `job_id` and `directory` from the receipt. Choose a fresh
-   destination and keep the execution node reachable.
+   A job cancelled before starting has no output directory.
+4. With Operator or Admin access, run `gdac --json job export JOB_ID NEW_DIR`.
+   On Alpha 1 or 2, use `gdac --json fetch JOB_ID NEW_DIR`. Both return
+   `job_id` and `directory`. Choose a fresh destination and keep the
+   execution node reachable.
 
 Keep the report directory private. It can contain commands, paths
 and machine details. Retain the request and job IDs for as long as

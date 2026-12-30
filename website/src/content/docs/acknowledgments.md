@@ -17,7 +17,7 @@ Thank you to the authors and contributors of
 We kept coming back to the way a small example can carry an entire
 chapter. Change one thing about a program and suddenly there's a good
 reason to learn the next rule. In our case, sometimes that change is
-a single GiB.
+a single GiB of VRAM.
 
 [Pro Git](https://git-scm.com/book/en/v2) gave us a model for a book
 you can read in order and return to months later with a very specific

@@ -57,16 +57,18 @@ test('the first training job and both placement examples parse as job files', t 
 });
 
 test('the package and environment settings work with the training command', t => {
-  const [inputs] = bookExamples('packages-and-replicas.mdx');
-  const [command, inline, project, probe, , packaged] = bookExamples('environments.md');
+  const [exact] = bookExamples('working-with-packages.mdx');
+  const [range] = bookExamples('packages-and-replicas.mdx');
+  const [command, inline, project, probe, , packaged] = bookExamples('setting-up-an-environment.md');
   const locked = inline.replace(/^dependencies = .*$/m, project);
   const [resources] = bookExamples('resources-and-placement.mdx');
   for (const env of [inline, locked, packaged]) {
     for (const main of [command, probe]) {
-      const example = ['name = "test"', env, resources, inputs,
-        'code = {name = "projects/a", version = "0.7.1"}', main].join('\n');
-      const result = copyTemplate(t, example);
-      assert.equal(result.status, 0, result.stderr);
+      for (const inputs of [exact, range + 'code = {name = "projects/a", version = "0.7.1"}']) {
+        const example = ['name = "test"', env, resources, inputs, main].join('\n');
+        const result = copyTemplate(t, example);
+        assert.equal(result.status, 0, result.stderr);
+      }
     }
   }
 });
@@ -74,9 +76,11 @@ test('the package and environment settings work with the training command', t =>
 test('Alpha 3 job options work only on a matching CLI', t => {
   const hasWorkloads = execFileSync(cli, ['help', 'submit'], { encoding: 'utf8' }).includes('--publish');
   const [, project] = examples;
+  const [shared] = bookExamples('environments.md');
   const change = value => project.replace('>=1.3.0, <2.0.0', value);
   for (const example of [
     readFileSync(new URL('../../examples/tokenize.toml', import.meta.url), 'utf8'),
+    examples[0] + '\n' + shared,
     project.replace('runtime = "venv"', 'runtime = "venv"\nwritable = false')
       .replace('project = "code"', 'project = "code"\npython = "3.12"'),
     examples[0].replace('[requires]', 'environment = "envs/train@1.*.*"\n[requires]'),

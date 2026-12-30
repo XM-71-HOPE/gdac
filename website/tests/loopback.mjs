@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
+import { checkProfile } from './profile.mjs';
 
 const root = resolve(process.env.GDAC_TEST_ROOT || fileURLToPath(new URL('../../', import.meta.url)));
 
@@ -55,5 +56,9 @@ export function network(t, admin = 'local') {
     assert.ok(!['failed', 'cancelled'].includes(job.state), JSON.stringify(job));
     return job.state === 'succeeded' && job.attempts.at(-1).released && job;
   });
-  return { dir, home: join(dir, admin), run, gdac, json, ready, start, completed };
+  // Alpha 1 and 2 only support whole-job copies through fetch.
+  const hasExport = /^  export\s/m.test(gdac('help', 'job'));
+  checkProfile(hasExport, () => json('--version'));
+  const outputCommand = hasExport ? ['job', 'export'] : ['fetch'];
+  return { dir, home: join(dir, admin), run, gdac, json, ready, start, completed, outputCommand };
 }

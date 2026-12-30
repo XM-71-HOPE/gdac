@@ -5,7 +5,7 @@ import { test } from 'node:test';
 import { network } from './loopback.mjs';
 
 test('an 8 GiB job interrupts a 12 GiB counter and the next attempt reads its step', async t => {
-  const { dir, gdac, json, start, ready, completed } = network(t);
+  const { dir, gdac, json, start, ready, completed, outputCommand } = network(t);
   gdac('init', '--virtual', '16GiB', '--port', process.env.GDAC_TEST_PORT || '33870');
   await start();
   const counter = new URL('../../examples/counter.toml', import.meta.url);
@@ -25,7 +25,7 @@ test('an 8 GiB job interrupts a 12 GiB counter and the next attempt reads its st
   assert.equal(attempts[1].main.kind, 'resume');
   assert.equal(attempts[1].finalize.phase, 'exited');
   const result = join(dir, 'proof');
-  gdac('fetch', id, result);
+  gdac(...outputCommand, id, result);
   const read = file => readFileSync(join(result, file), 'utf8');
   assert.equal(read('reason'), 'preempt\n');
   assert.equal(read('history'), 'complete\n');

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { network } from './loopback.mjs';
@@ -7,8 +7,8 @@ import { network } from './loopback.mjs';
 const port = Number(process.env.GDAC_NETWORK_PORT || 32870);
 
 // Start real daemons only when explicitly requested. Both listen on loopback.
-test('one voter, one worker, three check outcomes and one submission', async t => {
-  const { dir, run, json, start, completed } = network(t, 'desk');
+test('check and run a job on a worker, then transfer a linked dataset once', async t => {
+  const { dir, home, run, gdac, json, ready, start, completed, outputCommand } = network(t, 'desk');
   const invite = join(dir, 'lab.invite');
   const file = join(dir, 'hello.toml');
   const job = readFileSync(new URL('../../examples/hello.toml', import.meta.url), 'utf8');
@@ -44,6 +44,37 @@ test('one voter, one worker, three check outcomes and one submission', async t =
   assert.equal(json('jobs', '-a').length, 1);
   assert.equal(json('job', id).node, 'lab');
   const result = join(dir, 'result');
-  json('fetch', id, result);
+  assert.deepEqual(json(...outputCommand, id, result), { job_id: id, directory: result });
   assert.equal(readFileSync(join(result, 'greeting.txt'), 'utf8'), 'Hello from lab\n');
+
+  // Changing client access leaves lab's service role intact.
+  gdac('network', 'access', 'lab', 'viewer');
+  assert.equal(JSON.parse(run('lab', ['--json', 'job', id]).stdout).state, 'succeeded');
+  run('lab', ['logs', id], 1);
+  gdac('network', 'access', 'lab', 'operator');
+  assert.equal(run('lab', ['logs', id]).stdout, 'Hello from lab\n');
+  gdac('network', 'access', 'lab', 'none');
+  run('lab', ['jobs'], 1);
+
+  // Working with Packages uses a link on the voter and a copy on the worker.
+  const dataset = join(home, 'nodes/desk/inbox/dataset');
+  const ref = 'datasets/project-a@1.3.0';
+  mkdirSync(dataset, { recursive: true });
+  writeFileSync(join(dataset, 'validation.txt'), 'sample-17\n');
+  gdac('package', 'link', dataset, ref);
+  const request = () => json('package', 'transfer', ref, '--to', 'lab');
+  const transfer = request();
+  assert.equal(transfer.source, 'desk');
+  assert.equal(transfer.target, 'lab');
+  await ready('the linked dataset to reach lab', () => {
+    const current = json('package', 'list').transfers[transfer.id];
+    assert.ok(!current.error, current.error);
+    return current.done;
+  });
+  const { replicas } = json('package', 'inspect', ref).versions[ref];
+  assert.equal(replicas.desk.origin, 'link');
+  assert.equal(replicas.lab.origin, 'manual');
+  const again = request();
+  assert.equal(again.done, true);
+  assert.ok(!again.error && !again.id);
 });

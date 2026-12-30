@@ -1,183 +1,53 @@
 ---
 title: Environments and Outputs
-description: Choose a runtime, share an environment definition and decide where to put files that need to survive a pause.
+description: Follow an environment from preparation through a pause, a second attempt and cleanup. See what six jobs can share.
 ---
 
-Suppose two jobs use the same Python environment. Halfway through
-the first one, a script installs another library. Will the second
-job see it? What if you pause the first job and resume it tomorrow?
+You have six seeds to try with the same training program. You can
+submit six jobs using one [environment package](/gdac/book/setting-up-an-environment/#share-a-definition-across-jobs).
+If the first run installs a newer library halfway through, the
+remaining five should still be comparable. If you pause that first
+run, you'd like the newer library to be there when you resume it.
 
-With the default writable `venv`, **the second job won't see the change.
-The resumed job will.**
+A writable `venv` gives both of those behaviors. The important
+distinction is between the recipe for building an environment and
+the copy a job actually uses.
 
-The jobs share a *definition*, the instructions for building the
-environment. Each gets a private *instance* on the machine where it
-runs. Resuming a job gives it a new attempt in its original instance.
+## A definition, an instance and a session
 
-## Which Python runs the script?
+The **definition** can live in a job file or in a versioned package.
+It says which runtime to use, where to find dependencies and which
+settings to apply. Six jobs can refer to exactly the same definition.
 
-Here is the command from a job that takes two
-[packages](/gdac/book/packages-and-replicas/) as inputs.
+The **runtime** prepares an **instance** on a candidate node.
+For a writable Python environment, that includes the installed files
+of the job's own venv. A node can reuse cached downloads to build
+several instances. Changing one of those private installations won't
+update the others.
 
-```toml
-[commands]
-start = "python inputs/code/train.py --data inputs/books"
-```
+For each attempt the runtime opens a **session**. This is where the
+commands see the job's input directories, its outputs, a fresh scratch
+directory and the assigned GPUs. The interrupt command needs to reach
+the same trainer that ran `start`. A later `resume` gets a new session
+with the original instance.
 
-GDAC runs each command string through `/bin/sh -c` with `/job` as
-its working directory. The shell looks up `python` on `PATH`.
-The **runtime** determines which programs it finds there.
-
-| Runtime | Where the programs come from | What the node needs |
+| In the first job | After a successful pause and resume | In the other five jobs |
 | --- | --- | --- |
-| `native` (default) | The node's system directories, including `/usr/bin`. | Bubblewrap and the programs your commands use. |
-| `venv` | A private Python environment first, then system tools. | Bubblewrap, `uv` and `/usr/bin/python3`. |
-| `docker` | The selected container image. | A working Docker CLI and engine, with GPU support for physical cards. |
+| A library installed into the writable venv | Still installed | Only present if installed separately |
+| A checkpoint at `outputs/latest.pt` | Available to the new attempt | Each job has its own `outputs/` |
+| A stop signal at `tmp/stop` | Gone from the new session | Private to that attempt |
+| A change to a variable made by `export` in `start` | Set it again in `resume` | Local to the shell that changed it |
 
-Docker support is experimental. See [the container requirements](#what-about-containers)
-before choosing an image.
-
-For a program that needs graphics, check the actual backend in a small
-job first. An allocation alone doesn't establish that your program can
-create a graphics context. A native or venv session doesn't inherit
-your desktop display, its sockets or the environment of your terminal.
-Use a node label to select a setup you have tested. Check one real frame
-before starting a full data collection run.
-
-A native job can fail with `python: not found` even if the command
-works in your terminal. Your interactive shell might have activated
-a virtual environment in your home directory. The job starts with
-its own path and home directory. If the node provides `python3`
-and that's all you need, call `python3` directly.
-
-For a script that uses Bash, write `bash inputs/code/train.sh` and
-make sure Bash is available. With `venv`, a call to `python` inside
-that script still finds the private interpreter unless the script
-changes the path.
-
-## Give one job a Python environment
-
-If training needs a particular version of NumPy, you can add these
-tables to the [job file](/gdac/reference/job-file/).
-
-```toml
-[environment]
-runtime = "venv"
-
-[environment.config]
-manager = "uv"
-dependencies = ["numpy==2.2.6"]
-```
-
-The node creates the venv with its system Python and uses `uv` to
-install the dependencies. It can reuse downloaded files from a
-cache on that node. Your command can stay exactly as it was.
-
-If the code package already contains a locked uv project, there's
-no need to keep a second list of dependencies. In the same
-`[environment.config]` table, replace the `dependencies` line with
-
-```toml
-project = "code"
-```
-
-Here `code` is the alias under `[requires.package]`. GDAC runs
-`uv sync --locked` against that project. An out-of-date lockfile
-can fail preparation. Update it in your project and publish the
-corrected input. You can also omit both `project` and `dependencies`
-to start with an empty venv.
-
-To check which interpreter you got, you can temporarily replace
-the start command of a test job with this one.
-
-```toml
-[commands]
-start = "python -c 'import sys; print(sys.prefix != sys.base_prefix)'"
-```
-
-With the private venv, `gdac logs JOB_ID` should print `True`.
-Use the ID from the receipt. A short job can close before you
-get back to the prompt.
-
-An install in your `start` command happens at a different time.
-By then you've been assigned resources, and an installation error that
-causes the command to exit unsuccessfully counts as a failed run.
-If the install succeeds, its changes to the venv stay with the job.
-To make a dependency available to every new job, declare it in
-the definition.
-
-## Share a definition across jobs
-
-Suppose training and evaluation need the same libraries. Put a
-file called `gdac.toml` at the root of a new directory. Here's a
-definition for Linux on x86-64.
-
-```toml
-name = "envs/train"
-version = "1.0.0"
-type = "environment"
-runtime = "venv"
-
-[config]
-manager = "uv"
-dependencies = ["numpy==2.2.6"]
-
-[requires.node]
-os = "linux"
-arch = "x86_64"
-```
-
-Notice that the settings now go in `[config]`. This file describes
-the environment itself. When the node prepares it, GDAC
-checks the requested operating system and architecture. An optional
-`gpu_vendor` in `[requires.node]` restricts the cards that can run
-the job.
-
-If the directory is `train-env` inside the default local node's
-inbox, you can import it like any other package.
-
-```sh
-gdac package import "$GDAC_ROOT/nodes/local/inbox/train-env" envs/train@1.0.0
-```
-
-The name and version in `gdac.toml` must match the published package.
-Replace the inline environment tables in each job with **one line
-at the top**, before the first TOML table.
-
-```toml
-environment = "envs/train@1.0.0"
-```
-
-Use an exact version when the runs need the same environment. Alpha 3
-also allows [input constraints](/gdac/reference/job-file/#prereleases-and-patterns-alpha-3)
-such as `envs/train@1.*.*`. The package travels under the reserved alias
-`gdac-environment`. A transfer carries the definition and any files
-you put in it. The destination still needs the tools and access
-to the dependencies to prepare its own instance.
-
-You can also put a locked uv project in the environment package.
-With `runtime = "venv"`, a root `uv.lock` and neither a project
-alias nor a list of dependencies, GDAC uses the environment package
-itself as the project.
-
-### What about containers?
-
-For a Docker job, use `runtime = "docker"` under `[environment]`
-and set `image` under `[environment.config]`. The node looks for
-the image locally and can pull it during preparation. The image
-needs `/bin/sh`, `sleep` and `ln` in addition to your programs.
-GDAC starts the container and runs your command inside it.
-
-The container's writable layer stays with the job. Resuming it
-requires the same GPU bindings and input paths. Test that cycle
-with your own image before relying on it. The pilot's adapter
-tests used a simulated Docker CLI.
+A session can span several commands. Each command still starts a
+separate shell. To pass a value to a later command, arrange for
+that command to read it from a file with the appropriate lifetime.
 
 ## When does GDAC prepare an instance?
 
-Imagine both `desk` and `server` have the books and the environment
-package. You see downloads on both machines, even though you only
-submitted one job. Here's how to tell whether anything is wrong.
+Both `desk` and `server` have the dataset and the environment package.
+When the queue is quiet, you may see downloads on both machines for a
+single submission. The scheduler can defer the choice of machine until
+a copy is ready to use.
 
 | Stage | What GDAC can do |
 | --- | --- |
@@ -203,8 +73,9 @@ its saved outputs before submitting a replacement.
 
 ## Six runs of the same program
 
-Suppose you submit six training jobs to an Alpha 3 node, one per seed.
-Each needs the whole card. Should the node start six installs?
+Return to the six training jobs. On an Alpha 3 node with one GPU,
+each needs the entire card. Preparing them all now would leave five
+environments taking up space while the first run trains.
 
 The node first asks which jobs it could dispatch if their environments
 were ready. With one free GPU and equal priorities, that's the first
@@ -222,18 +93,36 @@ inputs. It reserves no capacity. Two eligible machines can still prepare
 the same job. Lowering a limit leaves existing work in place. Once ready,
 the job competes in the [usual placement order](/gdac/book/resources-and-placement/#placement-order).
 
-If all six runs can use a read-only venv, put `writable = false` in
-`[environment]`. GDAC can then share immutable contents on that node.
+### Sharing a read-only venv
+
+For a first comparison, keep the default private venv and make
+sure you can finish and resume a run without installing packages in
+the start command. Then, on **Alpha 3**, you can ask for a read-only
+venv. If you used the packaged environment from [Setting Up an
+Environment](/gdac/book/setting-up-an-environment/#share-a-definition-across-jobs),
+replace the top-level `environment = "envs/train@1.0.0"` line with
+a table. Put it after any top-level settings such as `name`.
+
+```toml
+[environment]
+package = "envs/train@1.0.0"
+writable = false
+```
+
+The runtime can now reuse the same installed files for several jobs
+on this node. The jobs can still save checkpoints, write logs and
+create temporary files. Only the venv has become read-only.
+
 Matching the environment name alone isn't enough. The runtime checks
 the interpreter, uv, the environment definition and input digests.
 Even a change to the dataset can prevent reuse. Jobs still have
 separate directories and can run concurrently. Leave the default
 writable venv in place if `start` installs anything into it.
 
-To select Python 3.12, set `python = "3.12"` in `[environment.config]`
-for an inline venv or in `[config]` in the environment package. The
-node must provide `/usr/bin/python3.12`. GDAC won't fetch an interpreter
-to satisfy that setting.
+Keeping the six jobs separate pays off if another GPU becomes
+available. With one submission per seed, a second node can pick up
+one of the remaining runs. A loop over six seeds inside a single
+command would keep its original allocation for the entire loop.
 
 ## What survives a pause?
 
@@ -248,7 +137,7 @@ Choose the directory by how long the file needs to live.
 | --- | --- | --- |
 | `inputs/ALIAS/` | Every attempt reads the selected package. | Code, training data, initial weights. |
 | `tmp/` | Commands in the same attempt share it. The next attempt gets a fresh directory. | Stop requests, progress, scratch files. |
-| `outputs/` | All attempts of this job share it. You can fetch it after closure and release. | Checkpoints, metrics, final weights. |
+| `outputs/` | All attempts of this job share it. You can export it after closure and release. | Checkpoints, metrics, final weights. |
 
 The shell also has `GDAC_INPUTS`, `GDAC_TMP` and `GDAC_OUTPUTS`
 for use after a change of directory. Each command gets its own
@@ -270,18 +159,24 @@ to finish and for confirmation that the attempt has released its resources.
 If your interrupt command saves a checkpoint, write it to `outputs/`.
 It will be there when the trainer resumes.
 
-GDAC creates the output directory on the execution node. After the
-job closes and releases its resources, use the full ID and a new
-local directory to retrieve the files.
+GDAC creates `outputs/` on the execution node. After the job closes
+and releases its resources, you can copy the files to a new local
+directory.
 
 ```sh
-gdac fetch JOB_ID ./run-1
+gdac job export JOB_ID ./run-1
 ```
+
+If you only want the files in `outputs/metrics/`, add `--path metrics`.
+That way you can compare runs without copying the checkpoints too.
+Alpha 1 and 2 support only the full copy, with `gdac fetch JOB_ID ./run-1`.
 
 A failed or cancelled run can still have useful files. Keep the
 node available until you've copied what you need. Submitting the
 same specification again creates a new job with a separate output
 directory.
+
+## Reclaiming disk space
 
 You can preview unused environment instances with `gdac node gc desk`.
 For example, if the job started on `server`, the unused instance on
@@ -296,3 +191,7 @@ has definitively been replaced can be reclaimed sooner once outstanding
 operations and permissions are settled. A shared base stays until its
 last reference is gone. Use `gdac node gc desk --pin INSTANCE_ID` to
 protect an instance. See [cleanup settings](/gdac/reference/commands/#set-preparation-and-cleanup-limits).
+
+When several runs need to read a result, you can turn that result
+into a package. [From Preprocessing to Training](/gdac/book/from-preprocessing-to-training/)
+uses this to share the most expensive part of preparing a dataset.

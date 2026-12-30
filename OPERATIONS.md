@@ -142,7 +142,7 @@ without a daemon. Builds without VCS metadata report `devel`. Diagnostics
 go to stderr. Request help explicitly for text usage. Use `--json` with
 reports, job actions, node policy changes, membership listing, access
 changes, removal, storage operations and template lists.
-`gdac --json fetch JOB NEW_DIR` returns `job_id` and `directory` after copying.
+`gdac --json job export JOB NEW_DIR` returns `job_id` and `directory` after copying.
 `logs` streams the original bytes. It rejects `--json`, as do interactive
 editing, the TUI, template operations other than listing, local setup,
 invitations, enrollment, recovery and offline revocation.
@@ -1566,7 +1566,7 @@ does not copy outputs to another node.
 
 Write a short UTF-8 message (up to 256 bytes) to `$GDAC_PROGRESS` from a
 running job. The terminal displays it as an observation. Even a message
-of 100% does not close the job. Use `fetch` after closure and release.
+of 100% does not close the job. Use `gdac job export` after closure and release.
 GDAC verifies the output tree before publishing it under a new local name.
 The parent directory must exist. Symlinks and special files are rejected.
 

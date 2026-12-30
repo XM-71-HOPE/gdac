@@ -5,19 +5,21 @@ tableOfContents:
   maxHeadingLevel: 2
 ---
 
-A training job, A, uses 12 GiB on a 16 GiB card. You submit B to
-generate a few images. B needs 8 GiB, so the two jobs can't run
-together. A saves a checkpoint and stops. B starts.
+A minute of image generation can cost you an afternoon of training,
+even when the trainer saves a perfect checkpoint.
 
-There's now room for another 8 GiB on the card. It seems like a good
-time to start an inference server.
+Consider a shared 16 GiB GPU. Your training run, A, needs 12 GiB.
+You give a short image generation job, B, permission and enough
+priority to interrupt it. B needs 8 GiB. Once A has saved its
+checkpoint and stopped, B starts. The card now has 8 GiB free.
 
-Suppose you do. A minute later B finishes. You have 8 GiB free and a
-training job that needs 12. You could put A at the very front of the
-queue and it would still be there tomorrow morning.
+That looks like a good time to start an 8 GiB inference server.
+A minute later the images are ready. The server is still running,
+leaving 8 GiB free. Training needs 12. Putting A first in the queue
+won't help as long as the server stays up.
 
-**If you want A to resume when B finishes, you have to make that
-decision while B is still running.**
+GDAC accounts for A's return **when it decides whether to start
+the server**.
 
 ## How much can the server use?
 
@@ -40,11 +42,10 @@ ends. What survives is A's **allocation**, its claim on host memory
 and on specific GPUs on this node. When A resumes, a new attempt
 uses that same allocation.
 
-A keeps a claim for the full 12 GiB. B gets a claim for the full
-8 GiB. How much memory do those two allocations commit between them?
-Since A and B take turns, we need the larger of their two requests,
-12 GiB. If B had needed 14 GiB, the answer would have been 14 GiB,
-leaving the server just 2 GiB.
+The two allocations record the full amounts, 12 GiB and 8 GiB.
+The jobs take turns, so the scheduler needs room for the larger
+request. Their **peak commitment** is 12 GiB. If B had needed
+14 GiB, the peak would be 14 GiB, leaving the server just 2 GiB.
 
 This is also why a manual pause behaves differently. If you pause A
 yourself, GDAC gives up its allocation once the pause and release
@@ -73,27 +74,16 @@ of GPU time doesn't by itself let A skip B. GDAC can let A return
 early if it can still honor the other claims. It can also consider
 a fresh preemption if the jobs' policies and priorities allow one.
 
-### The wait graph
+A chain of arrows also counts as a wait. A waits for C through B.
+If C had lower priority than A, the fact that it outranked B alone
+wouldn't give it permission to delay A. GDAC rejects a chain that
+loops back to its starting point, since nobody in that loop could
+go first.
 
-For each node, put one vertex in a graph *G* for each allocation.
-Keep a multi-GPU job in one piece. It needs all its cards together.
-Draw the direct waits as edges. A cycle would leave every job on
-the cycle waiting for another member, so GDAC rejects cycles.
-
-Write *u* ≺ *v* if you can follow one or more arrows from *u* to *v*.
-In the drawing, A ≺ C even though there's no arrow directly from A
-to C. This relation includes all the indirect waits. It's a **strict
-partial order**. A job never waits for itself, waits carry through a
-chain, and two jobs can be unrelated.
-
-A vertex with no outgoing arrows is called a **sink**. It has nobody
-left to wait for in this graph. There can still be other reasons it
-can't start, such as a pending check on its previous attempt.
-
-These arrows describe the order in which allocations can return on
-this node. A dependency you wrote into a job, such as a requirement
-that another job succeed, has its own lifetime. Preemption never
-turns that dependency into a wait for GPU memory.
+The arrows describe who can return to the card. A
+[dependency](/gdac/book/dependencies/) written in a job file, such
+as a requirement that another job succeed, has its own lifetime.
+Finishing a handoff can't satisfy a success requirement.
 
 ## The busiest moment may still be ahead
 
@@ -118,74 +108,31 @@ The busiest moment comes just after D finishes. Even a 1 GiB server
 would need permission to delay somebody. Looking at D alone misses
 this. Following a single chain of arrows misses it too.
 
-### Finding the groups that can run together
-
-Two jobs can be in the same group only if neither can reach the
-other by following arrows. We call such a pair *incomparable*.
-A set of pairwise incomparable vertices is an **antichain**.
-Here {B, C} is an antichain. So are {A} and {D}. The pair {A, D}
-fails the test because A reaches D through B and through C.
-
-For one resource *r*, let *w*<sub>r</sub>(*v*) be the amount charged
-to allocation *v*. Write 𝒜(*G*) for the collection of all antichains.
-The **peak commitment** is the weight of the heaviest one.
-
-<math display="block" aria-label="R sub r of G equals the maximum over antichains S of the sum of the weights in S."><msub><mi>R</mi><mi>r</mi></msub><mo stretchy="false">(</mo><mi>G</mi><mo stretchy="false">)</mo><mo>=</mo><munder><mo>max</mo><mrow><mi>S</mi><mo>∈</mo><mi>𝒜</mi><mo stretchy="false">(</mo><mi>G</mi><mo stretchy="false">)</mo></mrow></munder><munder><mo>∑</mo><mrow><mi>v</mi><mo>∈</mo><mi>S</mi></mrow></munder><msub><mi>w</mi><mi>r</mi></msub><mo stretchy="false">(</mo><mi>v</mi><mo stretchy="false">)</mo></math>
-
-This is the **maximum-weight antichain** problem. With no allocations,
-the empty set gives a peak of zero. A single heavy job can outweigh
-many small ones. For instance, give D a host memory request of 32 GiB,
-A a request of 24 GiB and B and C just 8 GiB each. The peak for host
-memory occurs when D runs. The peak for GPU memory still occurs when
-B and C run together.
-
-Alpha 3 also applies this calculation to CPU-only slots.
-Give each CPU-only allocation weight 1 and each GPU allocation weight
-0. With one slot, two CPU-only jobs can take turns but can't run
-together. Interrupting a GPU job might free host RAM. Its weight in
-this particular calculation is already zero.
-
-### Why this accounts for every order of return
-
-Hold the weights, device assignments and wait order fixed. Imagine
-letting jobs finish in any order the graph permits, without admitting
-new work. Each step removes one sink.
-
-First, all the jobs available at any one step form an antichain.
-If one could still reach another, the first would still be waiting.
-So no step can cost more than the heaviest antichain.
-
-For the other direction, pick *any* antichain *S*. Can we arrange for
-exactly those jobs to be available together?
-
-1. Keep the jobs in *S* and every job that can reach one of them.
-   In the four-job example, choosing {B, C} also keeps A.
-2. Let the other jobs finish, one sink at a time. In the example,
-   that means finishing D. This step always works. An outside job
-   with a path into the kept set would itself have been kept. As
-   long as any outside jobs remain, following arrows among them
-   must end at an outside sink.
-3. Every kept job outside *S* still waits for a member of *S*.
-   No member of *S* can wait for a kept job, since that would give
-   it a path back to itself or to another member of *S*.
-
-The remaining sinks are exactly *S*. That proves the formula in
-both directions. It's the exact worst case allowed by the order.
-Real jobs may finish sooner, and the next scheduling decision can
-change the order. Each proposed change gets its own calculation.
+For a small plan you can find the peak by hand. Pick a group of
+jobs that could be active together. If an arrow, or a chain of
+arrows, leads from one member to another, they have to take turns
+and can't both belong to the group. Add up the requests in each
+possible group and take the largest sum.
 
 ## Will the whole job fit?
 
-For each resource *r*, the peak must fit its available budget
-*M*<sub>r</sub>. Check host RAM once, then check the memory of each GPU
-separately. Two cards with room for 6 GiB each still can't accept a
-request for 12 GiB on one card.
+Work out that largest sum separately for host RAM and for the
+VRAM on each card. A job using several cards returns on the whole
+set. Count its host RAM once and charge each GPU for its own share.
 
-<math display="block" aria-label="For every resource r, the peak R sub r of G must be at most the available budget M sub r."><msub><mi>R</mi><mi>r</mi></msub><mo stretchy="false">(</mo><mi>G</mi><mo stretchy="false">)</mo><mo>≤</mo><msub><mi>M</mi><mi>r</mi></msub><mspace width="1em"/><mtext>for every </mtext><mi>r</mi></math>
+The heaviest group can differ from one resource to another. If D
+needs 32 GiB of host memory, A needs 24 GiB and B and C need just
+8 GiB each, D alone sets the RAM peak. B and C still set the GPU
+peak at 16 GiB. Both limits have to hold.
 
-Testing the peaks separately works even when they occur at different
-times. If any group exceeds a limit, the peak for that resource exceeds
-it too. If every peak fits, every group fits every limit.
+In **Alpha 3** GDAC also counts CPU-only job slots. Each CPU-only
+job occupies one slot. A GPU job occupies none. Interrupting a GPU
+trainer might free some host RAM for a CPU-only tokenizer, but it
+can't free a CPU-only slot.
+
+[Appendix A](/gdac/book/the-mathematics-of-preemption/) proves that
+the group calculation covers every possible order of return and
+shows how GDAC finds the peak without listing all the groups.
 
 So far we've assumed that memory use matches the request. The planner
 also takes measurements into account when it has them.
@@ -206,7 +153,7 @@ of outside use. The planner has a 14 GiB budget, charges the job
 9 GiB and has 5 GiB left if this is the only allocation. A program can
 still grow beyond its request after the measurement.
 
-Memory is only half the test. Every incomparable pair must also be
+Memory is only half the test. Every pair that could run together must also be
 allowed to share. A node with concurrency disabled, or a job with
 `exclusive = "node"`, rules out any other job running alongside it on
 that node. With `exclusive = "gpu"`, the conflict arises when the two
@@ -221,21 +168,19 @@ while the job is still running.
 
 ### A job leaves the middle of a chain
 
-In the chain A → B → C, suppose you manually pause B while it's
-waiting. Once B's allocation can be released, should we erase both
-arrows?
+In the chain A → B → C, you manually pause B while it's waiting.
+Once B's allocation can be released, A still has to wait for C.
+GDAC replaces the two arrows through B with A → C.
 
-That would leave A and C unrelated. Now replace the 4 GiB C in our
-first chain with an 8 GiB job. Erasing both arrows would suddenly
-commit 20 GiB for A and C on a 16 GiB card. All we did was remove
-a job.
+To see why, give C 8 GiB in place of the original 4 GiB. Erasing
+both arrows would let A and C return together, committing 20 GiB
+on a 16 GiB card. Removing a job would suddenly leave the card
+overcommitted.
 
-GDAC connects each job that waited directly for B to each job B
-waited for, then removes B. Here that leaves A → C. Every old path
-through B has a replacement, and every replacement stands for a
-path that already existed. Reachability among the surviving jobs is
-unchanged. Every antichain left was already an antichain before the
-removal, so at fixed weights the peak can only stay the same or fall.
+The same rule works with several jobs on either side of B. Each
+job waiting directly for B inherits the jobs B was waiting for.
+The scheduler can then test whether any of those waits can be
+lifted safely.
 
 ### A job can come back early
 
@@ -261,8 +206,8 @@ This is the test for a recovery that asks nobody else to yield.
 Clear all of the returning job's outgoing arrows in a trial graph,
 keep its incoming arrows and check the whole graph again. Leaving
 even one outgoing arrow would still keep the job waiting. Removing
-arrows can make more pairs incomparable, which is why GDAC has to
-recompute the peaks and check sharing.
+arrows can let more jobs run together, so GDAC recomputes the peaks
+and checks sharing again.
 
 ## Who can make a job wait longer?
 
@@ -287,19 +232,20 @@ Your scripts decide how to save and load progress. A job with only
 a long-lived server to do that. A claim protects a job's place, but
 there's no deadline by which the server has to finish.
 
-### Look for new paths
+### Check every new delay
 
-Let *W*<sub>G</sub>(*u*) be the set of jobs reachable from *u* in
-the current graph. For a proposed graph *G′*, compare the two sets.
+For each job, compare everyone it waits for before and after the
+proposed change, following the arrows as far as they go. For each
+new pair, three conditions must hold.
 
-<math display="block" aria-label="Delta of u is the set of jobs reachable from u after the change, excluding those already reachable before it."><mi>Δ</mi><mo stretchy="false">(</mo><mi>u</mi><mo stretchy="false">)</mo><mo>=</mo><msub><mi>W</mi><msup><mi>G</mi><mo>′</mo></msup></msub><mo stretchy="false">(</mo><mi>u</mi><mo stretchy="false">)</mo><mo>∖</mo><msub><mi>W</mi><mi>G</mi></msub><mo stretchy="false">(</mo><mi>u</mi><mo stretchy="false">)</mo></math>
+1. The job going ahead has permission to preempt.
+2. The job being delayed can yield. An unresolved claim, such as one
+   held while GDAC checks whether a process has stopped, cannot yield.
+3. The job going ahead has **strictly higher** current priority than
+   the job being delayed.
 
-For every *v* in Δ(*u*), *v* must be allowed to preempt, *u* must
-be able to yield, and the current priority of *v* must be **strictly
-higher** than that of *u*. An allocation held in place, for example
-while GDAC is unsure whether its process has stopped, cannot yield.
-The planner checks all new paths, including those that pass through
-other jobs.
+A running process may be the only one that needs to stop. Several
+jobs can acquire a new wait as a result.
 
 Suppose A is waiting for B. You raise A's priority to 5. B has
 priority 2. A is set to `can_preempt = false`, so B keeps running.
@@ -331,8 +277,7 @@ even have room for you already.
 The planner considers the complete set of GPUs a job needs on one
 node at a time. It tries to fit the job without adding any waits.
 Where that fails, it can try sets of allocations that would yield.
-It only needs to consider sets of mutually incomparable direct
-targets. If X already waits for Y, making Y wait for the new job
+It can skip a redundant target. If X already waits for Y, making Y wait for the new job
 also makes X wait for it. Adding a second arrow from X buys nothing.
 
 The [placement order](/gdac/book/resources-and-placement/#placement-order)
@@ -390,106 +335,20 @@ Once the handoff succeeds, you can follow the original training
 job with `gdac job ID`. Its next attempt runs your resume command
 with access to the same `outputs/` directory.
 
-## Computing the peak without listing every group
+### Reading a recovery decision
 
-At this point you can [work out the two plans by hand](#try-the-model-on-two-snapshots).
-For *n* unrelated jobs, though, all 2<sup>*n*</sup> subsets are
-antichains. How does GDAC find the heaviest one without trying
-them all?
+Start with the job that gave way. In `gdac --json plan --live`,
+the entry for its ID under `nodes.NODE.target` describes its place
+in the proposed plan. Follow `waits_for` to see who would have to
+finish first. Compare `peak` with the node's budgets to see what
+GDAC has left to offer. [Diagnose a wait](/gdac/guides/diagnose-a-wait/)
+walks through the fields.
 
-Take a single resource and write *w*(*v*) for its charge. Start
-with the sum *T* of all the charges. In the four-job example, that's
-42 GiB. Each time two jobs take turns using a GiB of memory, we
-can count that GiB once for the pair. To see how much we can subtract,
-we'll build a separate graph for a **maximum flow** calculation.
-
-### Matching the memory that jobs can reuse
-
-A flow sends units from a source to a destination through arrows
-with capacities. Whatever enters an intermediate vertex must leave
-it. Make a left copy and a right copy of each job. A unit passing
-from a left copy to a right copy pairs two charges that can use
-the same capacity at different times.
-
-| Arrow | Capacity |
-| --- | --- |
-| Source → left copy of *u* | *w*(*u*) |
-| Left copy of *u* → right copy of *v* whenever *u* ≺ *v* | min(*w*(*u*), *w*(*v*)) |
-| Right copy of *v* → destination | *w*(*v*) |
-
-Each copy has its own limit. A job in the middle of a chain can
-reuse memory from one job and pass it on to another. The two copies
-let us count both savings. The capacities are byte counts, so even
-a very large allocation needs just two vertices.
-
-Why use **every reachable pair** in the middle row? Take the chain
-A → B → C with requests of 12, 1 and 12 GiB. Only one job can run at
-a time. We know the peak must be 12 GiB.
-
-![Flow from the source through left A or B to right B or C, then to the end. Left A connects to both right B and right C.](../../../assets/preemption/wait-flow.svg)
-
-The drawing leaves out the two copies that can't carry any flow.
-Left C has no way out, and right A has no way in.
-
-Cover up the diagonal arrow from left A to right C. Each of the
-two remaining paths goes through a copy of B, which has a limit
-of 1 GiB. We could match at most 2 GiB, giving a supposed peak
-of 25 − 2 = 23 GiB.
-
-Put the diagonal back. Match 1 GiB from A to B, 1 GiB from B to C
-and another 11 GiB from A to C. The small job in the middle no
-longer limits how much the other two can reuse. That gives
-25 − 13 = 12 GiB, as expected.
-
-Let *F* be the largest flow the network can carry. GDAC uses Dinic's
-algorithm to find it. The peak for our resource is
-
-<math display="block" aria-label="The peak equals the total weight minus the maximum flow."><mi>R</mi><mo stretchy="false">(</mo><mi>G</mi><mo stretchy="false">)</mo><mo>=</mo><mi>T</mi><mo>−</mo><mi>F</mi></math>
-
-In the four-job example, match 8 GiB from A to B and 4 GiB from A
-to C. Then match 8 GiB from B to D and 6 GiB from C to D. That saves
-26 GiB. We already know B and C together require 16 GiB, so we
-can't improve on 42 − 26 = 16 GiB.
-
-### Why the two formulas agree
-
-A **cut** partitions the flow network into a source side and a
-destination side. Its cost is the capacity of the arrows crossing
-from the source side to the destination side. Every flow is bounded
-by every cut. The maximum flow equals the cheapest cut. One way to
-see the equality is to follow paths that still have room, including
-backward steps that undo flow. When the destination is unreachable,
-the reachable vertices form the source side of a cut. Every arrow
-leaving that side is full and no flow comes back across the cut.
-
-For the proof, give each middle arrow capacity *T* + 1. This
-changes no feasible flow, since the two endpoint limits already
-bound what can pass between them. A cheapest cut will never cross
-a middle arrow. Cutting all arrows out of the source costs only *T*.
-
-Now we can translate in both directions.
-
-**From a cut to an antichain.** Take a cheapest cut. Collect the
-jobs whose left copy is on the source side and whose right copy
-is on the destination side. They form an antichain. A path between
-any two would have put a middle arrow across the cut. Every job
-outside this set pays at least its weight into the cut, either at
-the source or at the destination. The set weighs at most *R*(*G*),
-so the cut costs at least *T* − *R*(*G*).
-
-**From an antichain to a cut.** Choose a heaviest antichain *S*.
-Let *D* be all jobs reachable by one or more arrows from members
-of *S*. The sets are disjoint. On the source side, put the source,
-the left copies of *S* and *D*, and the right copies of *D*.
-Put everything else on the destination side. No middle arrow
-crosses because every job reachable from *S* or *D* belongs to *D*.
-Jobs in *S* cost nothing, jobs in *D* pay at the destination,
-and all other jobs pay at the source. This cut costs exactly
-*T* − *R*(*G*).
-
-Together the two bounds give *F* = *T* − *R*(*G*). That is why
-subtracting the maximum flow gives exactly the memory needed for
-the heaviest possible group.
+A recovery claim protects capacity. The job ahead can run for an
+arbitrary length of time, and an authorized higher-priority request
+can add another wait. If a particular experiment must run to
+completion once it starts, set `preemptible = false` before the
+handoff.
 
 ## Try the model on two snapshots
 
@@ -515,8 +374,6 @@ Look at `examples/recovery.json` if you want to see the allocations. In an
 offline snapshot, `can_yield` and `can_preempt` record permissions the
 planner receives explicitly. An omitted permission is false.
 
-Before running the command, pick the jobs you expect to see together.
-
 ```sh
 gdac plan examples/recovery.json
 ```
@@ -532,31 +389,26 @@ These two lines describe one plan. Inference takes the spare 4 GiB, so
 training can resume alongside it with 12 GiB. Render would need the whole
 GPU, including the 4 GiB assigned to higher-priority inference. It waits.
 
-Why might the reason for render mention **32 GiB**? The planner tried to
+The reason for render can mention **32 GiB**. The planner tried to
 add a 16 GiB render to a plan that already accounted for 16 GiB. Render's
 own request is still 16 GiB.
 
 #### Change one number
 
-Give inference 5 GiB instead. Will its high priority let it delay training?
+Keep the priorities fixed and give inference 5 GiB instead.
 
 ```sh
 sed 's/"vram": "4 GiB"/"vram": "5 GiB"/' examples/recovery.json | gdac plan -
 ```
-
-<details>
-<summary>Check your prediction for 5 GiB</summary>
 
 Only training resumes. Together the two jobs would need 17 GiB. Inference
 has priority 10, but it cannot initiate preemption. This node also has
 strict queueing enabled, so render cannot skip the waiting inference job
 on the same GPU.
 
-Just before recovery, a memory monitor might show 16 GiB free. GDAC must
-also ask **how much can I give to another job while still letting training
-return?** Here the answer is 4 GiB.
-
-</details>
+A memory monitor could show the same 16 GiB free in both snapshots.
+The extra 1 GiB in the second request is enough to change which jobs
+can run when training comes back.
 
 ### Who else would have to wait?
 
@@ -571,13 +423,13 @@ remains in place. A render job now arrives.
 | Render | 6 | 13 GiB | Asking to interrupt inference |
 
 Both existing jobs allow preemption. Inference and render need 17 GiB
-together. Can render go first?
+together. The render can start only by interrupting inference.
 
 ```sh
 gdac plan examples/nested.json
 ```
 
-Yes. Look for `Interrupt inference` and `Start render`. Render has higher
+Look for `Interrupt inference` and `Start render`. Render has higher
 priority than both the job it interrupts and the training job it delays
 indirectly.
 
@@ -587,14 +439,11 @@ is 14 GiB, which is why the plan reports a peak commitment of 14 GiB.
 
 #### Lower the render priority to 5
 
-Render still outranks inference. Is that enough?
+Render still outranks inference but now ties training.
 
 ```sh
 sed 's/"priority": 6/"priority": 5/' examples/nested.json | gdac plan -
 ```
-
-<details>
-<summary>Check your prediction for priority 5</summary>
 
 This time there is no interruption. Inference keeps running. Letting
 render go first would give training one more job to wait for, and render
@@ -605,4 +454,7 @@ If you see **27 GiB** in the waiting reason, add training's 14 GiB to
 render's 13 GiB. The planner has to leave room for training to return
 when inference finishes. Render cannot make training wait any longer.
 
-</details>
+The [mathematical appendix](/gdac/book/the-mathematics-of-preemption/)
+explains how these checks work for any number of allocations. The
+next chapter follows another reason the scheduler can leave a GPU
+idle, [a missing package version](/gdac/book/packages-and-replicas/).

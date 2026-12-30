@@ -63,10 +63,10 @@ test('the link-only path respects node storage and chooses prereleases explicitl
   gdac('init', '--virtual', '16GiB', '--port', process.env.GDAC_TEST_PORT || '34870');
   await start();
   const node = 'local';
-  const source = join(dir, 'books');
+  const source = join(dir, 'dataset');
   mkdirSync(source);
   const original = 'a tiny dataset';
-  writeFileSync(join(source, 'edition.txt'), original);
+  writeFileSync(join(source, 'validation.txt'), original);
   const roots = () => json('node', 'roots', 'list', '--node', node);
   assert.equal(roots().node, node);
   assert.ok(!roots().roots.some(r => r.path === source));
@@ -86,11 +86,11 @@ test('the link-only path respects node storage and chooses prereleases explicitl
   assert.equal(capped.available_bytes, 1);
   // The import must be refused. Only disposable files in this private test
   // network may be used to exercise a copying command.
-  const refused = run(node, ['--json', 'package', 'import', source, 'datasets/books@1.2.0'], 1);
+  const refused = run(node, ['--json', 'package', 'import', source, 'datasets/project-a@1.2.0'], 1);
   assert.equal(JSON.parse(refused.stderr).error.code, 'storage_limit_exceeded');
-  assert.equal(readFileSync(join(source, 'edition.txt'), 'utf8'), original);
+  assert.equal(readFileSync(join(source, 'validation.txt'), 'utf8'), original);
   for (const version of ['1.2.0', '1.3.0-alpha.2', '1.3.0-alpha.10', '1.3.0-alpha.11.extra']) {
-    gdac('package', 'link', source, 'datasets/books@' + version, '--node', node);
+    gdac('package', 'link', source, 'datasets/project-a@' + version, '--node', node);
   }
   const linked = storage();
   assert.equal(linked.used_bytes, before.used_bytes);
@@ -102,10 +102,10 @@ test('the link-only path respects node storage and chooses prereleases explicitl
     ['>=1.0.0, <2.0.0', '1.2.0'],
     ['>=1.3.0-alpha.2, <2.0.0', '1.3.0-alpha.11.extra'],
   ]) {
-    writeFileSync(job, readFileSync(sample('books'), 'utf8').replace('>=1.2.0, <2.0.0', constraint));
-    const books = json('check', job, '--details').nodes.local.inputs.books;
-    assert.equal(books.constraint, constraint);
-    assert.equal(books.version, version);
+    writeFileSync(job, readFileSync(sample('dataset'), 'utf8').replace('>=1.2.0, <2.0.0', constraint));
+    const dataset = json('check', job, '--details').nodes.local.inputs.dataset;
+    assert.equal(dataset.constraint, constraint);
+    assert.equal(dataset.version, version);
   }
   assert.deepEqual(json('jobs', '-a') ?? [], []);
   gdac('node', 'storage-limit', node, 'unlimited');

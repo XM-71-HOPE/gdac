@@ -13,6 +13,90 @@ the release criteria. This page records what has actually been tested.
 | Package transfer, cleanup and isolated environments | T07 staging, T22 and T30 automatic transfers, T61 repair and T68 retention checks tested. Two-daemon TLS transfer, job input read, deduplication and protected cleanup exercised with a small local package. |
 | Terminal client and operations guide | English CLI and TUI, interactive selection, submission and controls. A separate pseudo-terminal smoke test reached a live daemon, switched views and verified terminal restoration on exit. |
 
+## Five parts of the GDAC Book
+
+Before merging the documentation refresh, we checked the staged site in
+an isolated copy. The 35-page build, link and download checks, 26 offline
+tests, six loopback exercises and the pseudo-terminal test passed. With
+Go 1.27.5, the unchanged Go sources at `58d1089` passed `go vet ./...`,
+`go test ./...` and `go test -race ./...` in a clean local clone. These
+checks used virtual GPU budgets and did not access a live cluster.
+
+The tutorials use `gdac job export` on Alpha 3 and later. On Alpha 1
+and 2, the same exercises use `gdac fetch`. With isolated loopback
+nodes and virtual GPUs, the first job produced identical files through
+both commands on Alpha 3 and the development build. We checked the
+JSON receipts and exported the same tokens by job ID and package version.
+Both builds passed 26 offline checks and six exercises. Alpha 1 and 2
+each passed 25 checks and four exercises, skipping the Alpha 3 cases.
+The 35-page site passed link, page and download checks.
+
+Project A now uses `datasets/project-a` throughout the Book. The
+[package exercise](website/src/content/docs/book/working-with-packages.mdx)
+uses [a one-file example](examples/dataset.toml) to show which validation
+split a job read after the source changed. The site built with 35 pages
+and passed the link, page and download checks. All 26 offline checks and
+six isolated loopback exercises passed with a local development build
+and virtual GPU budgets. The transfer used a small fixture.
+
+The [Book](website/src/content/docs/index.md#the-gdac-book) now has
+16 chapters and an optional [mathematical appendix](website/src/content/docs/book/the-mathematics-of-preemption.md).
+The first job leads into package registration, manual transfer and runtime
+setup. The later chapters return to those examples for version selection,
+shared environments, publication, access and recovery.
+
+We built the site and checked its internal links, downloads, project
+paths and sitemap. A local Chromium run compared the overview with the
+sidebar, followed the chapter order and checked all 17 pages at widths
+of 375 and 1350 pixels. The appendix loaded all three diagrams and four
+MathML expressions. The [return-order check](internal/scheduler/graph_test.go)
+passed in an uncached scheduler test run. In the isolated development
+checkout, `go test ./...`, `go test -race ./...` and `go vet ./...` passed.
+
+| Clean build | Offline CLI checks | Loopback exercises |
+| --- | ---: | ---: |
+| Alpha 1 and Alpha 2, each | 25 passed, 1 skipped | 4 passed, 2 skipped |
+| Alpha 3 and the development build, each | 26 passed | 6 passed |
+
+The older releases skip the current tldr check and two Alpha 3 workload
+exercises. The [two-node test](website/tests/network.mjs) now checks
+that a Viewer can see the job, an Operator can read its log and a Worker
+with client access set to `none` can receive a copy of a linked dataset.
+A second transfer request for that replica completed without a new ID.
+
+We also ran the [chapter 2 job file](website/src/content/docs/book/from-a-command-to-a-job.md)
+on Alpha 3 with small Python stand-ins for training and checkpointing.
+After a pause and resume, `gdac logs JOB_ID` showed the resumed command,
+while the original `main.id` selected the first log. Both submissions
+retained their own learning rates in the fetched outputs. These tests
+used temporary deployments, real local shell commands and virtual GPU
+capacity. We did not train a model, test a live Docker engine or deploy
+to separate physical hosts.
+
+## Two submissions from one job file
+
+We checked [From a Command to a Job](website/src/content/docs/book/from-a-command-to-a-job.md)
+with a local development build on a private loopback node. A short
+`sleep` held the simulated GPU while we submitted the chapter's TOML,
+edited the name and learning rate in place, and submitted it again.
+Both jobs were queued together. A Python stand-in read the same test
+dataset version in both runs and wrote the learning rate to each job's
+`outputs/latest.pt`. Fetching the two outputs returned `0.0001` and
+`0.001` respectively. This exercised real shell commands with simulated
+GPU capacity. We did not train a model or test the checkpoint scripts.
+
+## README quick start
+
+We ran `make build` on `main` (`58d1089`) and `make install` on Alpha 3
+(`322c0cc`) with a temporary home directory. Both local clones produced
+the expected revision and ran `gdac plan examples/placement.json` offline.
+
+On each build, we started a private loopback node with simulated GPU
+capacity and submitted `examples/hello.toml`. The shell command ran on the
+CPU. The job succeeded, and both `gdac logs` and the fetched `greeting.txt`
+showed `Hello from local`. We stopped both daemons. This check did not
+exercise cloning from GitHub or physical GPU discovery.
+
 ## Terminal quick reference
 
 The [tldr guide](tldr/README.md) covers the overview and 15 selected

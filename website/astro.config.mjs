@@ -19,18 +19,49 @@ export default defineConfig({
         {
           label: 'The GDAC Book',
           items: [
-            'book/what-is-gdac',
-            'book/from-a-command-to-a-job',
-            'book/thinking-in-gdac',
-            'book/resources-and-placement',
-            'book/priorities-and-queues',
-            'book/preemption-and-recovery',
-            'book/job-lifecycle',
-            'book/dependencies',
-            'book/packages-and-replicas',
-            'book/from-preprocessing-to-training',
-            'book/environments',
-            'book/nodes-and-networks',
+            {
+              label: 'I. The Basics',
+              items: [
+                'book/what-is-gdac',
+                'book/from-a-command-to-a-job',
+                'book/working-with-packages',
+                'book/setting-up-an-environment',
+                'book/thinking-in-gdac',
+              ],
+            },
+            {
+              label: 'II. Managing Jobs',
+              collapsed: true,
+              items: ['book/job-lifecycle', 'book/dependencies'],
+            },
+            {
+              label: 'III. Scheduling',
+              collapsed: true,
+              items: [
+                'book/resources-and-placement',
+                'book/priorities-and-queues',
+                'book/preemption-and-recovery',
+              ],
+            },
+            {
+              label: 'IV. Data and Environments',
+              collapsed: true,
+              items: [
+                'book/packages-and-replicas',
+                'book/environments',
+                'book/from-preprocessing-to-training',
+              ],
+            },
+            {
+              label: 'V. Nodes and Networks',
+              collapsed: true,
+              items: [
+                'book/nodes-and-networks',
+                'book/trust-and-access',
+                'book/availability-and-recovery',
+              ],
+            },
+            { label: 'Appendix A. The Mathematics of Preemption', slug: 'book/the-mathematics-of-preemption' },
           ],
         },
         {

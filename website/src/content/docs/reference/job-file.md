@@ -136,8 +136,8 @@ for when these points matter.
 
 Under `[requires.package]`, each key is an alias for an input directory. The
 value supplies **both** `name` and `version`. For instance,
-`books = { name = "datasets/books", version = "1.3.0" }` puts
-that version under `inputs/books`.
+`dataset = { name = "datasets/project-a", version = "1.3.0" }` puts
+that version under `inputs/dataset`.
 
 - An alias has 1–96 ASCII letters, digits, dots, underscores or
   hyphens and must begin with a letter or digit. Quote an alias
@@ -152,7 +152,7 @@ that version under `inputs/books`.
 
 Each node prefers its highest available matching local version.
 Once the job starts, later attempts use the same input manifests.
-See [Packages and Replicas](/gdac/book/packages-and-replicas/).
+See [Package Versions and Replicas](/gdac/book/packages-and-replicas/).
 
 ### Prereleases and patterns (Alpha 3)
 
@@ -206,7 +206,7 @@ For `venv`, `project = "code"` selects the declared input alias
 `code` for `uv sync --locked`. Alternatively, `dependencies = ["numpy==2.2.6"]`
 installs those packages. Each entry must be nonblank and may not
 start with `-`. Runtime preparation can download dependencies or
-images even when `auto_transfer` is off. See [Environments](/gdac/book/environments/).
+images even when `auto_transfer` is off. See [Setting Up an Environment](/gdac/book/setting-up-an-environment/).
 
 **Alpha 3** adds two independent venv settings. Set `python = "3.12"`
 under `[environment.config]` for an inline venv, or under `[config]` in
@@ -255,7 +255,9 @@ to check which command is still running.
 | `CUDA_VISIBLE_DEVICES` | Comma-separated IDs of the selected devices. |
 
 Use `outputs/` for checkpoints. A top-level `output` field is invalid.
-Use `gdac fetch JOB NEW_DIR` to copy outputs out after closure and release.
+Once the job has closed and released its resources, use
+[`gdac job export JOB NEW_DIR`](/gdac/reference/commands/#reuse-a-jobs-outputs)
+to copy its outputs to your machine. On Alpha 1 or 2, use `gdac fetch JOB NEW_DIR`.
 
 ## Example with a locked Python project
 
@@ -264,7 +266,7 @@ two scripts below. The trainer accepts a dataset path and writes
 checkpoints under `outputs/`. The interrupt script waits for a safe stop.
 
 ```toml
-name = "books"
+name = "train"
 description = "Measure throughput on two cards of the same model."
 priority = 5
 can_preempt = false
@@ -284,7 +286,7 @@ labels = ["quiet"]
 
 [requires.package]
 code = { name = "projects/train", version = "0.7.1" }
-books = { name = "datasets/books", version = ">=1.3.0, <2.0.0" }
+dataset = { name = "datasets/project-a", version = ">=1.3.0, <2.0.0" }
 
 [environment]
 runtime = "venv"
@@ -293,9 +295,9 @@ runtime = "venv"
 project = "code"
 
 [commands]
-start = "python inputs/code/train.py --data inputs/books"
+start = "python inputs/code/train.py --data inputs/dataset"
 interrupt = "python inputs/code/checkpoint.py"
-resume = "python inputs/code/train.py --data inputs/books --resume"
+resume = "python inputs/code/train.py --data inputs/dataset --resume"
 ```
 
 ## CLI overrides
@@ -312,7 +314,7 @@ files and local templates. They affect just that invocation.
 | `--auto-transfer` | Enable automatic package transfers. A check only looks up possible sources. |
 | `--exclusive`, `--exclusive-node` | Override `exclusive` with `"gpu"` or `"node"`. Choose at most one. |
 
-For example, `gdac check @books --name books-2 --exclusive-node`
-checks the `books` template as `books-2` with a request for exclusive
+For example, `gdac check @train --name train-2 --exclusive-node`
+checks the `train` template as `train-2` with a request for exclusive
 use of a node. The check makes no reservation.
 See the [command reference](/gdac/reference/commands/) for related actions.

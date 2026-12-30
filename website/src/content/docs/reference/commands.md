@@ -41,12 +41,12 @@ outputs, node storage and environment settings.
 | `gdac jobs` | The open queue. Add `-a` for history or `--state failed --since 24h` for recent failures. |
 | `gdac job JOB` | The observed state, attempts and any reason for waiting. |
 | `gdac logs JOB` | Output from the latest main command by default. |
-| `gdac fetch JOB NEW_DIR` | A copy of the job's outputs in a new directory. |
+| `gdac fetch JOB NEW_DIR` | Copy all outputs. On Alpha 3 and later, this is a compatibility alias for [`gdac job export`](#reuse-a-jobs-outputs). |
 
 Use the full job ID, a unique ID prefix or an open job's name. To disambiguate,
 use `@train` for a name or `'#8e66'` for an ID prefix. Keep the quotes so the
 shell passes the `#`. Use the ID after the job closes. Reading logs and
-fetching outputs require Operator or Admin access.
+exporting outputs require Operator or Admin access.
 
 ## Plan and submit
 
@@ -144,7 +144,7 @@ for recovery and revocation.
 
 ## Manage packages
 
-`REF` stands for a version such as `datasets/books@1.3.0`. For local
+`REF` stands for a version such as `datasets/project-a@1.3.0`. For local
 file operations, use an absolute `PATH` on the target node. In Alpha 3,
 [query the effective roots](#where-can-i-register-a-dataset) first. In Alpha 1
 and Alpha 2, use the node's `inbox` or an approved link root. Workers can
@@ -264,11 +264,11 @@ approved. An error leaves that question open.
 | `gdac node roots list --node NODE` | Query the target's current package roots. |
 
 To change access, work on the target host in a shell. Run
-`gdac node roots add /data/books` to approve an existing directory.
+`gdac node roots add /data/project-a` to approve an existing directory.
 You can then [register the dataset](#manage-packages). Adding the root
 alone leaves the catalog unchanged.
 
-`gdac node roots remove /data/books` takes effect immediately if no link
+`gdac node roots remove /data/project-a` takes effect immediately if no link
 would lose access. Otherwise it lists the affected links and stops.
 Use `--force` only to block new reads through those links while keeping
 their records and files. Restoring a root requires another
@@ -287,7 +287,11 @@ their records and files. Restoring a root requires another
 For example, `gdac job export train ./metrics --path metrics` reads
 `outputs/metrics` without scanning sibling checkpoints. For a package,
 GDAC still checks the identity of the registered manifest. The destination
-must be new. `gdac fetch` remains available for whole job outputs.
+must be new.
+
+On Alpha 1 and 2, use `gdac fetch JOB NEW_DIR` to copy all job outputs.
+That command still works on Alpha 3 and later. It doesn't take `--path`.
+
 To publish automatically, add `--publish demo/tokens@1.0.0=tokens`
 to both `check` and `submit`. See [the producer and consumer](/gdac/book/from-preprocessing-to-training/).
 

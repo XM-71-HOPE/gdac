@@ -3,17 +3,21 @@ title: Job Lifecycle
 description: Follow a job through a pause, a new attempt and an upload. Learn which commands run, when the job closes and when its GPU becomes available.
 ---
 
-Your trainer saves a checkpoint and exits with status 0. There's
-still an hour of training to go.
+You want to upload the weights as soon as training finishes. On a
+machine where you run everything by hand, it's tempting to write
+`python train.py && python upload.py`. The shell will run the uploader
+if the trainer exits successfully.
 
-An hour later, the trainer saves another checkpoint and exits with
-status 0. This time you'd like to upload the weights. A script
-watching for the trainer to exit successfully would have published
-a half-trained model an hour ago.
+Now allow training to pause. Halfway through the run, you request a
+checkpoint. The trainer saves it, exits with status 0 and leaves an
+hour of work for tomorrow. The shell promptly uploads the half-trained
+model.
 
-Give the upload its own command in the [job file](/gdac/reference/job-file/).
-Here's the relevant part of a project that keeps its Python scripts
-under the input alias `code`.
+GDAC knows why it asked the trainer to stop. If you give the uploader
+its own `finalize` command, GDAC can save it for the end of the job.
+Here is the commands section of a project that keeps its scripts in
+the `code` input package. Its `on_failure` command sends a notification
+when execution fails.
 
 ```toml
 [commands]
@@ -26,8 +30,10 @@ on_failure = "python inputs/code/notify.py"
 
 ## Two exits, one upload
 
-Suppose you pause this job halfway through, wait for it to stop,
-then resume it. Here's what GDAC sees.
+Both times the trainer exits, the shell sees the same result.
+The job history has one extra piece of evidence the first time
+around. The interrupt command confirmed a successful stop for a
+pause. On the second attempt the trainer finished on its own.
 
 | What happens | Attempt | Is the job closed? |
 | --- | --- | --- |
@@ -37,9 +43,10 @@ then resume it. Here's what GDAC sees.
 | Training finishes normally. GDAC requests `finalize`. | 2 | No, the upload is pending. |
 | The upload finishes successfully. | 2 | Yes, the job succeeded. |
 
-The first exit completed a pause. Only the second took training
-through to the end. GDAC can tell them apart because it also
-knows which commands it asked the node to run and how they ended.
+The foreground upload is part of the job. If it takes ten minutes,
+a dependent evaluation waiting for success will wait those ten minutes
+too. Letting the command return immediately after handing the upload
+to a background service would change what downstream jobs can count on.
 
 An **attempt** groups one main command (`start` or `resume`) with
 any interrupts and hooks for that execution. The job ID stays the
@@ -75,6 +82,19 @@ you request a resume, then change your mind and pause again.
 If GDAC hasn't authorized the resume yet, the job stays paused.
 It finishes the interrupt already in progress and acts on the
 latest intent. It won't start a second trainer just to pause it.
+
+### When the last step and a pause coincide
+
+A trainer may finish its last batch while the interrupt request is on
+the way. If the main command finishes before GDAC authorizes the
+interrupt, it can still complete normally. Once the pause has gone
+through and both commands confirm a clean stop, GDAC records a pause,
+even if the checkpoint happens to contain the last step.
+
+Make `resume` work for that checkpoint too. It can load the saved
+step, see that all batches are complete, finish any outstanding
+validation and exit normally. GDAC can then run the uploader. The
+scheduler never has to interpret the step counter.
 
 ### Which command runs after a pause?
 
@@ -120,8 +140,7 @@ handle a trainer that's still initializing.
 
 For a queued job that never received permission to start, cancellation
 can close it immediately. If a command may already have started,
-GDAC has to find out what happened. A main command that finishes
-before the interrupt is authorized can still complete normally.
+GDAC has to find out what happened.
 
 ### How long can a checkpoint take?
 
@@ -159,10 +178,10 @@ trainer's reservation. Your upload script could use the GPU again.
 If training reserved 12 GiB, other jobs on this shared card can
 use at most the remaining 4 GiB until the reservation clears.
 
-Keep the upload in the foreground if job success should guarantee
-that the weights have arrived. If the script only hands the upload
-to a service and returns, success tells you as much as that handoff
-can confirm.
+To decide whether another job can start, keep the outcome and the
+resource claim separate. A caller waiting for `closed` cares about the
+first column of results. A caller waiting to reuse the GPU cares
+about the last.
 
 | Event | Job result | Resource claim |
 | --- | --- | --- |
@@ -236,3 +255,21 @@ Operator or Admin access.
 `gdac kill JOB` is a separate force stop for active execution.
 It skips cooperative checkpointing and can lose unsaved work.
 GDAC never escalates a failed cancellation to a kill on its own.
+
+
+## Choosing how to stop
+
+Use `pause` if you intend to continue the same experiment. The job
+stays open, its name remains in use, and its outputs and environment
+stay with it. A higher-priority job can also ask it to give way
+automatically, provided both jobs allow that handoff.
+
+Use `cancel` when the experiment is over as far as you're concerned.
+A cancelled job has a final outcome. Even if the interruption left a
+perfectly usable checkpoint, continuing from it is a new experiment.
+You decide how the new job obtains that file.
+
+The difference matters to other jobs in the queue. An evaluation
+waiting for the model and a report counting completed experiments
+may want quite different things from the same trainer.
+[Dependencies](/gdac/book/dependencies/) lets you express both.

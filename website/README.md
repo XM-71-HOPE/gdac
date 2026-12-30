@@ -75,8 +75,8 @@ own daemons. You can still use `npm run test:first-job` for just the greeting.
 | Exercise | Test | Default loopback ports |
 | --- | --- | --- |
 | Your First Job | `tests/first-job.mjs` | 29870–29872 |
-| Packages and Replicas | `tests/books.mjs` | 31870–31872 |
-| Add a worker | `tests/network.mjs` | 32870–32875 |
+| Working with Packages | `tests/dataset.mjs` | 31870–31872 |
+| Add a worker and transfer a linked dataset | `tests/network.mjs` | 32870–32875 |
 | Test a handoff | `tests/handoff.mjs` | 33870–33872 |
 | CPU publication, link registration, limits and version selection (Alpha 3) | `tests/workloads.mjs` | 34870–34872 |
 
@@ -94,7 +94,7 @@ fresh shell so the overrides only apply to that session.
 export GDAC_TEST_ROOT=/path/to/alpha-3
 export GDAC_TEST_PROFILE=alpha.3
 node --test tests/*.test.mjs
-node --test --test-concurrency=1 tests/first-job.mjs tests/books.mjs tests/network.mjs tests/handoff.mjs tests/workloads.mjs
+node --test --test-concurrency=1 tests/first-job.mjs tests/dataset.mjs tests/network.mjs tests/handoff.mjs tests/workloads.mjs
 ```
 
 Use `alpha.1`, `alpha.2` or `alpha.3` to check the feature set and the
@@ -114,28 +114,44 @@ Run `go version -m bin/gdac bin/gdacd` from the source root. Check the
 `vcs.revision` and `vcs.modified=false`. A binary built before tagging
 can have the same revision with a different module version.
 
-The site imports `hello.toml`, `books.toml`, `counter.toml`, `placement.json` and `queue.json` from
+The site imports `hello.toml`, `dataset.toml`, `counter.toml`, `placement.json` and `queue.json` from
 the repository's `examples/` directory on `main`. The tutorial
 writes the job to a temporary file. The Book passes each snapshot to
 `gdac plan -` using a quoted here-document. Alpha 1, Alpha 2 and the pilot
 archive predate these files, so keep the displayed shell blocks self-contained.
 
-## Write for someone making a decision
+## Writing the GDAC Book
 
 A reader should be able to **predict what GDAC will do next** without
 knowing how the scheduler is implemented.
 
-1. Start with a decision the reader faces. Give them enough information
-   to make a prediction before showing the result.
-2. Introduce one distinction that explains it. For example, a job keeps
-   its ID across attempts. Use the exact state and command names from the CLI.
-3. After a worked example, give the full rule in one place. For a
-   sequence of decisions, show what wins and when to move on to the
-   next comparison. Link back to that section from related chapters.
-4. Show how to check the result. Explain one plausible surprise, such as
-   a job disappearing from the default list because it already finished.
-5. Change one condition and let the reader apply the rule again. Each
-   exercise should stand alone, with its own prerequisites and cleanup.
+Keep the five parts in the [overview](src/content/docs/index.md) and
+sidebar in the same order. Introduce package registration, transfer and
+environment setup alongside the first job file. Use those examples to
+explain the division of responsibility at the end of Thinking in GDAC.
+Keep the scheduling rules in the main text so readers can skip the
+mathematical appendix.
+
+Assume the reader knows their own work and is new to GDAC. A familiar
+command often gives you enough context to introduce an idea. For example,
+the two paths in `python train.py --data /data/project-a` depend on where
+the command runs. That gives the reader a reason to care about input
+aliases before they see the TOML syntax.
+
+Give each chapter room to take its own shape. A question is useful when
+there are plausible competing answers. During preemption, the memory
+that's free now and the memory GDAC can promise to another job really
+can differ. Show why the difference matters. If a paragraph simply
+explains what a command does, say it directly.
+
+Once the reader has seen a rule at work, state the full rule somewhere
+they can find again. For an ordered decision such as GPU placement,
+include the tie breakers. Use the CLI's exact names for commands and
+states. Link to the reference for the complete list of options and to
+a guide for a procedure readers may want to follow separately.
+
+Include an exercise when running it reveals something useful. Keep it
+self-contained, with its own prerequisites and cleanup.
 
 Distinguish offline planning, virtual capacity with real execution and
 hardware tests. Make side effects clear before the command. Give examples

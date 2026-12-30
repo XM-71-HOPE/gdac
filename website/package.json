@@ -13,7 +13,7 @@
     "check": "npm run build && node tests/downloads.mjs && node tests/pages.mjs && npm run test:examples",
     "test:examples": "make -C .. build && GDAC_TEST_PROFILE=development node --test tests/*.test.mjs",
     "test:first-job": "make -C .. build && node --test tests/first-job.mjs",
-    "test:loopback": "make -C .. build && GDAC_TEST_PROFILE=development node --test --test-concurrency=1 tests/first-job.mjs tests/books.mjs tests/network.mjs tests/handoff.mjs tests/workloads.mjs"
+    "test:loopback": "make -C .. build && GDAC_TEST_PROFILE=development node --test --test-concurrency=1 tests/first-job.mjs tests/dataset.mjs tests/network.mjs tests/handoff.mjs tests/workloads.mjs"
   },
   "dependencies": {
     "@astrojs/starlight": "^0.43.4",

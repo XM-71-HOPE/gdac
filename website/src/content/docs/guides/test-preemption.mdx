@@ -94,10 +94,11 @@ gdac --json job COUNTER_ID
 
 The first attempt should have an interrupt with reason `preempt`.
 The second attempt's main command should have kind `resume`.
-Fetch the counter's files to an unused directory.
+Export the counter's files to a new directory. On Alpha 1 or 2,
+replace `gdac job export` with `gdac fetch`.
 
 ```sh
-gdac fetch COUNTER_ID "$demo/proof"
+gdac job export COUNTER_ID "$demo/proof"
 cat "$demo/proof/reason"
 cat "$demo/proof/step" "$demo/proof/next"
 cat "$demo/proof/history"

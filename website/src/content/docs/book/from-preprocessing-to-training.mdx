@@ -7,14 +7,20 @@ import { Code } from '@astrojs/starlight/components';
 import producer from '../../../../../examples/tokenize.toml?raw';
 import consumer from '../../../../../examples/use-tokens.toml?raw';
 
-You want to compare six training runs. They all start by turning the
-same text into tokens. If you put that step at the top of the training
-script, you pay for it six times. You also hold a GPU while each run
-waits for its CPU work to finish.
+You have two training configurations to compare and three random seeds
+for each one. Each run begins by tokenizing the same text dataset
+and saving the tokens to a file. By the end of the experiment you'll
+have six models to compare and six identical copies of the tokens.
 
-The tokens only have to be written once. Give that step its own job,
-give the result a package name and let each trainer ask for that package.
-Then two trainers can run together when a second GPU becomes available.
+You could run the tokenizer once and leave its output in a directory
+that all six runs know about. That's easy enough on one machine. Now
+suppose a second GPU becomes available on another machine. A second
+copy would actually be useful, provided you can tell which version
+of the data it contains.
+
+In GDAC you can [give that directory a version](/gdac/book/working-with-packages/)
+as soon as the tokenizer finishes. You can even submit the six training
+jobs before the directory exists.
 
 **This chapter requires Alpha 3 or later.** Check for
 `max-cpu-only-jobs` in `gdac help node` and `--publish` in
@@ -49,10 +55,21 @@ the processes. GDAC limits how many CPU-only jobs the node can accommodate.
 
 ## When can training start?
 
-The last table in `tokenize.toml` gives the output directory a name.
-Submitting this file reserves `demo/tokens@1.0.0`. The directory stays
-on the producing node. After success and resource release, GDAC checks
-its contents and registers the first replica there.
+Look at the last line of `tokenize.toml`. The name on the left is the
+package that other jobs can request. The directory on the right is
+relative to this job's `outputs/`. The full path is `outputs/tokens/`.
+
+When you submit the file, GDAC reserves `demo/tokens@1.0.0` for this
+job. Someone else trying to publish the same version will get a
+conflict. At this point there may be no files at all. You can achieve
+the same effect by leaving out the `[publish]` table and adding
+`--publish demo/tokens@1.0.0=tokens` at submission. If you try the
+option with `gdac check`, the check leaves the name available.
+
+After the job succeeds, including any required `finalize` command,
+and its resources are released, GDAC reads the directory, records its
+manifest and registers the first replica in place. The GPU can already
+be doing other work while GDAC reads those files.
 
 Here's a stand-in for one trainer. It requests a GPU and counts the
 lines in the published file. The command itself only uses the CPU.
@@ -64,8 +81,12 @@ have separate working directories. The consumer reads `inputs/tokens`
 because of its package requirement. It has no access to the other
 job's `outputs/` path.
 
-Suppose you also add `--require tokenize:success` when submitting the
-consumer. What does that change?
+A package requirement and a [job dependency](/gdac/book/dependencies/)
+often appear to do the same thing here. Both can make the trainer wait
+for the tokenizer. The difference shows up if the tokenizer exits
+successfully but writes the files to the wrong directory. A trainer
+waiting only for `--require tokenize:success` can start. A trainer
+that needs `demo/tokens@1.0.0` still has nothing to read.
 
 | You require | What has to happen |
 | --- | --- |
@@ -73,11 +94,40 @@ consumer. What does that change?
 | Just the package | A matching version must become available on the execution node. An existing version can satisfy a range immediately. |
 | Both | The producer must succeed and the package must be available. Use the exact version to select this run's data. |
 
-If placement matters, set `id = "desk"` under `[requires.node]` on
-both jobs. That can keep a large input and its results on one machine.
-An idle CPU elsewhere doesn't authorize any package transfers.
-[Automatic transfers](/gdac/book/packages-and-replicas/#who-moves-the-files)
-remain opt-in. Environment preparation can still download dependencies.
+For the six runs, use the exact version in all six files. Changing
+the seed is part of the experiment. Picking up a different version
+of the dataset on the second GPU probably isn't.
+
+## Decide where to do the work
+
+Suppose the raw dataset takes 80 GiB and the tokens take 12 GiB.
+The raw data is on `desk`. The second machine, `lab`, has a faster CPU
+and an idle GPU. Here are two ways you could divide the work if each
+machine will run three trainers.
+
+| Tokenize on | Before preprocessing | After preprocessing |
+| --- | --- | --- |
+| `desk` | The dataset is already there. | Send 12 GiB of tokens to `lab`. |
+| `lab` | Send 80 GiB of raw data to `lab`. | Send 12 GiB of tokens back to `desk`. |
+
+That faster CPU has to save you the time it takes to move 80 GiB.
+If you'd rather keep the dataset on `desk`, set `id = "desk"` under
+`[requires.node]` in the tokenizer. Leave the trainers free to use
+either machine. Once published, the tokens can travel like any other
+package.
+
+```sh
+gdac package transfer demo/tokens@1.0.0 --to lab
+```
+
+If all the trainers end up on `desk`, you may prefer to skip the copy.
+You can instead submit them with [`--auto-transfer`](/gdac/book/packages-and-replicas/#who-moves-the-files)
+and let GDAC consider making a copy when `lab` has room for work.
+An idle CPU alone won't move the dataset. Environment preparation can
+still download dependencies.
+
+The example below uses one machine. It lets you see exactly when a
+reservation turns into files the next job can read.
 
 ## Try it on a private node
 
@@ -136,10 +186,22 @@ gdac job CONSUMER_ID
 gdac logs CONSUMER_ID
 ```
 
-If you want a local copy, try `gdac job export PRODUCER_ID "$demo/copy" --path tokens`.
-You'll find `words.txt` directly under `copy/`. The consumer didn't need
-that copy. Stop the temporary node with `gdac stop` once both jobs have
-closed and released their resources. Keep the printed directory private
+The consumer could read the tokens as soon as the producer published
+them. If you'd like your own copy, you can now ask for the same files
+in two ways.
+
+```sh
+gdac job export PRODUCER_ID "$demo/from-job" --path tokens
+gdac package export demo/tokens@1.0.0 "$demo/from-package"
+```
+
+The first command selects `outputs/tokens/` from this run. The second
+asks for the version you published, so you can use it even if you
+don't have the producer's job ID handy. Both put `words.txt` directly
+in the new directory.
+
+Stop the temporary node with `gdac stop` once both jobs have closed
+and released their resources. Keep the printed directory private
 until you discard it, then close the terminal.
 
 ## What if publication fails?
@@ -156,11 +218,19 @@ its own `status`.
 | `abandoned` | An operator gave up this failed target. The original request can no longer publish it. |
 | `released` | A failed or cancelled producer gave up the reservation. |
 
+Suppose you publish training and validation data separately. Both
+names must be available when you submit the job or the whole submission
+fails. Once the job succeeds, GDAC handles each directory independently.
+If the validation directory is missing, the training data can still
+become available. A job that only needs the training data can proceed.
+
 A failed publication keeps its reservation indefinitely. To let a
 different producer claim that version, use `gdac job abandon-publish PRODUCER_ID demo/tokens@1.0.0`.
 This leaves the original outputs intact. If the original job succeeded
 without any declaration, you can register a directory later with
 `gdac job publish PRODUCER_ID tokens demo/tokens@1.0.0`.
+
+## Who supplied the tokens?
 
 Declare only targets you trust the execution host to produce. For an
 automatic publication on a Worker, GDAC accepts the first valid manifest

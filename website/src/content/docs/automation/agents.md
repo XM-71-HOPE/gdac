@@ -19,7 +19,7 @@ Try the change on a single seed first. In your training project, adapt
 this request to the flags your trainer accepts.
 
 > Use the GDAC skill to draft one job for
-> `python train.py --data ./books --out ./runs --seed 17`.
+> `python train.py --data ./dataset --out ./runs --seed 17`.
 > Show me how the program will find the code and data and where
 > it will write checkpoints. List anything missing. Don't register
 > packages, change settings or submit the job.
@@ -28,7 +28,7 @@ Check the [job file](/gdac/reference/job-file/) against the command you
 would run yourself. A command starts in `/job`, so your project files
 need to be available there. Look for a read-only code package under
 `inputs/`, a compatible environment and a writable path under `outputs/`.
-If the draft uses `./books`, ask how that directory will get there.
+If the draft uses `./dataset`, ask how that directory will get there.
 
 Once you're happy with the draft, you can ask the agent to run
 `gdac check` on the intended network. A matching GPU tells you the job

@@ -27,30 +27,57 @@ and retrieve its output, follow [Your First Job](/gdac/your-first-job/).
 
 ## The GDAC Book
 
-1. [What Is GDAC?](/gdac/book/what-is-gdac/) follows a script that waits
-   for a free GPU as it grows into a scheduler.
-2. [From a Command to a Job](/gdac/book/from-a-command-to-a-job/) turns
-   a training command into a job with versioned inputs and resource requests.
-3. [Thinking in GDAC](/gdac/book/thinking-in-gdac/) explains how to follow
-   one job across multiple attempts.
-4. [Resources and Placement](/gdac/book/resources-and-placement/) shows how
-   GDAC chooses a complete set of GPUs for a job.
-5. [Priorities and Queues](/gdac/book/priorities-and-queues/) explains why
+### I. The Basics
+
+1. [What Is GDAC?](/gdac/book/what-is-gdac/) starts with a script that waits
+   for a free GPU and follows it as it grows into a scheduler.
+2. [From a Command to a Job](/gdac/book/from-a-command-to-a-job/) submits
+   two runs of the same trainer with different learning rates.
+3. [Working with Packages](/gdac/book/working-with-packages/) registers
+   the code and dataset separately, then transfers both to another node.
+4. [Setting Up an Environment](/gdac/book/setting-up-an-environment/) chooses
+   the Python interpreter and libraries that run the command.
+5. [Thinking in GDAC](/gdac/book/thinking-in-gdac/) follows one job through
+   two attempts and explains what its result can tell you.
+
+### II. Managing Jobs
+
+6. [Job Lifecycle](/gdac/book/job-lifecycle/) shows how to save a checkpoint
+   halfway through training and upload the model at the end.
+7. [Dependencies](/gdac/book/dependencies/) arranges for an evaluation to
+   start after both models are ready.
+
+### III. Scheduling
+
+8. [Resources and Placement](/gdac/book/resources-and-placement/) works out
+   which two of three GPUs a trainer will get.
+9. [Priorities and Queues](/gdac/book/priorities-and-queues/) explains why
    a job can wait even when the card it needs is free.
-6. [Preemption and Recovery](/gdac/book/preemption-and-recovery/) derives
-   the rules for interrupting jobs and reserving enough memory to bring them back.
-7. [Job Lifecycle](/gdac/book/job-lifecycle/) follows two successful
-   exits of a trainer and explains why only one starts an upload.
-8. [Dependencies](/gdac/book/dependencies/) shows how to order work
-   and what happens if a prerequisite fails.
-9. [Packages and Replicas](/gdac/book/packages-and-replicas/) follows
-   two editions of a dataset across machines.
-10. [From Preprocessing to Training](/gdac/book/from-preprocessing-to-training/)
-    shows how a CPU-only job can supply six trainers in Alpha 3.
-11. [Environments and Outputs](/gdac/book/environments/) explains
-    which files and Python libraries survive a pause.
-12. [Nodes and Networks](/gdac/book/nodes-and-networks/) looks at
-    adding a machine you intend to give back.
+10. [Preemption and Recovery](/gdac/book/preemption-and-recovery/) shows
+    how GDAC makes room for urgent work and brings training back.
+
+### IV. Data and Environments
+
+11. [Package Versions and Replicas](/gdac/book/packages-and-replicas/)
+    explains which version a job reads and when GDAC moves files.
+12. [Environments and Outputs](/gdac/book/environments/) looks at what
+    six runs can share and what each keeps for itself.
+13. [From Preprocessing to Training](/gdac/book/from-preprocessing-to-training/)
+    publishes a dataset once for all six runs.
+
+### V. Nodes and Networks
+
+14. [Nodes and Networks](/gdac/book/nodes-and-networks/) adds a rented GPU
+    to a home network for the weekend.
+15. [Trust and Access](/gdac/book/trust-and-access/) explains why a machine
+    can run your jobs even when its client can't read the queue.
+16. [Availability and Recovery](/gdac/book/availability-and-recovery/)
+    follows a running job through a lost connection.
+
+### Appendix
+
+[A. The Mathematics of Preemption](/gdac/book/the-mathematics-of-preemption/)
+derives the memory calculation from the order in which jobs can resume.
 
 ## Guides
 
