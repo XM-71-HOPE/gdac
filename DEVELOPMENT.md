@@ -55,6 +55,12 @@ session. Older directories without this record are left alone. If Linux
 cannot report directory identity including birth time, the daemon logs
 the issue and preserves the files. No existing deployments were changed.
 
+The operator guide, Book and downloadable GDAC skill distinguish Alpha 3
+from the cleanup behavior introduced in `cb92943`. A local site build
+produced 30 HTML pages. All 46 distinct root-relative links and asset
+paths checked in the HTML resolved under `/gdac/`. The four downloads
+matched their sources. These checks covered the local build only.
+
 ## Local CI checks before the first push
 
 We tested the [CI commands](#reproduce-validation) in clean local clones

@@ -229,8 +229,11 @@ skip prereleases. Link and publication targets always need exact versions.
 When `gdac help node` lists `storage`, use `gdac --json node storage NODE`
 to check `available_bytes` and `filesystem_available_bytes` on demand.
 The soft limit governs imports and incoming replicas. Outputs, logs and
-preparation can still grow. Session files can remain under
-`breakdown_bytes.other` after release. A failed query gives no assurance of capacity.
+preparation can still grow. In Alpha 3, session files can remain under
+`breakdown_bytes.other` after release. Development builds after Alpha 3
+clean up each attempt's `tmp/` in the background after confirmed release,
+even during a pause. Recheck storage before relying on reclaimed space.
+A failed query gives no assurance of capacity.
 An over-budget transfer can fail after acceptance. Check the transfer ID
 and `error_code` with `gdac --json package inspect REF`.
 Avoid widening limits, pruning or applying GC to work around an error.

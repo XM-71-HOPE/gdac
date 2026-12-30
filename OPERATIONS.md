@@ -566,11 +566,22 @@ A filesystem can use different amounts of physical space for sparse,
 compressed or shared files. `filesystem_available_bytes` covers the
 package volume. Treat a failed query as unknown.
 
-If `breakdown_bytes.other` grows after a run, check how the application
-uses `tmp/`. On native and venv jobs this directory also serves as
-`HOME`. Libraries may write caches there. `released: true` confirms
-resource release. Files from the attempt can still take up disk space.
-Environment GC skips session directories.
+If `breakdown_bytes.other` grows after a run, check what the application
+writes to `tmp/`. Native and venv jobs also use it as `HOME`, so library
+caches can end up there. In Alpha 3 these files can remain on disk after
+release. `gdac node gc` manages environment instances and skips session
+directories.
+
+**Development builds after Alpha 3** clean up each attempt's `tmp/` in
+the background. The node waits until no command can still run for that
+attempt and GDAC has recorded a confirmed release. This can happen
+while the job is paused. The node keeps `outputs/` and logs. Pinning an
+environment or disabling `auto_gc` has no effect on this cleanup. After
+an upgrade, the node leaves older directories alone if it has no record
+of which attempt owns them.
+
+If you need space for another transfer, check storage again.
+`released: true` alone doesn't tell you how many bytes are free.
 
 To set a soft limit on `local`, run `gdac node storage-limit local 200GiB`.
 Use `unlimited` to return to the default. A positive whole byte
@@ -585,8 +596,8 @@ An import or incoming transfer needing another 20 GiB fails with
 for the matching transfer ID. The same check applies to automatic copies.
 A link leaves the files in place. Checkpointing, environment preparation
 and other job writes can continue past the limit. A check or scheduling
-plan reserves no disk space. GDAC leaves cleanup decisions to the operator
-apart from [environment cleanup](#environment-and-retention).
+plan reserves no disk space. Reaching the limit never triggers automatic
+deletion of outputs or package replicas.
 
 ### Register a dataset where it already lives
 

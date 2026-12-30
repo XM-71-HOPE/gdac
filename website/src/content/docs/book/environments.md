@@ -259,10 +259,16 @@ that usually reads a profile from your home directory will look in an
 empty directory on its first run. Include the profile in a package and
 pass its path under `inputs/` to the program.
 
-A fresh directory on resume tells you which files the program can see.
-The old directory can still occupy space on disk. In Alpha 3,
-`gdac --json node storage NODE` counts session files under
-`breakdown_bytes.other`. Environment cleanup leaves these files alone.
+What happens to the old `tmp/stop`? In Alpha 3 it can still be on disk
+even though the resumed trainer can't see it. You can check the space
+used by session files and other data under `breakdown_bytes.other` in
+`gdac --json node storage NODE`.
+
+In **development builds after Alpha 3**, the node can remove the old
+`tmp/` while the job is still paused. It waits for the attempt's commands
+to finish and for confirmation that the attempt has released its resources.
+If your interrupt command saves a checkpoint, write it to `outputs/`.
+It will be there when the trainer resumes.
 
 GDAC creates the output directory on the execution node. After the
 job closes and releases its resources, use the full ID and a new
