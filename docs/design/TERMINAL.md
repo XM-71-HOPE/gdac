@@ -12,9 +12,11 @@ CLI 和 TUI 命令栏共用命令目录与解析规则。参见[使用说明](..
 | --- | --- |
 | 本机服务和全局视图 | `init`、`start`、`stop`、`status`、`tui`、`plan --live` |
 | 任务 | `check FILE`、`submit FILE`、`jobs`、`job JOB`、`pause JOB`、`resume JOB`、`cancel JOB`、`logs JOB` |
-| 包和副本 | `package list`、`package transfer REF --to NODE`、`package rm REF --node NODE`、`package prune --node NODE --auto`、`package forget --broken --node NODE` |
+| 产物交付 | `job export JOB NEW_DIR`、`job publish JOB SUBDIR REF`、`job retry-publish JOB REF`、`job abandon-publish JOB REF` |
+| 包和副本 | `package export REF NEW_DIR`、`package list`、`package transfer REF --to NODE`、`package rm REF --node NODE`、`package prune --node NODE --auto`、`package forget --broken --node NODE` |
 | 网络成员 | `network invite`、`network join`、`network leave`、`network remove NODE`、`network forget NODE` |
 | 设备详情与设置 | `node inspect NODE`、`node sharing NODE on` |
+| [Package Roots](FILES_AND_ENVIRONMENT.md#package-roots)（开发版设计） | `node roots list --node NODE`、`node roots add PATH`、`node roots remove PATH` |
 | 本地模板 | `template list`、`template show NAME`、`template edit NAME` |
 
 `package rm` 指定某台机器上的一份副本，`package prune` 按保护规则筛选可清理的副本，`network remove` 让成员退出网络。三者不互为别名。命令分组本身不授予远程删除、绕过副本保护或强制退网的能力。
@@ -110,7 +112,7 @@ Viewer 可以筛选、查看状态和调度计划。当前客户端权限来自�
 
 - [静态预检](FILES_AND_ENVIRONMENT.md#静态预检的时间范围)只针对当前可达的资源。任一节点匹配返回 0。无匹配且无待确认的硬件信息返回 1，包括没有在线算力的完整快照。无匹配且仍有未知结果、输入无效或取不到报告时返回 2。完成的报告保留在 stdout，TUI 也保留逐节点原因。诊断走 stderr。
 - `check` 重定向或用 `--json` 保留原节点到说明文字的映射。`--details` 选择含 `nodes` 的 JSON，节点有 `result`、`code`、`reason`，硬件通过后按输入别名提供 `inputs`。客户端不从旧服务的英文描述推断成功。
-- `--json job JOB`、`--json status JOB` 和 `--json jobs` 共享当前观察到的 `state`、可选的 `node` 和 `reason`，保留历史 `attempts`。完整网络快照保持原格式。`fetch` 的 JSON 回执包含 `job_id` 和 `directory`。`logs` 保持原始字节，拒绝 `--json`。
+- `--json job JOB`、`--json status JOB` 和 `--json jobs` 共享当前观察到的 `state`、可选的 `node` 和 `reason`，保留历史 `attempts`。完整网络快照保持原格式。`job export` 与兼容命令 `fetch` 的 JSON 回执包含 `job_id` 和 `directory`。`package export` 列出 `package`、`node`、`digest` 和 `directory`。指定子目录时导出命令另列 `path`。各发布目标的状态见 Job 的 `publications`，规则见[产物交付](WORKLOADS.md#产物交付)。`logs` 保持原始字节，拒绝 `--json`。
 - `--request-id` 只用于会记录请求回执的任务变更和节点策略变更。同 ID 不同参数应拒绝。对 `package pin` 等不能去重的命令显式传入该选项时，在操作前拒绝。
 - `package list` 和 `package inspect` 可经 Entry 或投票节点查询。`package rm` 需要明确的 `--node`，受与 `package prune` 相同的保护。目标为投票节点时，显式 `--via` 必须与其一致。对 Worker 或 Entry 做本地包操作时，`--via` 指向投票节点，`--node` 指向副本所在节点。手动传输以 `--to` 指定目标，自动选择来源。`node gc NODE` 仅支持投票节点和 Worker。未指定可选目标时选择客户端配置的默认节点。`package prune` 和 `node gc` 默认为预览，`--dry-run` 与 `--apply` 互斥。`check` 和 `submit` 的两种独占范围互斥，单一选项仍可覆盖 TOML。
 
