@@ -32,6 +32,7 @@ type attemptEvidence struct {
 	Released     bool
 }
 type remoteView struct {
+	Policy   *control.NodePolicy       `json:",omitempty"`
 	Storage  *control.StorageOperation `json:",omitempty"`
 	State    control.State
 	Labels   []string
@@ -244,6 +245,7 @@ func scopedView(st *control.State, v cluster.View, id string, f control.Fleet, p
 	out := storageView(st, v, id, session)
 	if poll {
 		out.Labels = f[id].Hardware.Labels
+		out.Policy = f[id].Policy
 	}
 	// Only workers need their complete local inventory for preparation.
 	c := &out.State.Catalog
@@ -407,6 +409,9 @@ func (s *server) workerTick(parent, ctx context.Context) error {
 	// Do not feed overrides back into the worker's own hardware sample.
 	effective := s.facts
 	effective.Hardware.Labels = reply.Labels
+	if reply.Policy != nil {
+		reply.Policy.ApplyTo(&effective)
+	}
 	s.updateFacts(parent, st, control.Fleet{s.cfg.ID: effective})
 	// Diff the local executor's evidence, never send a mutated Job or Spec.
 	revisions := map[string]uint64{}

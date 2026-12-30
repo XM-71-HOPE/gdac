@@ -246,6 +246,7 @@ func (s *server) updateFacts(ctx context.Context, st *control.State, fleet contr
 	out := map[string]control.Preparation{}
 	hardware := s.facts.Hardware
 	hardware.Labels = fleet[s.cfg.ID].Hardware.Labels
+	hardware.MaxCPUOnlyJobs = fleet[s.cfg.ID].Hardware.MaxCPUOnlyJobs
 	for _, id := range slices.Sorted(maps.Keys(st.Jobs)) {
 		j := st.Jobs[id]
 		if j.Result != "" || j.Intent == control.Pause || j.Spec.Requires.Node.ID != "" && j.Spec.Requires.Node.ID != s.cfg.ID {

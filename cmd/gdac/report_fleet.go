@@ -301,6 +301,9 @@ func (r *report) node(st api.Status, n nodeDetail) {
 				labels = "none"
 			}
 			r.fields([2]string{"Sharing", onOff(n.Hardware.Concurrent)}, [2]string{"Backfill", onOff(n.Hardware.Backfill)}, [2]string{"Auto-transfer", onOff(!n.DeclineAuto)}, [2]string{"Labels", labels})
+			if n.Policy != nil {
+				r.fields([2]string{"CPU-only limit", fmt.Sprint(n.Hardware.CPULimit())})
+			}
 		})
 	} else {
 		info(r)
@@ -349,6 +352,9 @@ func (r *report) node(st api.Status, n nodeDetail) {
 			fmt.Fprintln(r)
 			r.heading("Settings")
 			fmt.Fprintf(r, "  Sharing %s  Backfill %s  Auto-transfer %s  Labels [%s]\n", onOff(h.Concurrent), onOff(h.Backfill), onOff(!n.DeclineAuto), safeText(strings.Join(h.Labels, ", ")))
+			if n.Policy != nil {
+				fmt.Fprintf(r, "  CPU-only limit %d\n", h.CPULimit())
+			}
 		}
 	}
 	if len(n.Jobs) > 0 {

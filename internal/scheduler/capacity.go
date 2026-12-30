@@ -11,19 +11,30 @@ import (
 // Node budgets exclude the operating system's safety margin. External holds
 // measured usage outside the graph; never charge a managed process twice.
 type Node struct {
-	Measured    map[string]Usage `json:"measured,omitempty"`
-	ID          string           `json:"id"`
-	Labels      []string         `json:"labels,omitempty"`
-	RAM         domain.Bytes     `json:"ram"`
-	GPUs        []domain.GPU     `json:"gpus"`
-	Concurrent  bool             `json:"concurrent"`
-	Backfill    bool             `json:"backfill"`
-	External    Usage            `json:"external,omitempty"`
-	Unavailable string           `json:"unavailable,omitempty"`
-	Allocations Allocations      `json:"allocations,omitempty"`
+	MaxCPUOnlyJobs *int             `json:"max_cpu_only_jobs,omitempty"`
+	Measured       map[string]Usage `json:"measured,omitempty"`
+	ID             string           `json:"id"`
+	Labels         []string         `json:"labels,omitempty"`
+	RAM            domain.Bytes     `json:"ram"`
+	GPUs           []domain.GPU     `json:"gpus"`
+	Concurrent     bool             `json:"concurrent"`
+	Backfill       bool             `json:"backfill"`
+	External       Usage            `json:"external,omitempty"`
+	Unavailable    string           `json:"unavailable,omitempty"`
+	Allocations    Allocations      `json:"allocations,omitempty"`
+}
+
+func (n Node) CPULimit() int {
+	if n.MaxCPUOnlyJobs != nil {
+		return *n.MaxCPUOnlyJobs
+	}
+	return 1
 }
 
 func (n Node) validate() error {
+	if n.CPULimit() < 0 {
+		return fmt.Errorf("negative CPU-only limit on %s", n.ID)
+	}
 	if n.ID == "" || n.RAM <= 0 || len(n.GPUs) == 0 || n.External.RAM < 0 {
 		return fmt.Errorf("node needs an ID, positive RAM, GPUs and nonnegative external usage")
 	}
@@ -46,7 +57,7 @@ func (n Node) validate() error {
 	}
 	for _, id := range slices.Sorted(maps.Keys(n.Allocations)) {
 		a := n.Allocations[id]
-		if id == "" || a.RAM <= 0 || len(a.VRAM) == 0 || !a.Exclusive.Valid() || (a.Attempt != "" && len(a.WaitsFor) > 0) {
+		if id == "" || a.RAM <= 0 || (len(a.VRAM) == 0 && a.Exclusive == domain.ExclusiveGPU) || !a.Exclusive.Valid() || (a.Attempt != "" && len(a.WaitsFor) > 0) {
 			return fmt.Errorf("invalid allocation %q on %s", id, n.ID)
 		}
 		for gpu, b := range a.VRAM {
@@ -89,6 +100,13 @@ func (n Node) measure(a Allocations) (Usage, error) {
 		return Usage{}, err
 	}
 	u := Usage{RAM: ram, VRAM: map[string]domain.Bytes{}}
+	u.CPUOnly, err = g.cpuPeak(a)
+	if err != nil {
+		return u, err
+	}
+	if u.CPUOnly > n.CPULimit() {
+		return u, fmt.Errorf("CPU-only jobs need %d slots, limit %d", u.CPUOnly, n.CPULimit())
+	}
 	for _, c := range n.GPUs {
 		for i, id := range g.ids {
 			weights[i] = max(a[id].VRAM[c.UUID], n.Measured[a[id].Attempt].VRAM[c.UUID])

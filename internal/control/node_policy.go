@@ -14,6 +14,7 @@ import (
 // Only explicitly edited fields override the node's own configuration.
 // A non-nil, empty label list clears all node labels.
 type NodePolicy struct {
+	MaxCPUOnlyJobs     *int      `json:"max_cpu_only_jobs,omitempty"`
 	Revision           uint64    `json:"revision"`
 	Concurrent         *bool     `json:"concurrent,omitempty"`
 	Backfill           *bool     `json:"backfill,omitempty"`
@@ -29,6 +30,9 @@ type NodeEdit struct {
 
 func (p NodePolicy) ApplyTo(f *Facts) {
 	f.Policy = &p
+	if p.MaxCPUOnlyJobs != nil {
+		f.Hardware.MaxCPUOnlyJobs = p.MaxCPUOnlyJobs
+	}
 	if p.Concurrent != nil {
 		f.Hardware.Concurrent = *p.Concurrent
 	}
@@ -68,8 +72,14 @@ func (s *State) ApplyNodePolicy(a Action, f Fleet) error {
 	if e.Session != "" && (n.Session != e.Session || p.Revision != e.Revision) {
 		return errors.New("node settings changed, review and try again")
 	}
-	if e.Concurrent == nil && e.Backfill == nil && e.AcceptAutoTransfer == nil && e.Labels == nil {
+	if e.Concurrent == nil && e.Backfill == nil && e.AcceptAutoTransfer == nil && e.Labels == nil && e.MaxCPUOnlyJobs == nil {
 		return errors.New("no node settings supplied")
+	}
+	if e.MaxCPUOnlyJobs != nil {
+		if *e.MaxCPUOnlyJobs < 0 {
+			return errors.New("CPU-only limit must be nonnegative")
+		}
+		p.MaxCPUOnlyJobs = e.MaxCPUOnlyJobs
 	}
 	if e.Labels != nil {
 		seen := map[string]bool{}
@@ -81,7 +91,7 @@ func (s *State) ApplyNodePolicy(a Action, f Fleet) error {
 		}
 		p.Labels = e.Labels
 	}
-	if e.Concurrent != nil && !*e.Concurrent || e.Labels != nil {
+	if e.Concurrent != nil && !*e.Concurrent || e.Labels != nil || e.MaxCPUOnlyJobs != nil {
 		if s.Handoffs[e.ID] != nil {
 			return errors.New("wait for the current preemption to finish")
 		}
@@ -94,6 +104,9 @@ func (s *State) ApplyNodePolicy(a Action, f Fleet) error {
 			if j.Allocation != nil {
 				claims[id] = *j.Allocation
 			}
+			if e.MaxCPUOnlyJobs != nil && *e.MaxCPUOnlyJobs == 0 && j.Started && j.Result == "" && j.Spec.Requires.GPU.IsZero() {
+				return fmt.Errorf("CPU-only slot required by %s", j.Spec.Name)
+			}
 			// Even a manually paused job must be able to resume on its node.
 			if e.Labels != nil && (j.Allocation != nil || j.Started && j.Result == "") {
 				for _, label := range j.Spec.Requires.Node.Labels {
@@ -101,6 +114,12 @@ func (s *State) ApplyNodePolicy(a Action, f Fleet) error {
 						return fmt.Errorf("label %q is required by %s", label, j.Spec.Name)
 					}
 				}
+			}
+		}
+		if e.MaxCPUOnlyJobs != nil {
+			count, err := claims.CPUOnlyPeak()
+			if err != nil || count > *e.MaxCPUOnlyJobs {
+				return errors.New("current allocations require more CPU-only slots")
 			}
 		}
 		if e.Concurrent != nil && !*e.Concurrent {

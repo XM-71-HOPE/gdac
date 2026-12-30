@@ -366,7 +366,8 @@ func (o commonOptions) remote(ctx context.Context, args []string, in io.Reader, 
 			spec.Description = *description
 		}
 		if opts.Requires.GPU.Exclusive != "" {
-			spec.Requires.GPU.Exclusive = opts.Requires.GPU.Exclusive
+			spec.Requires.Exclusive = opts.Requires.GPU.Exclusive
+			spec.Requires.GPU.Exclusive = ""
 		}
 		spec.AutoTransfer = spec.AutoTransfer || opts.AutoTransfer
 		spec.Require = append(spec.Require, opts.Require...)

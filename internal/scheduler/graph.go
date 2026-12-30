@@ -94,9 +94,29 @@ func closure(a Allocations) (graph, error) {
 	return g, nil
 }
 
+func (g graph) cpuPeak(a Allocations) (int, error) {
+	weights := make([]domain.Bytes, len(g.ids))
+	for i, id := range g.ids {
+		if len(a[id].VRAM) == 0 {
+			weights[i] = 1
+		}
+	}
+	v, err := g.peak(weights)
+	return int(v), err
+}
+
+func (a Allocations) CPUOnlyPeak() (int, error) {
+	g, err := closure(a)
+	if err != nil {
+		return 0, err
+	}
+	return g.cpuPeak(a)
+}
+
 type Usage struct {
-	RAM  domain.Bytes            `json:"ram"`
-	VRAM map[string]domain.Bytes `json:"vram"`
+	CPUOnly int                     `json:"cpu_only_jobs,omitempty"`
+	RAM     domain.Bytes            `json:"ram"`
+	VRAM    map[string]domain.Bytes `json:"vram"`
 }
 
 // peak computes weighted width on the transitive closure via a capacitated

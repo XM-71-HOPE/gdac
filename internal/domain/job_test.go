@@ -89,3 +89,33 @@ func TestPreemptionOptions(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestCPUOnlySpecT80(t *testing.T) {
+	const job = `name="tokenize"
+[commands]
+start="tokenize"
+[requires]
+ram="8 GiB"
+`
+	s, err := ParseSpec([]byte(job + "exclusive='node'\n"))
+	if err != nil || !s.Requires.GPU.IsZero() || s.Requires.Scope() != ExclusiveNode {
+		t.Fatal(s, err)
+	}
+	wire, err := json.Marshal(s)
+	if err != nil || strings.Contains(string(wire), `"gpu":{"vram"`) {
+		t.Fatal(string(wire), err)
+	}
+	var restored Spec
+	if err := json.Unmarshal(wire, &restored); err != nil || !restored.Requires.GPU.IsZero() || restored.Requires.Scope() != ExclusiveNode {
+		t.Fatal(restored, err)
+	}
+	for _, tail := range []string{
+		"exclusive='gpu'", "[requires.gpu]", "[requires.gpu]\ncount=0\nvram='1 GiB'",
+		"[requires.gpu]\nvram='0 GiB'", "[prefers.gpu]\nvendor='nvidia'",
+		"exclusive='node'\n[requires.gpu]\nvram='1 GiB'\nexclusive='gpu'",
+	} {
+		if _, err := ParseSpec([]byte(job + tail)); err == nil {
+			t.Errorf("accepted invalid request %q", tail)
+		}
+	}
+}

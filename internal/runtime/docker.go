@@ -63,6 +63,9 @@ func (s *Session) openContainer() error {
 		args := []string{"create", "--workdir", "/job", "--init", "--entrypoint", "/bin/sh"}
 		if len(s.GPUs) > 0 && strings.HasPrefix(s.GPUs[0], "GPU-") {
 			args = append(args, "--gpus", `"device=`+strings.Join(s.GPUs, ",")+`"`)
+		} else if len(s.GPUs) == 0 {
+			// Override image defaults even on hosts using the NVIDIA runtime.
+			args = append(args, "--env", "NVIDIA_VISIBLE_DEVICES=void")
 		}
 		bind := func(src, dst string, ro bool) error {
 			if !filepath.IsAbs(src) || strings.ContainsAny(src, ",\n\r\"") {

@@ -70,6 +70,7 @@ var subcommands = map[string][]helpTopic{
 		{"backfill NODE on|off", "Allow smaller jobs to use spare capacity", ""},
 		{"auto-transfer NODE on|off", "Allow incoming automatic transfers", ""},
 		{"labels NODE LIST", "Replace node labels", "Use a comma-separated list, or an empty string to clear the labels."},
+		{"max-cpu-only-jobs NODE COUNT", "Limit CPU-only jobs (default 1, 0 disables)", ""},
 		{"gc NODE [--dry-run | --apply]", "Preview or apply cleanup of unused environment instances", "Select a voting host or an online worker."},
 	},
 	"network": {

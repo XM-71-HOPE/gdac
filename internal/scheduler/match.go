@@ -75,6 +75,15 @@ func (n Node) visitSets(r domain.Requirements, visit func([]domain.GPU)) error {
 		return mismatch("ram", "requires %s RAM, node has %s", r.RAM, n.RAM)
 	}
 	g := r.GPU
+	if g.IsZero() {
+		if n.CPULimit() <= 0 {
+			return mismatch("cpu_disabled", "CPU-only jobs disabled")
+		}
+		if visit != nil {
+			visit([]domain.GPU{})
+		}
+		return nil
+	}
 	count := int(g.Count)
 	switch {
 	case g.Count == domain.All:

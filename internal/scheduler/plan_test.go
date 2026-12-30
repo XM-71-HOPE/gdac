@@ -446,3 +446,76 @@ func TestLargeSharedCardStableChoice(t *testing.T) {
 	n.Allocations["worker-31"] = fixed
 	checkJobs(t, plan(t, []Node{n}, req("H", 5, 32)))
 }
+
+func TestCPUOnlyPlacementT80(t *testing.T) {
+	n := node("A", 16)
+	gpu, cpu, next := req("train", 5, 16), req("cpu", 4, 0), req("next", 3, 0)
+	gpu.Requires.GPU.Exclusive = domain.ExclusiveGPU
+	p := plan(t, []Node{n}, next, cpu, gpu)
+	checkJobs(t, p, "train", "cpu")
+	if len(p.Dispatches[1].GPUs) != 0 || p.Nodes["A"].Peak.CPUOnly != 1 || p.Nodes["A"].Peak.RAM != 2*gb {
+		t.Fatal(p)
+	}
+	limit := 2
+	n.MaxCPUOnlyJobs = &limit
+	checkJobs(t, plan(t, []Node{n}, next, cpu, gpu), "train", "cpu", "next")
+	limit = 0
+	checkJobs(t, plan(t, []Node{n}, cpu, gpu), "train")
+	limit = 1
+	gpu.Requires.GPU.Exclusive = domain.ExclusiveNode
+	checkJobs(t, plan(t, []Node{n}, cpu, gpu), "train")
+	n.Concurrent = false
+	checkJobs(t, plan(t, []Node{n}, next, cpu), "cpu")
+}
+
+func TestCPUOnlyRecoveryT80(t *testing.T) {
+	n := node("A", 16)
+	a := claim("prep.1", 1, 0)
+	a.VRAM = nil
+	n.Allocations["prep"] = a
+	cpu := req("urgent", 3, 0)
+	p := plan(t, []Node{n}, cpu)
+	checkJobs(t, p, "urgent")
+	if p.Dispatches[0].Interrupts["prep"] != "prep.1" || p.Nodes["A"].Peak.CPUOnly != 1 {
+		t.Fatal(p)
+	}
+	n.Allocations = p.Nodes["A"].Target
+	release(t, &n, "urgent")
+	p = plan(t, []Node{n})
+	checkJobs(t, p, "prep")
+	if !p.Dispatches[0].Resume || len(p.Dispatches[0].GPUs) != 0 {
+		t.Fatal(p)
+	}
+}
+
+func TestStrictCPUOnlyQueueT80(t *testing.T) {
+	n := node("A", 16)
+	busy := claim("train.1", 9, 16)
+	busy.RAM = 32 * gb
+	n.Allocations["train"] = busy
+	first, second := req("first", 5, 0), req("second", 4, 0)
+	first.Requires.RAM = 48 * gb
+	checkJobs(t, plan(t, []Node{n}, first, second))
+	n.Backfill = true
+	checkJobs(t, plan(t, []Node{n}, first, second), "second")
+}
+
+func TestStrictQueueReservesOneCPUSlot(t *testing.T) {
+	n := node("A", 16)
+	n.MaxCPUOnlyJobs = new(2)
+	train := claim("train.1", 10, 16)
+	train.RAM = 32 * gb
+	n.Allocations["train"] = train
+	h, l, m := req("H", 5, 0), req("L", 4, 0), req("M", 3, 0)
+	h.Requires.RAM = 48 * gb
+	l.Requires.RAM = 8 * gb
+	p := plan(t, []Node{n}, h, l, m)
+	checkJobs(t, p, "L")
+	active := claim("L.1", 4, 0)
+	active.RAM = 8 * gb
+	active.VRAM = nil
+	n.Allocations["L"] = active
+	checkJobs(t, plan(t, []Node{n}, h, m))
+	delete(n.Allocations, "train")
+	checkJobs(t, plan(t, []Node{n}, h, m), "H")
+}

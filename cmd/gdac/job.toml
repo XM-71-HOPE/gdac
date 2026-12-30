@@ -35,6 +35,7 @@ start = ""
 [requires]
 ram = "8 GiB"       # Total host memory for this job.
 
+# For a CPU-only job, omit the whole [requires.gpu] table.
 [requires.gpu]
 count = 1           # Number of GPUs on a single node, or "all".
 vram = "8 GiB"      # Memory per GPU.

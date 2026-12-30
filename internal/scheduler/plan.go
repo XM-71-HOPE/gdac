@@ -67,17 +67,19 @@ type guard struct {
 	cards map[string]bool
 	limit domain.Bytes
 	whole bool
+	cpu   bool
 }
 
 func (w *workingNode) protect(req Request, cards []string) {
-	if w.Backfill || len(cards) == 0 {
+	if w.Backfill {
 		return
 	}
 	if w.guard == nil {
 		w.guard = &guard{cards: map[string]bool{}, limit: w.RAM}
 	}
 	g := w.guard
-	g.whole = g.whole || !w.Concurrent || req.Requires.GPU.Exclusive == domain.ExclusiveNode
+	g.cpu = g.cpu || req.Requires.GPU.IsZero()
+	g.whole = g.whole || !w.Concurrent || req.Requires.Scope() == domain.ExclusiveNode
 	g.limit = min(g.limit, w.RAM-req.Requires.RAM)
 	for _, id := range cards {
 		g.cards[id] = true
@@ -222,7 +224,7 @@ func Schedule(s Snapshot) (Plan, error) {
 			if better(c, best) {
 				best = c
 			}
-			if len(ids) > 0 {
+			if ids != nil {
 				eligible[w] = ids
 			}
 			if reason != "" {
@@ -274,6 +276,21 @@ func Schedule(s Snapshot) (Plan, error) {
 	return p, nil
 }
 
+// WithVendor applies an environment constraint to a copy of the job request.
+func WithVendor(r domain.Requirements, vendor string) (domain.Requirements, error) {
+	if vendor == "" {
+		return r, nil
+	}
+	if r.GPU.IsZero() {
+		return r, fmt.Errorf("environment requires a GPU")
+	}
+	if want := r.GPU.Vendor; want != "" && norm(want) != norm(vendor) {
+		return r, fmt.Errorf("environment and GPU vendors conflict")
+	}
+	r.GPU.Vendor = vendor
+	return r, nil
+}
+
 func (w *workingNode) place(r Request) (*choice, []string, string) {
 	if w.blocked != "" {
 		return nil, nil, w.blocked
@@ -284,12 +301,11 @@ func (w *workingNode) place(r Request) (*choice, []string, string) {
 	var best *choice
 	var ids []string
 	var reason string
-	if vendor := r.VendorByNode[w.ID]; vendor != "" {
-		if want := r.Requires.GPU.Vendor; want != "" && norm(want) != norm(vendor) {
-			return nil, nil, "environment and GPU vendors conflict"
-		}
-		r.Requires.GPU.Vendor = vendor
+	merged, conflict := WithVendor(r.Requires, r.VendorByNode[w.ID])
+	if conflict != nil {
+		return nil, nil, conflict.Error()
 	}
+	r.Requires = merged
 	// A candidate must not interrupt its own live condition. Protect the
 	// trial graph only, so an unselected candidate has no effect on others.
 	base := w.target
@@ -303,11 +319,27 @@ func (w *workingNode) place(r Request) (*choice, []string, string) {
 		}
 	}
 	err := w.visitSets(r.Requires, func(cards []domain.GPU) {
-		g := r.Requires.GPU
-		a := Allocation{Rank: r.Rank, RAM: r.Requires.RAM, VRAM: map[string]domain.Bytes{}, Exclusive: g.Exclusive, Held: true}
+		if ids == nil {
+			ids = []string{}
+		}
+		a := Allocation{Rank: r.Rank, RAM: r.Requires.RAM, VRAM: map[string]domain.Bytes{}, Exclusive: r.Requires.Scope(), Held: true}
 		for _, c := range cards {
-			a.VRAM[c.UUID] = g.VRAM
+			a.VRAM[c.UUID] = r.Requires.GPU.VRAM
 			ids = append(ids, c.UUID)
+		}
+		// Protect one CPU slot for the head job, accounting for commitments
+		// from previous plans as well as this scheduling pass.
+		if w.guard != nil && w.guard.cpu && len(cards) == 0 {
+			for _, ledger := range []Allocations{w.target} {
+				if ledger == nil {
+					continue
+				}
+				usage, err := w.measure(ledger)
+				if err != nil || usage.CPUOnly >= w.CPULimit()-1 {
+					reason = "strict queue protects a CPU-only slot"
+					return
+				}
+			}
 		}
 		if why := w.guard.check(a); why != "" {
 			reason = why

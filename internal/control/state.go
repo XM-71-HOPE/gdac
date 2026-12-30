@@ -212,6 +212,23 @@ func (a Action) fingerprint() (string, error) {
 	return hex.EncodeToString(hash[:]), nil
 }
 
+// Older CLI --exclusive flags used requires.gpu.exclusive. Only swap
+// that field on a copy of a GPU submission, never rewrite a stored receipt.
+func (a Action) matchesExclusiveAlias(want string) bool {
+	if a.Kind != "submit" || a.Spec == nil || a.Spec.Requires.GPU.VRAM <= 0 {
+		return false
+	}
+	spec := *a.Spec
+	r := &spec.Requires
+	if (r.Exclusive == "") == (r.GPU.Exclusive == "") {
+		return false
+	}
+	r.Exclusive, r.GPU.Exclusive = r.GPU.Exclusive, r.Exclusive
+	a.Spec = &spec
+	key, err := a.fingerprint()
+	return err == nil && key == want
+}
+
 // Apply deduplicates user actions across retries, including submissions.
 func (s *State) Apply(a Action) (*Job, error) {
 	if a.Node != nil {
@@ -232,7 +249,7 @@ func (s *State) Apply(a Action) (*Job, error) {
 		return nil, err
 	}
 	if r, ok := s.Requests[a.RequestID]; ok {
-		if r.Fingerprint != key || r.Job == "" {
+		if r.Job == "" || r.Fingerprint != key && !a.matchesExclusiveAlias(r.Fingerprint) {
 			return nil, diagnostic.Errorf("request_id_conflict", "request ID already used for different parameters")
 		}
 		return s.Jobs[r.Job], nil

@@ -194,7 +194,9 @@ func specTOML(s domain.Spec) ([]byte, error) {
 	normalize(doc)
 	req := doc["requires"].(map[string]any)
 	req["ram"] = s.Requires.RAM.String()
-	req["gpu"].(map[string]any)["vram"] = s.Requires.GPU.VRAM.String()
+	if g, ok := req["gpu"].(map[string]any); ok {
+		g["vram"] = s.Requires.GPU.VRAM.String()
+	}
 	return toml.Marshal(doc)
 }
 

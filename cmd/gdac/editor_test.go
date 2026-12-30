@@ -329,3 +329,22 @@ func TestDraftErrorScroll(t *testing.T) {
 		t.Fatal("edit lost the original draft")
 	}
 }
+
+func TestCPUOnlyEditorT80(t *testing.T) {
+	spec, err := domain.ParseSpec([]byte(`name="prep"
+[requires]
+ram="1 GiB"
+[commands]
+start="true"`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	doc, err := specTOML(spec)
+	if err != nil || bytes.Contains(doc, []byte("[requires.gpu]")) {
+		t.Fatal(string(doc), err)
+	}
+	got, err := domain.ParseSpec(doc)
+	if err != nil || !reflect.DeepEqual(got, spec) || describeSpec(got).count != "0" {
+		t.Fatal(got, err)
+	}
+}

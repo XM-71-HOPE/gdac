@@ -69,7 +69,9 @@ func (s *detailSheet) job(j *control.Job) {
 	r := j.Spec.Requires
 	g := r.GPU
 	cards := fmt.Sprint(max(1, g.Count))
-	if g.Count == domain.All {
+	if g.IsZero() {
+		cards = "0 (CPU only)"
+	} else if g.Count == domain.All {
 		cards = "all"
 	} else if len(g.Cards) > 0 {
 		cards = fmt.Sprint(len(g.Cards))
@@ -101,7 +103,7 @@ func (s *detailSheet) job(j *control.Job) {
 	s.field("GPUs", cards)
 	s.field("VRAM / GPU", g.VRAM)
 	s.field("Host RAM", r.RAM)
-	s.field("Access", jobAccess(g.Exclusive))
+	s.field("Access", jobAccess(r.Scope()))
 	s.field("Environment", runtime)
 	if selected, ok := j.Inputs["gdac-environment"]; ok {
 		s.field("Selected", selected.Version)
@@ -252,6 +254,9 @@ func (s *detailSheet) node(id string) {
 	s.field("Sharing", yes(n.Concurrent))
 	s.field("Backfill", yes(n.Backfill))
 	s.field("Auto-copy", yes(!facts.DeclineAuto))
+	if facts.Policy != nil {
+		s.field("CPU-only jobs", n.CPULimit())
+	}
 	s.field("Labels", strings.Join(n.Labels, ", "))
 	sample := ""
 	if facts.SampledAt > 0 {

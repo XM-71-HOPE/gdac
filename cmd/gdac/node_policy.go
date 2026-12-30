@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"strconv"
 	"strings"
 
 	"gdac/internal/api"
@@ -30,6 +31,12 @@ func nodePolicy(ctx context.Context, c *api.Client, o commonOptions, args []stri
 	switch args[2] {
 	case "labels":
 		e.Labels = parseNodeLabels(args[3])
+	case "max-cpu-only-jobs":
+		n, err := strconv.Atoi(args[3])
+		if err != nil {
+			return errors.New("expected an integer")
+		}
+		e.MaxCPUOnlyJobs = &n
 	case "sharing", "backfill", "auto-transfer":
 		enabled := args[3] == "on" || args[3] == "true"
 		if !enabled && args[3] != "off" && args[3] != "false" {
@@ -44,7 +51,7 @@ func nodePolicy(ctx context.Context, c *api.Client, o commonOptions, args []stri
 			e.AcceptAutoTransfer = &enabled
 		}
 	default:
-		return errors.New("choose sharing, backfill, auto-transfer or labels")
+		return errors.New("unknown node setting, see gdac help node")
 	}
 	a := control.Action{Kind: "node-policy", RequestID: o.request, Node: e}
 	var saved control.NodePolicy
@@ -55,7 +62,7 @@ func nodePolicy(ctx context.Context, c *api.Client, o commonOptions, args []stri
 		return printJSON(out, saved)
 	}
 	if v := terminalReport(out); v != nil {
-		var setting [2]string
+		setting := [2]string{args[2], clean(args[3])}
 		switch {
 		case e.Concurrent != nil && saved.Concurrent != nil:
 			setting = [2]string{"Sharing", onOff(*saved.Concurrent)}

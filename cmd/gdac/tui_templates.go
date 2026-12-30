@@ -105,7 +105,9 @@ func readTemplateSummary(home, name string) (templateSummary, error) {
 func describeSpec(spec domain.Spec) templateSummary {
 	g := spec.Requires.GPU
 	count := fmt.Sprint(max(1, int(g.Count), len(g.Cards)))
-	if g.Count == domain.All {
+	if g.IsZero() {
+		count = "0"
+	} else if g.Count == domain.All {
 		count = "all"
 	}
 	env := spec.Environment.Package

@@ -166,7 +166,7 @@ func (r *report) job(st api.Status, j *control.Job) {
 		}
 	}, func(r *report) {
 		r.heading("Requirements")
-		r.fields([2]string{"GPUs", fields.count}, [2]string{"VRAM/GPU", fields.vram}, [2]string{"Host RAM", fields.ram}, [2]string{"Access", jobAccess(j.Spec.Requires.GPU.Exclusive)}, [2]string{"Environment", fields.environment})
+		r.fields([2]string{"GPUs", fields.count}, [2]string{"VRAM/GPU", fields.vram}, [2]string{"Host RAM", fields.ram}, [2]string{"Access", jobAccess(j.Spec.Requires.Scope())}, [2]string{"Environment", fields.environment})
 	})
 	if r.width > 0 {
 		if why != "" {

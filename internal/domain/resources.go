@@ -182,15 +182,50 @@ type GPURequest struct {
 }
 
 type Requirements struct {
-	Node NodeMatch  `json:"node,omitempty"`
-	RAM  Bytes      `json:"ram"`
-	GPU  GPURequest `json:"gpu"`
+	Node      NodeMatch  `json:"node,omitempty"`
+	RAM       Bytes      `json:"ram"`
+	GPU       GPURequest `json:"gpu,omitzero"`
+	Exclusive Exclusive  `json:"exclusive,omitempty"`
+}
+
+// Only omission means CPU-only. An explicitly empty or malformed table
+// must not silently turn a training job into a CPU job.
+func (g GPURequest) IsZero() bool {
+	return g.VRAM == 0 && g.Cards == nil && g.Count == 0 && !g.SameModel && g.Exclusive == "" && g.Model == "" && g.Vendor == "" && g.Labels == nil
+}
+
+func (g *GPURequest) UnmarshalJSON(data []byte) error {
+	type fields GPURequest
+	d := json.NewDecoder(bytes.NewReader(data))
+	d.DisallowUnknownFields()
+	var v fields
+	if err := d.Decode(&v); err != nil {
+		return err
+	}
+	if v.VRAM <= 0 {
+		return errors.New("RAM and per-card VRAM must be positive")
+	}
+	*g = GPURequest(v)
+	return nil
+}
+
+func (r Requirements) Scope() Exclusive {
+	if r.Exclusive != "" {
+		return r.Exclusive
+	}
+	return r.GPU.Exclusive
 }
 
 func (r Requirements) Validate() error {
 	g := r.GPU
-	if r.RAM <= 0 || g.VRAM <= 0 {
+	if r.RAM <= 0 || (!g.IsZero() && g.VRAM <= 0) {
 		return errors.New("RAM and per-card VRAM must be positive")
+	}
+	if !r.Exclusive.Valid() || r.Exclusive != "" && g.Exclusive != "" && r.Exclusive != g.Exclusive {
+		return errors.New("invalid or conflicting exclusive settings")
+	}
+	if g.IsZero() && r.Scope() == ExclusiveGPU {
+		return errors.New("GPU exclusivity requires a GPU request")
 	}
 	if !g.Exclusive.Valid() {
 		return fmt.Errorf("unknown exclusivity %q", g.Exclusive)

@@ -143,6 +143,9 @@ func (s Spec) Validate() error {
 			return err
 		}
 	}
+	if p := s.Prefers.GPU; s.Requires.GPU.IsZero() && (p.Model != "" || p.Vendor != "" || len(p.Labels) > 0) {
+		return errors.New("GPU preferences require a GPU request")
+	}
 	e := s.Environment
 	if e.Package != "" {
 		if e.Requirement().Validate() != nil || e.Runtime != "" || e.Config.Manager != "" || len(e.Config.Dependencies) > 0 || e.Config.Project != "" || e.Config.Image != "" {
