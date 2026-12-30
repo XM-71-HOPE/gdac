@@ -15,6 +15,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"gdac/internal/config"
 	"gdac/internal/control"
 	"gdac/internal/domain"
 	"gdac/internal/executor"
@@ -138,6 +139,17 @@ func (s *server) paths(j *control.Job) (map[string]string, error) {
 	select {
 	case err := <-check:
 		check <- err
+		// A cached digest is not authority to follow a replacement symlink.
+		// Leave first-pass integrity failures to verifier so it can report
+		// missing inputs and permit ordinary transfer repair.
+		if err == nil {
+			for alias, path := range p {
+				v := s.catalog.Versions[j.Inputs[alias].Ref()]
+				if v.Replicas[s.cfg.ID].Origin == "link" && config.CheckRootDir(path) != nil {
+					return nil, errors.New(control.InputUnavailable)
+				}
+			}
+		}
 		return p, err
 	default:
 		return nil, executor.ErrChecking

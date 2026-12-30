@@ -105,6 +105,7 @@ func initialize(args []string, out io.Writer) error {
 }
 
 type commonOptions struct {
+	explicitDir bool
 	via         string
 	explicitVia bool
 	dir         string

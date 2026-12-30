@@ -34,6 +34,11 @@ func (o *commonOptions) parseCommand(args []string) ([]string, error) {
 	f.Func("request-id", "idempotency key", oneOption(&o.request))
 	err := f.Parse(args)
 	rest := f.Args()
+	f.Visit(func(v *flag.Flag) {
+		if v.Name == "dir" {
+			o.explicitDir = true
+		}
+	})
 	if legacy != "" {
 		return nil, migration(rest, legacy)
 	}
@@ -107,6 +112,18 @@ func (o *commonOptions) parseCommand(args []string) ([]string, error) {
 	switch root {
 	case "node":
 		switch action {
+		case "roots":
+			if len(tail) == 0 {
+				return []string{"help", "node", "roots"}, nil
+			}
+			if len(tail) == 2 && helpFlag(tail[1]) {
+				return []string{"help", "node", "roots", tail[0]}, nil
+			}
+			if tail[0] == "list" && slices.Contains(tail[1:], "--json") {
+				o.json = true
+				tail = slices.DeleteFunc(slices.Clone(tail), func(arg string) bool { return arg == "--json" })
+			}
+			return append([]string{"roots"}, tail...), nil
 		case "inspect":
 			if len(tail) != 1 {
 				return nil, errors.New("usage: gdac node inspect NODE")

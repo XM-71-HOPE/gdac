@@ -63,11 +63,19 @@ func (s *server) require(level cluster.Access, next http.HandlerFunc) http.Handl
 			return
 		}
 		ctx := context.WithValue(r.Context(), grantKey{}, clientGrant{id, level})
-		if s.worker != nil {
+		remote := s.worker
+		if s.entry != nil {
+			remote = s.entry
+		}
+		if remote != nil {
 			// Logs and outputs are served by their owner. Detached workers
 			// must get a fresh authorization from a voter before each read.
 			var allow bool
-			if err := s.worker.Call(ctx, "", "/v1/worker/authorize", id, &allow); err != nil {
+			path := "/v1/worker/authorize"
+			if r.URL.Path == "/v1/package-roots" {
+				path = "/v1/worker/authorize-roots"
+			}
+			if err := remote.Call(ctx, "", path, id, &allow); err != nil {
 				http.Error(w, "cannot confirm client access", 503)
 				return
 			}

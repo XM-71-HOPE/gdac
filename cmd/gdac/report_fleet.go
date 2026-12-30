@@ -368,4 +368,8 @@ func (r *report) node(st api.Status, n nodeDetail) {
 		}
 		r.table([]string{"Job", "Name", "State", "Devices"}, rows, true)
 	}
+	if st.Access == cluster.Operator || st.Access == cluster.Admin {
+		fmt.Fprintln(r)
+		r.line(0, "", "Package roots: gdac node roots list --node "+n.ID)
+	}
 }

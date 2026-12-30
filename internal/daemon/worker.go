@@ -74,7 +74,7 @@ func (s *server) workerRequest(w http.ResponseWriter, r *http.Request) {
 		if !readJSON(w, r, &export) {
 			return
 		}
-	case "/v1/worker/authorize":
+	case "/v1/worker/authorize", "/v1/worker/authorize-roots":
 		if !readJSON(w, r, &clientID) {
 			return
 		}
@@ -94,7 +94,7 @@ func (s *server) workerRequest(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		p := v.Network.Nodes[id]
-		if p.Kind() != cluster.Worker && !(p.Kind() == cluster.Entry && (r.URL.Path == "/v1/worker/export")) {
+		if p.Kind() != cluster.Worker && !(p.Kind() == cluster.Entry && (r.URL.Path == "/v1/worker/export" || r.URL.Path == "/v1/worker/authorize-roots")) {
 			http.Error(w, "worker membership required", 403)
 			return
 		}
@@ -118,8 +118,9 @@ func (s *server) workerRequest(w http.ResponseWriter, r *http.Request) {
 			respond(w, cleanupEvidence(st, id, instances))
 			return
 		}
-		if r.URL.Path == "/v1/worker/authorize" {
-			respond(w, v.Network.Allows(clientID, cluster.Operator))
+		if r.URL.Path == "/v1/worker/authorize" || r.URL.Path == "/v1/worker/authorize-roots" {
+			online := r.URL.Path == "/v1/worker/authorize" || v.Confirmed(id, time.Now().UnixMilli())
+			respond(w, online && v.Network.Allows(clientID, cluster.Operator))
 			return
 		}
 		if r.URL.Path == "/v1/worker/leave" {

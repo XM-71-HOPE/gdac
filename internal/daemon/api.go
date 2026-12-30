@@ -75,6 +75,7 @@ func (s *server) routes() http.Handler {
 	mux.HandleFunc("GET /v1/status", s.require(cluster.Viewer, s.status))
 	mux.HandleFunc("GET /v1/snapshot", s.require(cluster.Viewer, s.status))
 	mux.HandleFunc("GET /v1/exports/{digest}", s.exportPackage)
+	mux.HandleFunc("GET /v1/package-roots", s.require(cluster.Operator, s.showRoots))
 	mux.HandleFunc("GET /v1/outputs/{id}", s.require(cluster.Operator, s.outputs))
 	mux.HandleFunc("GET /v1/outputs/{id}/subtree", s.require(cluster.Operator, s.outputs))
 	mux.HandleFunc("POST /v1/storage", s.require(cluster.Viewer, s.storageAction))
@@ -91,7 +92,7 @@ func (s *server) routes() http.Handler {
 			s.peer(w, r)
 			return
 		}
-		exporting := r.Method == "GET" && (strings.HasPrefix(r.URL.Path, "/v1/exports/"))
+		exporting := r.Method == "GET" && (strings.HasPrefix(r.URL.Path, "/v1/exports/") || r.URL.Path == "/v1/package-roots")
 		if s.cfg.Kind() == cluster.Entry && !exporting {
 			s.relay(w, r)
 			return
@@ -108,7 +109,9 @@ func (s *server) routes() http.Handler {
 			}
 			ctx, cancel := context.WithTimeout(r.Context(), timeout)
 			defer cancel()
-			if strings.HasPrefix(r.URL.Path, "/v1/entry/") {
+			if r.URL.Path == "/v1/worker/withdraw-root" {
+				s.withdrawRoot(w, r.WithContext(ctx))
+			} else if strings.HasPrefix(r.URL.Path, "/v1/entry/") {
 				s.entryRequest(w, r.WithContext(ctx))
 			} else {
 				s.workerRequest(w, r.WithContext(ctx))

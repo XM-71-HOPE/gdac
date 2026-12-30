@@ -83,6 +83,8 @@ func (o *commonOptions) run(ctx context.Context, args []string, in io.Reader, ou
 		o.request = config.ID()
 	}
 	switch args[0] {
+	case "roots":
+		return o.roots(ctx, args[1:], out)
 	case "revoke":
 		if len(args) == 2 {
 			args = []string{"revoke", "--dir", config.Root(), args[1]}

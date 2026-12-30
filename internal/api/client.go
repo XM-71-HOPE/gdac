@@ -307,11 +307,14 @@ func unknownResult(err error) error {
 }
 
 func mutating(path string, in any) bool {
+	if path == "/v1/worker/withdraw-root" {
+		return true
+	}
 	if in == nil || path == "/v1/check" || path == CheckDetails || strings.HasPrefix(path, "/v1/worker/") || strings.HasPrefix(path, "/v1/entry/") {
 		return false
 	}
 	if a, ok := in.(StorageAction); ok {
-		return a.Kind != "storage" && ((a.Kind != "gc" && a.Kind != "prune" && a.Kind != "forget") || a.Apply)
+		return a.Kind != "storage" && a.Kind != "roots" && ((a.Kind != "gc" && a.Kind != "prune" && a.Kind != "forget") || a.Apply)
 	}
 	return true
 }

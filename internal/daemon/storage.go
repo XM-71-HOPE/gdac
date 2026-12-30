@@ -14,6 +14,7 @@ import (
 
 	"gdac/internal/api"
 	"gdac/internal/cluster"
+	"gdac/internal/config"
 	"gdac/internal/control"
 	"gdac/internal/local"
 	"gdac/internal/packages"
@@ -83,32 +84,6 @@ func (s *server) recordFor(ctx context.Context, remote string, update func(*cont
 	}
 }
 
-func (s *server) permitted(dir string) bool {
-	if !filepath.IsAbs(dir) || filepath.Clean(dir) != dir {
-		return false
-	}
-	roots := append(slices.Clone(s.cfg.LinkRoots), filepath.Join(s.dir, "inbox"))
-	for _, root := range roots {
-		if !filepath.IsAbs(root) || root == "/" {
-			continue
-		}
-		rel, err := filepath.Rel(root, dir)
-		if err != nil || (rel != "." && !filepath.IsLocal(rel)) {
-			continue
-		}
-		if root != filepath.Join(s.dir, "inbox") {
-			if x, _ := filepath.Rel(s.dir, dir); filepath.IsLocal(x) {
-				continue
-			}
-			if x, _ := filepath.Rel(dir, s.dir); filepath.IsLocal(x) {
-				continue
-			}
-		}
-		return true
-	}
-	return false
-}
-
 func (s *server) manifestPath(digest string) string {
 	return filepath.Join(s.storage.Root, "manifests", digest)
 }
@@ -132,7 +107,8 @@ func (s *server) replicaPath(v *control.Version) (string, error) {
 		return s.outputPath(r.Job, r.Path)
 	}
 	if r.Origin == "link" {
-		if !s.permitted(r.Path) {
+		roots, err := config.ReadRoots(s.dir, s.cfg.LinkRoots)
+		if err != nil || !roots.Allows(r.Path) {
 			return "", errors.New("link outside approved roots")
 		}
 		return r.Path, nil
@@ -176,6 +152,18 @@ func (s *server) storageAction(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			node, remote = a.Target, a.Target
+		}
+		if a.Kind == "roots" {
+			if !v.Confirmed(node, time.Now().UnixMilli()) {
+				http.Error(w, "cannot confirm package roots on an offline or unconfirmed node", 409)
+				return
+			}
+			if remote != "" {
+				respond(w, api.Roots{Node: node, Endpoint: v.Network.Nodes[node].API})
+				return
+			}
+			s.showRoots(w, r)
+			return
 		}
 	}
 	if isInstanceAction(a.Kind) {
@@ -358,6 +346,18 @@ func (s *server) storageAction(w http.ResponseWriter, r *http.Request) {
 	}
 	err := s.recordFor(ctx, remote, func(st *control.State, f control.Fleet) error {
 		c := &st.Catalog
+		// Recheck on each snapshot. Root withdrawal also advances the state
+		// revision, so a scan started before withdrawal cannot commit late.
+		if remote == "" && (a.Kind == "link" || a.Kind == "verify" && checked.Replicas[node].Origin == "link") {
+			path := a.Path
+			if a.Kind == "verify" {
+				path = checked.Replicas[node].Path
+			}
+			roots, err := s.readRoots()
+			if err != nil || !roots.Allows(path) {
+				return errors.New("package root changed, recheck local access")
+			}
+		}
 		if err := checkReceipt(st, f, remote, op); err != nil {
 			return err
 		}

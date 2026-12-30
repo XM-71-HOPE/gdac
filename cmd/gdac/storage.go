@@ -78,6 +78,10 @@ func storageArgs(a *api.StorageAction, args []string) error {
 	}
 	args = operands
 	switch a.Kind {
+	case "roots":
+		if len(args) != 0 {
+			return errors.New("usage: gdac node roots list [--node NODE]")
+		}
 	case "gc":
 		if len(args) == 3 && (args[1] == "--pin" || args[1] == "--unpin") && identity.ValidName(args[2]) {
 			a.Kind = "instance-" + strings.TrimPrefix(args[1], "--")

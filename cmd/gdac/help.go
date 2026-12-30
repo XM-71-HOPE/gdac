@@ -75,6 +75,7 @@ var subcommands = map[string][]helpTopic{
 		{"preparation-lookahead NODE COUNT", "Limit additional queued jobs to prepare (default 1)", ""},
 		{"auto-gc NODE on|off", "Clean up eligible job environments automatically (default on)", ""},
 		{"instance-retention NODE DURATION", "Retain eligible environments before auto-GC (default 7d)", ""},
+		{"roots list | add PATH | remove PATH [--force]", "Query or edit Package Roots", "gdac [--json] [--via VOTER] node roots list [--node NODE]\n" + replicaTarget + "\nRequires Operator access. Run edits locally, outside the TUI.\ngdac node roots add PATH [--dir NODE_DIR]\ngdac node roots remove PATH [--force] [--dir NODE_DIR]\nChanges apply immediately. Removal requires a reachable voter and an online node.\nUse --force to revoke access without deleting links or files.\nAfter restoring access, run gdac package verify for affected links.\nExample: gdac --via desk node roots list --node rent\nOn rent: gdac node roots add /mnt/data"},
 		{"gc NODE [--dry-run | --apply | --pin ID | --unpin ID]", "Preview or apply cleanup of unused environment instances", "Select a voting host or an online worker."},
 	},
 	"network": {
@@ -154,6 +155,9 @@ func lookupTopic(name string) (helpTopic, bool) {
 }
 
 func showHelp(out io.Writer, args []string) error {
+	if len(args) == 3 && args[0] == "node" && args[1] == "roots" && (args[2] == "list" || args[2] == "add" || args[2] == "remove") {
+		args = args[:2]
+	}
 	if len(args) > 2 {
 		return fmt.Errorf("usage: gdac help [COMMAND [ACTION]]")
 	}

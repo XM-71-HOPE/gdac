@@ -195,7 +195,11 @@ func observeStorage(st *control.State, node, session string, r *control.StorageR
 	}
 	op.Result = result
 	op.CompletedAt = time.Now().Unix()
-	op.Path = ""
+	// The voter must still be able to fence a completed but uncommitted
+	// link or verify receipt when the host withdraws a root.
+	if op.Kind != "link" && op.Kind != "verify" {
+		op.Path = ""
+	}
 }
 
 const maxStorageRowsBytes = 64 << 10
