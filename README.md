@@ -63,6 +63,7 @@ Jobs without that pair can run to completion.
 | Automate a workflow | [Scripts](website/src/content/docs/automation/scripts.md) and the [GDAC skill](skills/gdac/SKILL.md) |
 | Route an agent's compute through GDAC | [Install the skill](website/src/content/docs/guides/install-agent-skill.mdx) and [try a job](website/src/content/docs/automation/agents.md) |
 | Work on GDAC | [Contributing](CONTRIBUTING.md), [design notes](docs/design/README.md) and [validation](DEVELOPMENT.md) |
+| Report a suspected vulnerability | [How to report it privately](SECURITY.md) |
 
 ## Alpha releases
 

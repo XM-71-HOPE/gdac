@@ -62,7 +62,11 @@ We tested all three tags on loopback with simulated GPU capacity. Real
 multi-GPU training, rented machines and a live Docker engine still need
 validation. GDAC requires a [coordinated network upgrade](/gdac/installation/#upgrade-a-network).
 
-When reporting a discrepancy, include the revision, a minimal example,
+If you suspect a security issue, follow the
+[security policy](https://github.com/XM-71-HOPE/gdac/security/policy)
+to report it privately. Keep the details out of public issues and pull requests.
+
+For other discrepancies, include the revision, a minimal example,
 what you expected and what happened. Remove private paths, credentials,
 invitations and sensitive job output. The repository's `DEVELOPMENT.md`
 records which scenarios have been tested and the limits of those checks.

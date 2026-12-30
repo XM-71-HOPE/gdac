@@ -14,6 +14,8 @@ See [validation and limits](DEVELOPMENT.md), [design docs](docs/design/README.md
 [contributing](CONTRIBUTING.md).
 
 GDAC targets a small fleet with trusted voting hosts and mutually trusted job operators.
+Read the [security policy](SECURITY.md) for examples of what each host
+can access and how to report a suspected vulnerability privately.
 Use disposable inputs for initial trials. Test the real checkpoint and
 resume commands for each workload before relying on automated preemption.
 

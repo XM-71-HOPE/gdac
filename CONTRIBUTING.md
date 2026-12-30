@@ -1,5 +1,8 @@
 # Working on GDAC
 
+If you suspect a security issue, [report it privately](SECURITY.md).
+Keep the details and any proposed fix out of public issues and pull requests.
+
 - Default to English in the UI, including the CLI, TUI, help text, and errors.
   Keep user-supplied names, paths, and command output intact.
 - Use `feat: <short summary>` for commit subjects, for example

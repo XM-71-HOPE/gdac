@@ -26,6 +26,19 @@ exit. Neither event alone proves that scratch can be removed.
 This review checked the design against the code. The new cleanup cases
 await implementation and execution. No live files were removed.
 
+## Security reporting before public release
+
+We checked the [security policy](SECURITY.md) against the node roles,
+client access checks and Worker publication rules. The documentation
+site built 30 pages and passed its internal link and download checks.
+This was a documentation review. No vulnerability report was submitted.
+
+The repository was private at review time. When it goes public,
+[enable private vulnerability reporting](https://docs.github.com/en/code-security/how-tos/report-and-fix-vulnerabilities/configure-vulnerability-reporting/configure-for-a-repository)
+and confirm that a signed-in user without repository privileges can see
+**Report a vulnerability** on the Advisories page. Check this before
+announcing the release. Adding `SECURITY.md` alone doesn't enable the form.
+
 ## Alpha 3 release checks
 
 The initial candidate at `afdcda1` included the H and L dashboard
