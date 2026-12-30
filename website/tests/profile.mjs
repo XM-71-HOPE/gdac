@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 
 // Check the selected build before deciding whether older releases can skip
@@ -17,6 +18,15 @@ export function checkProfile(hasWorkloads, version) {
   assert.ok(row, 'Missing installation guide entry for ' + profile);
   const { revision, modified } = version();
   assert.equal(modified, false, 'Expected a clean release build');
+  // A release cannot include its own commit ID in its installation guide.
+  if (profile === 'alpha.3') {
+    const tag = 'refs/tags/v0.1.0-' + profile;
+    const expected = execFileSync('git', ['rev-parse', '--verify', tag + '^{commit}'], {
+      cwd: new URL('../../', import.meta.url), encoding: 'utf8',
+    }).trim();
+    assert.equal(revision, expected, 'Unexpected revision for ' + profile);
+    return;
+  }
   const revisions = [...row.matchAll(/`([a-f0-9]{7})`/g)].map(match => match[1]);
   assert.ok(revisions.includes(revision.slice(0, 7)),
     'Unexpected revision for ' + profile + ' (' + revision + ')');

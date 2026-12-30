@@ -60,14 +60,22 @@ gdac --version
 
 ## Check the revision
 
-`gdac --version` prints the Git revision recorded when the binary was
-built. Compare its first seven characters with the table below. The
-two original pilot builds predate a Git metadata change. Each pilot
-revision identifies the same source tree as the tag in its row.
+`gdac --version` prints the Git revision recorded when the client was
+built. In a clone with the Alpha 3 tag, compare the two revisions.
+
+```sh
+git rev-parse --verify 'refs/tags/v0.1.0-alpha.3^{commit}'
+gdac --version
+```
+
+The full commit ID should match. For the earlier releases, compare
+the first seven characters with the table. The original pilot builds
+predate a Git metadata change. Each pilot revision identifies the same
+source tree as the tag in its row.
 
 | Git tag | Tag revision | Pilot build | What this version adds |
 | --- | --- | --- | --- |
-| `v0.1.0-alpha.3` | `afdcda1` | — | CPU-only jobs, output publication, package roots and storage limits. |
+| `v0.1.0-alpha.3` | See command above | — | CPU-only jobs, output publication, package roots and storage limits. |
 | `v0.1.0-alpha.2` | `1e646e3` | `26df1f4` | Entry nodes can also store and transfer packages. |
 | `v0.1.0-alpha.1` | `c5ff3fe` | `c6cf9ac` | GPU jobs and Entry nodes that relay requests. |
 

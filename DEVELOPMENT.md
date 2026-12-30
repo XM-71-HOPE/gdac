@@ -15,18 +15,31 @@ the release criteria. This page records what has actually been tested.
 
 ## Alpha 3 release checks
 
-The local tag `v0.1.0-alpha.3` points to `afdcda1`, including the H and L
-dashboard shortcuts. We built the tag in two clean local clones on Linux
-amd64 with Go 1.27.5. Both copies of each program matched byte for byte.
+The initial candidate at `afdcda1` included the H and L dashboard
+shortcuts. The final local tag also includes the Alpha 3 documentation
+and compatibility checks. To identify the tagged commit, run
+`git rev-parse --verify 'refs/tags/v0.1.0-alpha.3^{commit}'`.
+
+We built the initial candidate in two clean local clones on Linux amd64
+with Go 1.27.5. Both copies of each program matched byte for byte.
 The earlier build from the same commit before tagging had a different
 module version. Check both programs with `go version -m bin/gdac bin/gdacd`
 when assembling release archives. The CLI alone reports the revision.
 
 The [installation guide](website/src/content/docs/installation.md#check-the-revision)
-on `main` lists the three tag revisions. The [documentation tests](website/README.md#test-the-exercises)
+explains how to identify each release. The [documentation tests](website/README.md#test-the-exercises)
 rejected Alpha 2 under the Alpha 3 profile and Alpha 1 under the Alpha 2
 profile. The updated site built 30 pages, passed internal link and
 download checks, and the standalone skill passed its format check.
+
+We rehearsed moving the local tag in an isolated clone. The Alpha 3
+profile accepted the new build and rejected the earlier `afdcda1`
+client even though both expose the same commands. The revised guide
+and tests passed the site build, 25 offline tests and six loopback
+exercises with virtual GPU capacity. The repository checks also passed
+with `go test ./...`, `go test -race ./...` and `go vet ./...`. Go
+reused cached results for some packages. The race run executed the
+integration suite again.
 
 | Local tag | Offline documentation tests | Loopback exercises |
 | --- | --- | --- |

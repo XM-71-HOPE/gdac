@@ -68,8 +68,11 @@ node --test --test-concurrency=1 tests/first-job.mjs tests/books.mjs tests/netwo
 ```
 
 Use `alpha.1`, `alpha.2` or `alpha.3` to check the feature set and the
-clean client revision against the installation guide. The two workload
-tests skip on Alpha 1 and Alpha 2. Both must pass on Alpha 3.
+clean client revision. Run the Alpha 3 tests from a clone containing
+the `v0.1.0-alpha.3` tag. They compare the full client revision with
+the commit that tag names. Alpha 1 and Alpha 2 accept the tag and pilot
+revisions listed in the installation guide. The two workload tests
+skip on Alpha 1 and Alpha 2. Both must pass on Alpha 3.
 For a build without Git metadata, `alpha` checks the older feature set
 and `development` checks the current one. These two profiles skip the
 revision check. The producer and consumer come directly
