@@ -167,6 +167,7 @@ type commandBar struct {
 	lineEditor
 	index           int
 	draft           string
+	scriptVerb      string // hide inline scripts in history and command headings
 	hint            string
 	confirm         string
 	voter           string
@@ -228,6 +229,7 @@ func (d *dashboard) commandInput(k rune) {
 			d.command = nil
 			return
 		}
+		b.scriptVerb = ""
 		if b.confirm == "" {
 			var opts commonOptions
 			rest, err := opts.parseCommand(args)
@@ -245,6 +247,9 @@ func (d *dashboard) commandInput(k rune) {
 				if err := standaloneOnly(rest); err != nil {
 					*b = commandBar{index: len(d.historyLines), hint: err.Error()}
 					return
+				}
+				if (rest[0] == "submit" || rest[0] == "check") && slices.Contains(rest[1:], "--") {
+					b.scriptVerb = rest[0]
 				}
 				if rest[0] == "invite" {
 					var invite inviteOptions
@@ -271,7 +276,7 @@ func (d *dashboard) commandInput(k rune) {
 			b.hint = "Confirmation did not match"
 			return
 		}
-		if n := len(d.historyLines); n == 0 || d.historyLines[n-1] != line {
+		if n := len(d.historyLines); b.scriptVerb == "" && (n == 0 || d.historyLines[n-1] != line) {
 			d.historyLines = append(d.historyLines, line)
 			if len(d.historyLines) > 50 {
 				d.historyLines = d.historyLines[1:]
@@ -338,6 +343,13 @@ func (d *dashboard) commandKey(width, used int) string {
 
 // The command line occupies the two footer rows in every view. The result
 // floats over the same live view with its own scroll position.
+func (b *commandBar) heading() string {
+	if b.scriptVerb != "" {
+		return b.scriptVerb + " -- [script]"
+	}
+	return string(b.text)
+}
+
 func (d *dashboard) drawCommand(lines []string, width int) {
 	b := d.command
 	if b.result != nil {
@@ -350,7 +362,7 @@ func (d *dashboard) drawCommand(lines []string, width int) {
 		prefix = " :"
 	}
 	if b.running || b.confirm != "" {
-		lines[row] = d.paint(teal, cell(prefix+string(b.text), width))
+		lines[row] = d.paint(teal, cell(prefix+b.heading(), width))
 	} else {
 		lines[row] = d.paint(teal, prefix) + d.paint(bright, b.visible(width-len(prefix)))
 	}
@@ -411,7 +423,7 @@ func (d *dashboard) drawCommandResult(lines []string, width int) {
 		note = fmt.Sprintf("%d–%d / %d", b.top+1, b.top+b.page, len(b.rows))
 	}
 	rule := d.paint(edge, strings.Repeat("─", inner))
-	rows := []string{d.paint(style, cell(":"+string(b.text), inner)), rule}
+	rows := []string{d.paint(style, cell(":"+b.heading(), inner)), rule}
 	rows = append(rows, b.rows[b.top:b.top+b.page]...)
 	keys := "↑↓  e edit Esc back"
 	if inner >= 38 {
@@ -454,8 +466,8 @@ func commandRows(output string, width int) []string {
 	return rows
 }
 
-// Complete command words only. Never expand a path or reinterpret a quoted
-// argument in the command buffer.
+// Complete command words and job flags. Never expand a path or
+// reinterpret a quoted argument in the command buffer.
 func (b *commandBar) complete() {
 	if b.cursor != len(b.text) {
 		return
@@ -484,15 +496,27 @@ func (b *commandBar) complete() {
 	if len(parts) > 0 && parts[0] == "help" {
 		parts = parts[1:]
 	}
-	if len(parts) > 1 {
+	var names []string
+	switch {
+	case len(parts) > 0 && (parts[0] == "submit" || parts[0] == "check") && strings.HasPrefix(prefix, "--"):
+		if slices.Contains(parts, "--") {
+			return
+		}
+		for flag := range jobFlags {
+			if flag != "--details" || parts[0] == "check" {
+				names = append(names, flag)
+			}
+		}
+		slices.Sort(names)
+	case len(parts) == 0:
+		names = commandNames("")
+	case len(parts) == 1:
+		names = commandNames(parts[0])
+	default:
 		return
 	}
-	parent := ""
-	if len(parts) == 1 {
-		parent = parts[0]
-	}
 	var matches []string
-	for _, name := range commandNames(parent) {
+	for _, name := range names {
 		if strings.HasPrefix(name, prefix) {
 			matches = append(matches, name)
 		}

@@ -131,6 +131,8 @@ func (o commonOptions) remote(ctx context.Context, args []string, in io.Reader, 
 		v = &report{Writer: out}
 	}
 	switch args[0] {
+	case "submit", "check":
+		return o.submitJob(ctx, args, out)
 	case "templates":
 		if len(args) != 1 {
 			return errors.New("usage: gdac template list [--short | --shortstat]")
@@ -302,126 +304,6 @@ func (o commonOptions) remote(ctx context.Context, args []string, in io.Reader, 
 			return fmt.Errorf("usage: gdac job %s JOB NAME@VERSION", a.Kind)
 		}
 		a.Job, a.Ref = args[1], args[2]
-	case "submit", "check":
-		if len(args) < 2 {
-			return errors.New("expected a job TOML file")
-		}
-		var file string
-		var details bool
-		var opts domain.Spec
-		var name, description *string
-		for i := 1; i < len(args); i++ {
-			option, value, inline := strings.Cut(args[i], "=")
-			if option == "--publish" {
-				if !inline {
-					i++
-					if i == len(args) {
-						return errors.New("expected --publish NAME@VERSION=SUBDIR")
-					}
-					value = args[i]
-				}
-				ref, path, ok := strings.Cut(value, "=")
-				if !ok {
-					return errors.New("expected --publish NAME@VERSION=SUBDIR")
-				}
-				if err := domain.ValidateOutput(ref, path); err != nil {
-					return err
-				}
-				if opts.Publish == nil {
-					opts.Publish = map[string]string{}
-				}
-				if _, dup := opts.Publish[ref]; dup {
-					return fmt.Errorf("duplicate publication %s", ref)
-				}
-				opts.Publish[ref] = path
-				continue
-			}
-			if option == "--name" || option == "--description" {
-				target := &name
-				if option == "--description" {
-					target = &description
-				}
-				if *target != nil || !inline && i+1 == len(args) {
-					return fmt.Errorf("expected one %s value", option)
-				}
-				if !inline {
-					i++
-					value = args[i]
-				}
-				*target = &value
-				continue
-			}
-			switch args[i] {
-			case "--exclusive", "--exclusive-node":
-				scope := domain.ExclusiveGPU
-				if args[i] == "--exclusive-node" {
-					scope = domain.ExclusiveNode
-				}
-				if old := opts.Requires.GPU.Exclusive; old != "" && old != scope {
-					return diagnostic.Errorf("conflicting_options", "choose either --exclusive or --exclusive-node")
-				}
-				opts.Requires.GPU.Exclusive = scope
-			case "--details":
-				if args[0] != "check" {
-					return errors.New("--details is only for check")
-				}
-				details = true
-			case "--auto-transfer":
-				opts.AutoTransfer = true
-			case "--require", "--when":
-				if i+1 >= len(args) {
-					return fmt.Errorf("%s needs a job condition", args[i])
-				}
-				if args[i] == "--require" {
-					opts.Require = append(opts.Require, args[i+1])
-				} else {
-					opts.When = append(opts.When, args[i+1])
-				}
-				i++
-			default:
-				if strings.HasPrefix(args[i], "-") || file != "" {
-					return fmt.Errorf("unexpected argument %q", args[i])
-				}
-				file = args[i]
-			}
-		}
-		if file == "" {
-			return errors.New("expected a job TOML file or @template")
-		}
-		b, err := jobFile(o.dir, file)
-		if err != nil {
-			return err
-		}
-		spec, err := domain.ParseNamedSpec(b, name)
-		if err != nil {
-			return diagnostic.Wrap("invalid_spec", err)
-		}
-		if description != nil {
-			if err := domain.ValidateDescription(*description); err != nil {
-				return err
-			}
-			spec.Description = *description
-		}
-		if opts.Requires.GPU.Exclusive != "" {
-			spec.Requires.Exclusive = opts.Requires.GPU.Exclusive
-			spec.Requires.GPU.Exclusive = ""
-		}
-		for ref, path := range opts.Publish {
-			if spec.Publish == nil {
-				spec.Publish = map[string]string{}
-			}
-			if _, dup := spec.Publish[ref]; dup {
-				return fmt.Errorf("duplicate publication %s", ref)
-			}
-			spec.Publish[ref] = path
-		}
-		spec.AutoTransfer = spec.AutoTransfer || opts.AutoTransfer
-		spec.Require = append(spec.Require, opts.Require...)
-		spec.When = append(spec.When, opts.When...)
-		a.Kind, a.Spec = "submit", &spec
-		if args[0] == "check" {
-			return o.check(ctx, c, a, details, out)
-		}
 	case "describe":
 		a.Job, a.Description = args[1], args[2]
 	case "rename":
@@ -463,11 +345,19 @@ func (o commonOptions) remote(ctx context.Context, args []string, in io.Reader, 
 }
 
 func (o commonOptions) action(ctx context.Context, c *api.Client, a control.Action, out io.Writer) error {
+	return o.sendAction(ctx, c, a, out, false)
+}
+
+func (o commonOptions) sendAction(ctx context.Context, c *api.Client, a control.Action, out io.Writer, script bool) error {
 	var j control.Job
 	if err := c.Call(ctx, o.via, "/v1/actions", a, &j); err != nil {
 		return &requestError{err, a.RequestID}
 	}
 	if o.json {
+		if script {
+			// The full command remains available through authorized job inspection.
+			j.Spec.Commands.Start = "[redacted]"
+		}
 		return printJSON(out, j)
 	}
 	if v := terminalReport(out); v != nil {

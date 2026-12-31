@@ -1527,3 +1527,47 @@ and `git diff --cached --check` passed. Nothing was staged or deployed.
   rerun. Production readiness rules were unchanged.
 - `go vet ./...`, `git diff --check` and `git diff --cached --check` passed.
   This backend pass did not stage, commit, deploy or contact project users.
+
+## Alpha 4 submission flags and inline scripts (T01, T14, T46)
+
+The CLI and TUI now implement the submission syntax from the earlier
+[shell quoting check](#shell-quoting-for-the-proposed-submission-syntax).
+`submit` and `check` accept one file, one local template or one non-blank
+script argument after `--`. Resource flags fill in or replace fields before
+strict job validation. Host RAM remains required. Omitting GPU options
+creates a CPU-only job. No Runtime permissions or mounts changed.
+
+- **T01.** The client derives the automatic `script-` name from the request
+  ID. A retry returned the same job and name with one execution. Reusing
+  the ID with different command text returned `request_id_conflict`.
+  The inline submission receipt redacts `commands.start` in JSON. The full
+  text remains in the job for execution and authorized inspection. The
+  command bar omits inline scripts from history and from running and result
+  headings. Explicit editing retains the original text.
+- **T14.** A CLI dry run left no marker, job or publication reservation.
+  Invalid and multi-argument scripts returned exit code 2 from `check`.
+  A native submission preserved spaces, newlines, quotes and redirection.
+  Its command ran in `/job` without a variable set only on the client.
+- **T46.** Tests replaced count with cards and cards with a positive count
+  or `all`, preserved other requirements and the original template bytes,
+  rejected competing selectors and duplicate cards, and checked repeated
+  label groups, preferences, dependencies and publication validation.
+  A one-card virtual node accepted a named card override and rejected the
+  original two-card request.
+  An additional CLI smoke test ran four jobs on a virtual node with
+  16 GiB and 12 GiB cards. Named and all-card requests used both devices.
+  A preference selected the second card, and the unmodified template still
+  selected the first. Requiring 13 GiB on all cards failed preflight.
+- `GDAC_RACE_DAEMONS=1 go test -race -count=3 ./integration -run '^TestScriptSubmissionT01T14T46$'`
+  passed with instrumented clients and daemons. The existing
+  `integration/terminal.py` smoke test passed. A separate temporary PTY
+  exercise submitted a quoted command through the TUI and replayed it
+  from the CLI. A fresh request ID produced a second job. Both wrote the
+  expected working directory, and the terminal settings were restored.
+- Tests used isolated temporary deployments, loopback, virtual GPU budgets
+  and offline uv. No production cluster, project data or physical GPU was
+  used. The local toolchain was Go 1.27.5 on Linux amd64.
+- Full uncached `go test ./...` and `go test -race ./...` each passed 288
+  top-level tests across 13 tested packages, including 44 integration
+  cases. Only the opt-in physical NVIDIA probe was skipped. `go vet ./...`,
+  `gofmt -l` on the changed Go files and `git diff --cached --check` passed.

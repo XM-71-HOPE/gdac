@@ -12,8 +12,34 @@ type helpTopic struct {
 
 const (
 	summaries     = "Use -s or --short for a compact list, --shortstat for just the totals."
-	submitOptions = "Options: --name NAME, --description TEXT, --auto-transfer,\n--publish NAME@VERSION=SUBDIR (repeatable),\n--require JOB[:start|closed|success],\n--when JOB:running, --exclusive or --exclusive-node.\nInputs accept exact versions, comparisons and whole-field patterns such as\n1.*.0-alpha.* (one field per *). Stable selectors skip prereleases.\nPrerelease comparisons opt in only their own base version. Publication\nrequires an exact version. Build metadata (+build) is unsupported."
-	nodeDir       = "Use --dir NODE_DIR or GDAC_NODE_DIR to select a local node explicitly."
+	submitOptions = `Choose one source. Put FILE or @TEMPLATE before any multi-value flags.
+For a script, pass exactly one non-blank argument after --, for example
+  gdac submit --ram 1GiB -- 'pwd > outputs/where.txt'
+  gdac check @train --gpu-cards top bottom --prefer-node-id desk
+  gdac submit train.toml --ram 32GiB --vram 12GiB --gpu-count 2
+Scripts run via /bin/sh -c in /job, without the submitting shell's files
+or environment. Only scripts get an automatic name. Use --name to set it.
+For retries, set --request-id ID before submit and reuse the same command.
+Inline scripts are hidden in submit receipts but stored with the job.
+
+Resource overrides
+  --ram SIZE                    Host RAM, required (e.g. 1GiB)
+  --node-id ID                  --prefer-node-id ID
+  --node-labels LABEL ...       --prefer-node-labels LABEL ...
+  --vram SIZE                   Per GPU. Defaults to one card if set.
+  --gpu-count N|all             Positive N or all, replaces named cards
+  --gpu-cards NAME ...          Registered card names, replaces count
+  --gpu-vendor VENDOR           --prefer-gpu-vendor VENDOR
+  --gpu-model MODEL             --prefer-gpu-model MODEL
+  --gpu-labels LABEL ...        --prefer-gpu-labels LABEL ...
+  --gpu-same-model[=false]      Require matching GPU models or clear it
+Omit GPU options for CPU only. GPU preferences require a GPU request.
+Choose at most one of --gpu-count and --gpu-cards.
+Separate labels and card names with spaces. Repeated groups combine
+and replace the corresponding list in the file or template.
+
+` + "Options: --name NAME, --description TEXT, --auto-transfer,\n--publish NAME@VERSION=SUBDIR (repeatable),\n--require JOB[:start|closed|success],\n--when JOB:running, --exclusive or --exclusive-node.\nInputs accept exact versions, comparisons and whole-field patterns such as\n1.*.0-alpha.* (one field per *). Stable selectors skip prereleases.\nPrerelease comparisons opt in only their own base version. Publication\nrequires an exact version. Build metadata (+build) is unsupported."
+	nodeDir = "Use --dir NODE_DIR or GDAC_NODE_DIR to select a local node explicitly."
 )
 
 // Top-level help, command help and the dashboard all use the same entries.
@@ -34,8 +60,8 @@ var helpGroups = []struct {
 		{"jobs [options]", "List open jobs or filter past results", summaries + "\nScope: --open (default), --closed or -a / --all.\nFilters: --node NODE, --state STATE, --since 24h (or 7d).\nUse --search TEXT to match an ID, name or description, ignoring case.\nStates: " + strings.Join(openStates, ", ") + ", " + strings.Join(closedStates, ", ") + ".\nA terminal state or --since selects closed jobs. --since uses closure time.\nUse --sort closed for recent results, or --all --sort closed to include open jobs.\nOrder: --sort priority|submitted|closed, --order asc|desc, -n COUNT.\nExample: gdac jobs --state failed --since 24h"},
 		{"job JOB", "Inspect one job, including closed jobs", "Use the ID for a closed job. With --json, read state for current status and attempts for execution history."},
 		{"new [FILE | @TEMPLATE | --from JOB]", "Edit and preview a job before submitting", "Editor order: GDAC_EDITOR, VISUAL, EDITOR, vi\nCopying a job with --from requires Operator access."},
-		{"check FILE|@TEMPLATE [options]", "Check a job without submitting it", submitOptions + "\nCheck confirmed online nodes at idle capacity. Prefer local inputs.\nWith --auto-transfer or auto_transfer=true, check possible sources too.\nNo files are copied, environments prepared or resources reserved.\nExit 0 for a match, 1 for no match, 2 for invalid or inconclusive checks.\nUse --details for JSON with results, reason codes and per-input sources.\nFor current contention, see gdac job JOB or gdac plan --live."},
-		{"submit FILE|@TEMPLATE [options]", "Submit a job from a file or template", submitOptions},
+		{"check [options] (FILE | @TEMPLATE | -- 'SCRIPT')", "Check a job without submitting it", submitOptions + "\nCheck confirmed online nodes at idle capacity. Prefer local inputs.\nWith --auto-transfer or auto_transfer=true, check possible sources too.\nNo files are copied, environments prepared or resources reserved.\nExit 0 for a match, 1 for no match, 2 for invalid or inconclusive checks.\nUse --details for JSON with results, reason codes and per-input sources.\nFor current contention, see gdac job JOB or gdac plan --live."},
+		{"submit [options] (FILE | @TEMPLATE | -- 'SCRIPT')", "Submit a job from a file, template or script", submitOptions},
 		{"logs JOB [COMMAND_ID]", "Read output from a job command (Operator or higher)", "Raw output from the latest main command by default. Does not support --json."},
 		{"fetch JOB NEW_DIR", "Compatibility alias for job export JOB NEW_DIR", "Use gdac --json fetch JOB NEW_DIR for a job_id and directory receipt."},
 		{"plan [--json] <snapshot.json | - | --live>", "Simulate one scheduling round", "Read the network with --live, a file, or stdin with -. No jobs will run."},
