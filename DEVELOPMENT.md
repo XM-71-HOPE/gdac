@@ -13,6 +13,37 @@ the release criteria. This page records what has actually been tested.
 | Package transfer, cleanup and isolated environments | T07 staging, T22 and T30 automatic transfers, T61 repair and T68 retention checks tested. Two-daemon TLS transfer, job input read, deduplication and protected cleanup exercised with a small local package. |
 | Terminal client and operations guide | English CLI and TUI, interactive selection, submission and controls. A separate pseudo-terminal smoke test reached a live daemon, switched views and verified terminal restoration on exit. |
 
+## AutoDL isolation experiments
+
+These were stand-alone probes on rented Linux containers. They used synthetic
+files and temporary numeric identities. No GDAC daemon or network was involved.
+Native and venv still require Bubblewrap.
+
+- A 5.15 kernel returned `ENOSYS` when queried for the Landlock ABI. A second
+  host running 7.0 reported ABI 8 both with and without a GPU. Both hosts
+  rejected the Bubblewrap namespace probe. On the second host, an unprivileged
+  process allocated and freed 1 MiB on a physical GPU **without** a Landlock
+  policy. CUDA under the proposed policy remains untested.
+- In CPU-only mode on the second host, two real shell jobs with distinct UIDs
+  read one shared input. A simulated interrupt used a file in the first job's
+  temporary directory. A fresh shell recovered its saved state and private
+  environment marker with a new temporary directory. A subreaper waited for
+  a detached child after the foreground shell exited and collected its exit
+  status of 23. Forced termination and crash recovery remain untested.
+- With Landlock signal scoping enabled, a signal permission check (`kill(pid, 0)`)
+  failed across two independently created domains with the same UID. It passed
+  in a shared domain. No signal was sent.
+- A group-writable input reached through a symlink allowed writes before
+  confinement. Under the policy, reading succeeded and opening for write,
+  truncating, creating, renaming and deleting files failed. The filesystem
+  still reported a writable mount. A public fixture outside the allowed
+  paths could still be inspected with `stat`, but opening it for read failed.
+- The job UID could not traverse the real data disk path under `/root`.
+  In a temporary replica of the directory layout, granting a group search
+  permission on the parent allowed absolute paths to work after `cd`. It
+  also made a known, publicly readable sibling accessible until Landlock
+  restricted access. The actual parent permissions were left unchanged.
+
 ## Alpha 4 Linux packages and version reports
 
 GitHub replaced `~` with `.` in the four package filenames on a draft
