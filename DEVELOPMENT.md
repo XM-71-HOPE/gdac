@@ -13,6 +13,14 @@ the release criteria. This page records what has actually been tested.
 | Package transfer, cleanup and isolated environments | T07 staging, T22 and T30 automatic transfers, T61 repair and T68 retention checks tested. Two-daemon TLS transfer, job input read, deduplication and protected cleanup exercised with a small local package. |
 | Terminal client and operations guide | English CLI and TUI, interactive selection, submission and controls. A separate pseudo-terminal smoke test reached a live daemon, switched views and verified terminal restoration on exit. |
 
+## Shell quoting for the proposed submission syntax
+
+We checked the [script example](docs/design/TERMINAL.md#任务参数与脚本提交)
+with a stand-in shell function that recorded its arguments. It received
+`pwd > outputs/where.txt` as one argument. Only the subsequent `/bin/sh -c`
+in a temporary directory created the file. The new CLI syntax is pending
+implementation. This check used no GDAC client, daemon or GPU.
+
 ## Choosing a scheduler
 
 The [README](README.md#scope-and-limitations) and

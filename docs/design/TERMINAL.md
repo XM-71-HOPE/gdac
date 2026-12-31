@@ -63,6 +63,47 @@ CLI 和 TUI 命令栏共用命令目录与解析规则。参见[使用说明](..
 
 有效命令保留现有的 JSON、退出码、请求去重范围和 TUI 风险确认约定。帮助与补全只展示新语法，参数校验和确认提示按完整命令路径识别动作。
 
+## 任务参数与脚本提交
+
+**已确认设计，待实现。** `submit` 和 `check` 共用 Job 参数解析与校验。每次从文件、模板或一段 Shell 脚本中选择一种来源，构造同一种 JobSpec。以下是目标语法。
+
+```sh
+gdac submit train.toml --ram 32GiB --vram 12GiB --gpu-count 2
+gdac check @train --gpu-cards top bottom --prefer-node-id desk
+gdac submit --ram 1GiB -- 'pwd > outputs/where.txt'
+```
+
+### 直接提交脚本
+
+作为分隔符的 `--` 后面必须恰好有一个非空白参数。CLI 将收到的字符串原样用作 `commands.start`。例如，最后一条命令在执行节点上由 `/bin/sh -c` 解释 `pwd > outputs/where.txt`。外层单引号让提交端的 Shell 把重定向符留在脚本内。省略 TOML 不会让任务继承提交终端的工作目录、文件或虚拟环境。现有 Runtime 的工作目录仍是 `/job`。
+
+CLI 和 TUI 命令栏都按分词后的参数个数判断。`-- 'python3 -V'` 合法，`-- python3 -V` 应报错并提示将整段脚本作为一个参数传入。不得把多个参数用空格拼回脚本。客户端不执行脚本来推断名称或检查依赖。`check` 仍然不执行命令、不传包、不准备环境、不预留资源。
+
+只有脚本形式可以省略 Job 名称并由 GDAC 自动命名，例如 `python3-a81f32`。`--name` 优先。用同一请求 ID 重发同一提交时，自动名称必须相同。换脚本重用该 ID 仍然冲突。文件和模板沿用现有名称规则。
+
+### 资源要求与偏好
+
+| 字段 | `requires` 必须满足 | `prefers` 优先选择 |
+| --- | --- | --- |
+| `ram` | `--ram` | — |
+| `node.id` | `--node-id` | `--prefer-node-id` |
+| `node.labels` | `--node-labels` | `--prefer-node-labels` |
+| `gpu.vram` | `--vram`（每张卡） | — |
+| `gpu.count` | `--gpu-count`（正整数或 `all`） | — |
+| `gpu.cards` | `--gpu-cards`（节点登记的卡名） | — |
+| `gpu.vendor` | `--gpu-vendor` | `--prefer-gpu-vendor` |
+| `gpu.model` | `--gpu-model` | `--prefer-gpu-model` |
+| `gpu.labels` | `--gpu-labels` | `--prefer-gpu-labels` |
+| `gpu.same_model` | `--gpu-same-model` | — |
+
+文件或 `@模板` 须出现在第一个多值选项之前。卡名和标签按参数逐项读取，遇下一个选项、脚本分隔符或参数末尾结束，不按逗号拆分。保留 `gdac submit --name train train.toml` 和 `gdac check --details train.toml` 等旧写法。既有的 `--require` 仍声明任务依赖。
+
+命令行只覆盖本次指定的资源和偏好。数组用本次提供的整组值替换，重复提供同一数组选项时合并本次各组值。合并后按 JobSpec 校验，不改写文件或模板。偏好只给合格方案排序，不能凭 GPU 偏好把 CPU 任务变成 GPU 任务。
+
+`count` 和 `cards` 共同表示如何选卡。模板要求两张卡时，`--gpu-cards top bottom` 取代原有数量。反过来，`--gpu-count 2` 解除模板对具体卡名的指定。两种操作都保留每卡显存、型号等其他条件。同一次命令行同时给出两者时拒绝，不按出现顺序取舍。
+
+验收沿用[验收计划](DESIGN_REVIEW.md#验收计划)的 T01（请求重放）、T14（预检无副作用）和 T46（多卡约束）。另测 CLI 与 TUI 中的引号、空脚本、多参数误用，以及双向替换选卡条件后原模板不变。
+
 ## 信息放在哪里
 
 | 用户想知道什么 | CLI | TUI |
