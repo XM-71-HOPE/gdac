@@ -83,6 +83,10 @@ separate shell for pipelines and variable expansion. Esc hides a
 running command. Press `:` to bring it back. Hiding a command
 doesn't cancel it.
 
+In Alpha 4, try `:check --ram 1GiB -- 'pwd > outputs/where.txt'`.
+This checks whether a node could run the job. It leaves the queue
+unchanged. The command bar omits inline scripts from its history.
+
 The same key can do quite different things in another view.
 In Jobs, `p` and `r` request pause and resume. Pressing Enter on
 a preemption switch in the action menu changes it immediately.

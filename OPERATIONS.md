@@ -2,7 +2,7 @@
 
 See the [project overview](README.md) for a short introduction and documentation links.
 
-This guide covers [Alpha 3](website/src/content/docs/installation.md#check-the-revision).
+This guide covers [Alpha 4](website/src/content/docs/installation.md#check-the-revision).
 GDAC schedules GPU and CPU-only jobs on Linux GPU hosts. It can interrupt cooperative
 training jobs, run higher-priority work and restore the original jobs in
 order. A majority of voting members elects a scheduler. Executors keep local evidence
@@ -20,6 +20,10 @@ Use disposable inputs for initial trials. Test the real checkpoint and
 resume commands for each workload before relying on automated preemption.
 
 ## Install
+
+For the prebuilt Linux programs, [verify and extract the archive](website/src/content/docs/installation.md#install-from-an-archive).
+Keep `gdac` and `gdacd` in the same directory. Neither installation method
+registers a startup service. Run `gdac start` after a reboot.
 
 On Linux with Go 1.26 or newer, run the following from the repository root.
 `make install` puts both programs under `~/.local/bin` by default. Make sure
@@ -230,6 +234,21 @@ gdac snapshot | gdac plan -
 A snapshot contains scheduler inputs and waiting reasons from one cluster
 read. It omits command definitions and grants. It can include private hardware
 details, job IDs and preparation errors. Treat it as private.
+
+### Submit a shell script (Alpha 4)
+
+For a one-off command that needs only system tools, pass a single script
+argument after `--`. Repeat the same options and script when you submit.
+
+```sh
+gdac check --ram 1GiB -- 'pwd > outputs/where.txt'
+gdac submit --ram 1GiB -- 'pwd > outputs/where.txt'
+```
+
+This CPU-only job writes `/job` into its output file. Single quotes keep
+the redirection on the execution node. GDAC supplies a name unless you
+set `--name`. For project files and environments use a job file or
+template with [resource overrides](website/src/content/docs/reference/job-file.md#resource-flags-alpha-4).
 
 ### Diagnose a queued job
 
@@ -572,7 +591,7 @@ caches can end up there. In Alpha 3 these files can remain on disk after
 release. `gdac node gc` manages environment instances and skips session
 directories.
 
-**Development builds after Alpha 3** clean up each attempt's `tmp/` in
+**Alpha 4 and later** clean up each attempt's `tmp/` in
 the background. The node waits until no command can still run for that
 attempt and GDAC has recorded a confirmed release. This can happen
 while the job is paused. The node keeps `outputs/` and logs. Pinning an
@@ -941,6 +960,12 @@ Press `:` on any tab, then type a command and press Enter. The leading
 `:check "experiments/test run.toml"`. The command line accepts single
 quotes, double quotes and backslash escapes. It does not invoke a shell,
 expand variables or run pipelines.
+
+In Alpha 4, `:check --ram 1GiB -- 'pwd > outputs/where.txt'` checks a
+script without running it. With `:submit`, the execution node's shell
+handles the redirection. The dashboard omits these inline scripts from
+its command history and result headings. A submitted job retains the
+script in its definition.
 
 Use ↑ and ↓ to recall up to 50 commands from this session. History stays
 in memory. Scroll the result with ↑/↓ or PgUp/PgDn. Press `e` to edit the

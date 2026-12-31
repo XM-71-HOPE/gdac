@@ -1,7 +1,7 @@
 # GDAC tldr pages
 
 Start with [gdac](pages/linux/gdac.md) or pick a task. These English pages
-ship with GDAC. They target Alpha 3 and the current CLI on `main`.
+ship with GDAC. They target Alpha 4 and the current CLI on `main`. Earlier clients can use the examples up to their own version.
 
 | Task | Pages |
 | --- | --- |

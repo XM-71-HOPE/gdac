@@ -6,6 +6,29 @@ import { network } from './loopback.mjs';
 
 const example = new URL('../../examples/hello.toml', import.meta.url);
 
+test('Alpha 4 checks, submits and exports one shell script from the command reference', async t => {
+  const { dir, gdac, json, start, completed, hasScripts } = network(t);
+  if (!hasScripts) return t.skip('requires Alpha 4 or later');
+  const script = 'pwd > outputs/where.txt';
+  const ref = readFileSync(new URL('../src/content/docs/reference/commands.md', import.meta.url), 'utf8');
+  for (const action of ['check', 'submit']) {
+    assert.ok(ref.includes(`gdac ${action} --ram 1GiB -- '${script}'`));
+  }
+  gdac('init', '--virtual', '16GiB', '--port', process.env.GDAC_TEST_PORT || '29870');
+  await start();
+  const args = ['--ram', '1GiB', '--', script];
+  gdac('check', ...args);
+  assert.deepEqual(json('jobs', '-a') ?? [], []);
+  const submit = () => json('--request-id', 'docs-script', 'submit', ...args);
+  const { id } = submit();
+  await completed(id);
+  assert.equal(submit().id, id);
+  assert.equal(json('jobs', '-a').length, 1);
+  const result = join(dir, 'result');
+  gdac('job', 'export', id, result);
+  assert.equal(readFileSync(join(result, 'where.txt'), 'utf8'), '/job\n');
+});
+
 // Run only on an explicit request. This starts a local daemon and a real shell.
 test('Your First Job writes the same greeting to the log and the exported file', async (t) => {
   const { dir, gdac, json, start, completed, outputCommand } = network(t);

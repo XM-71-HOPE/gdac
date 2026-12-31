@@ -1,6 +1,6 @@
 # gdac submit
 
-> Queue a job from a file or local template. Keep the returned ID.
+> Queue a job from a file, local template or inline shell command. Keep the returned ID.
 > A check does not carry its options over to submission.
 
 - Submit a job as written:
@@ -19,9 +19,9 @@
 
 `gdac submit {{path/to/evaluate.toml}} --require {{job_id}}:success`
 
-- Wait for a job to close, including failure or cancellation:
+- Run a shell command in /job and let GDAC name the job (Alpha 4):
 
-`gdac submit {{path/to/report.toml}} --require {{job_id}}:closed`
+`gdac submit --ram {{1GiB}} -- 'pwd > outputs/where.txt'`
 
 - Request exclusive use of the selected GPUs:
 

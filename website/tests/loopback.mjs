@@ -58,7 +58,8 @@ export function network(t, admin = 'local') {
   });
   // Alpha 1 and 2 only support whole-job copies through fetch.
   const hasExport = /^  export\s/m.test(gdac('help', 'job'));
-  checkProfile(hasExport, () => json('--version'));
+  const hasScripts = gdac('help', 'submit').includes('--gpu-cards');
+  checkProfile(hasExport, hasScripts, () => json('--version'));
   const outputCommand = hasExport ? ['job', 'export'] : ['fetch'];
-  return { dir, home: join(dir, admin), run, gdac, json, ready, start, completed, outputCommand };
+  return { dir, home: join(dir, admin), run, gdac, json, ready, start, completed, outputCommand, hasScripts };
 }

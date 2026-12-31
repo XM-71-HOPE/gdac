@@ -37,7 +37,7 @@ different teams, see [Kueue](https://kueue.sigs.k8s.io/docs/concepts/cluster_que
 
 ## Getting started
 
-[Build GDAC v0.1.0-alpha.3](/gdac/installation/#build-from-source).
+[Install GDAC v0.1.0-alpha.4](/gdac/installation/) from an archive or build it from source.
 If you already have GDAC, [check your revision](/gdac/installation/#check-the-revision).
 You can inspect a scheduling decision without starting the daemon or
 using a GPU.

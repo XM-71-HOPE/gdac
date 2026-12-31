@@ -13,6 +13,30 @@ the release criteria. This page records what has actually been tested.
 | Package transfer, cleanup and isolated environments | T07 staging, T22 and T30 automatic transfers, T61 repair and T68 retention checks tested. Two-daemon TLS transfer, job input read, deduplication and protected cleanup exercised with a small local package. |
 | Terminal client and operations guide | English CLI and TUI, interactive selection, submission and controls. A separate pseudo-terminal smoke test reached a live daemon, switched views and verified terminal restoration on exit. |
 
+## Alpha 4 command examples and compatibility
+
+The 35-page site built with valid internal links. The download, page
+and skill checks passed. We tested the examples against the extracted
+Linux amd64 rehearsal binaries and against clean builds of earlier tags.
+Each row counts passing tests. Only exercises for features absent in that
+release were skipped.
+
+| Client and daemon | Offline (27) | Loopback (7) |
+| --- | ---: | ---: |
+| Alpha 1 | 25 | 4 |
+| Alpha 2 | 25 | 4 |
+| Alpha 3 | 26 | 6 |
+| Alpha 4 rehearsal | 27 | 7 |
+
+The new [command example](website/src/content/docs/reference/commands.md#submit-a-script-alpha-4)
+uses a fresh deployment. Checking left the queue empty (T14). Submitting
+twice with one request ID created one job (T01). Exporting the result
+confirmed that the shell saw `/job`. The flag table matched both help
+pages, including card selection (T46). Loopback tests ran actual shells
+with simulated GPU budgets. They used no physical GPU or existing network.
+The extracted amd64 pair also passed `integration/terminal.py` using
+a pseudo-terminal and an offline uv environment.
+
 ## Alpha 4 archive rehearsal
 
 We ran `make release` with Go 1.27.5 in a disposable Linux checkout
@@ -28,8 +52,9 @@ change to the project's tags. ARM64 was cross-compiled only.
 We checked the [script example](docs/design/TERMINAL.md#任务参数与脚本提交)
 with a stand-in shell function that recorded its arguments. It received
 `pwd > outputs/where.txt` as one argument. Only the subsequent `/bin/sh -c`
-in a temporary directory created the file. The new CLI syntax is pending
-implementation. This check used no GDAC client, daemon or GPU.
+in a temporary directory created the file. This early check used no GDAC
+client, daemon or GPU. See the [Alpha 4 implementation tests](#alpha-4-submission-flags-and-inline-scripts-t01-t14-t46)
+for the actual client and daemon.
 
 ## Choosing a scheduler
 

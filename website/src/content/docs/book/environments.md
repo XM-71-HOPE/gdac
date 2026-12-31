@@ -153,7 +153,7 @@ even though the resumed trainer can't see it. You can check the space
 used by session files and other data under `breakdown_bytes.other` in
 `gdac --json node storage NODE`.
 
-In **development builds after Alpha 3**, the node can remove the old
+In **Alpha 4 and later**, the node can remove the old
 `tmp/` while the job is still paused. It waits for the attempt's commands
 to finish and for confirmation that the attempt has released its resources.
 If your interrupt command saves a checkpoint, write it to `outputs/`.

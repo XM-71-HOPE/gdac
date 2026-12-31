@@ -1,8 +1,9 @@
 # GDAC documentation
 
-The English site on `main` covers [three alpha releases](src/content/docs/installation.md#check-the-revision).
-Keep introductory exercises usable with all three. Entry storage starts
-with Alpha 2. CPU-only jobs and publication start with Alpha 3. Mark the
+The English site on `main` covers [four alpha releases](src/content/docs/installation.md#check-the-revision).
+Keep introductory exercises usable with all four. Entry storage starts
+with Alpha 2. CPU-only jobs and publication start with Alpha 3.
+Script submission and resource flags start with Alpha 4. Mark the
 first release that supports each lesson and test it with a matching CLI
 and daemon. See [commands added in Alpha 3](src/content/docs/reference/commands.md#added-in-alpha-3).
 
@@ -36,8 +37,8 @@ is available on GitHub and points to the tested commit. Compare the two
 IDs from the repository root.
 
 ```sh
-git rev-parse 'refs/tags/v0.1.0-alpha.3^{commit}'
-git ls-remote --exit-code origin 'refs/tags/v0.1.0-alpha.3^{}'
+git rev-parse 'refs/tags/v0.1.0-alpha.4^{commit}'
+git ls-remote --exit-code origin 'refs/tags/v0.1.0-alpha.4^{}'
 ```
 
 When the repository is public and the site is ready for readers, a
@@ -74,7 +75,7 @@ own daemons. You can still use `npm run test:first-job` for just the greeting.
 
 | Exercise | Test | Default loopback ports |
 | --- | --- | --- |
-| Your First Job | `tests/first-job.mjs` | 29870–29872 |
+| Your First Job and single-script submission (Alpha 4) | `tests/first-job.mjs` | 29870–29872 |
 | Working with Packages | `tests/dataset.mjs` | 31870–31872 |
 | Add a worker and transfer a linked dataset | `tests/network.mjs` | 32870–32875 |
 | Test a handoff | `tests/handoff.mjs` | 33870–33872 |
@@ -91,18 +92,20 @@ Set `GDAC_TEST_ROOT` to the absolute directory containing `bin/` and
 fresh shell so the overrides only apply to that session.
 
 ```sh
-export GDAC_TEST_ROOT=/path/to/alpha-3
-export GDAC_TEST_PROFILE=alpha.3
+export GDAC_TEST_ROOT=/path/to/alpha-4
+export GDAC_TEST_PROFILE=alpha.4
 node --test tests/*.test.mjs
 node --test --test-concurrency=1 tests/first-job.mjs tests/dataset.mjs tests/network.mjs tests/handoff.mjs tests/workloads.mjs
 ```
 
-Use `alpha.1`, `alpha.2` or `alpha.3` to check the feature set and the
-clean client revision. Run the Alpha 3 tests from a clone containing
-the `v0.1.0-alpha.3` tag. They compare the full client revision with
-the commit that tag names. Alpha 1 and Alpha 2 accept the tag and pilot
-revisions listed in the installation guide. The two workload tests
-skip on Alpha 1 and Alpha 2. Both must pass on Alpha 3.
+Use `alpha.1`, `alpha.2`, `alpha.3` or `alpha.4` to check the feature set
+and the clean client revision. For Alpha 3 and 4, run these tests from
+a clone containing the matching tag. The full revision must match the
+tagged commit. Alpha 1 and Alpha 2 accept the tag and pilot revisions
+listed in the installation guide. The two workload tests skip on Alpha 1
+and Alpha 2. Both must pass on Alpha 3 and later. The single-script
+exercise runs on Alpha 4 and later.
+
 For a build without Git metadata, `alpha` checks the older feature set
 and `development` checks the current one. These two profiles skip the
 revision check. The producer and consumer come directly

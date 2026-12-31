@@ -12,6 +12,7 @@ const page = readFileSync(new URL('../src/content/docs/reference/commands.md', i
 test('tldr command paths and options appear in the Alpha 3 or later help', t => {
   const help = (...path) => execFileSync(cli, ['help', ...path], { encoding: 'utf8' });
   if (!help('job').includes('retry-publish')) return t.skip('Pages target Alpha 3 and later');
+  const scripts = help('submit').includes('--gpu-cards');
   const directory = new URL('../../tldr/pages/linux/', import.meta.url);
   const files = readdirSync(directory).filter(f => f.endsWith('.md'));
   for (const file of files) {
@@ -20,7 +21,8 @@ test('tldr command paths and options appear in the Alpha 3 or later help', t => 
       assert.ok(files.includes(topic.replaceAll(' ', '-') + '.md'), topic);
     }
     // Only query help. Never execute example commands or their redirections.
-    for (const [, line] of source.matchAll(/^`gdac (.+)`$/gm)) {
+    for (const [, description, line] of source.matchAll(/^- (.+):\n\n`gdac (.+)`$/gm)) {
+      if (!scripts && description.includes('(Alpha 4)')) continue;
       const args = line.replace(/^(?:--json |--(?:via|request-id) \S+ )+/, '');
       const path = args.match(/^[a-z][a-z-]*(?: [a-z][a-z-]*)*/)[0].split(' ');
       // The network create alias directs readers to init for its options.
@@ -48,7 +50,8 @@ test('command tables match the CLI help index and its groups', () => {
     : [name]);
   const jobActions = commands('job');
   expected.push(...jobActions.map(action => `job ${action}`));
-  checkProfile(jobActions.includes('export'), () =>
+  const submitHelp = execFileSync(cli, ['help', 'submit'], { encoding: 'utf8' });
+  checkProfile(jobActions.includes('export'), submitHelp.includes('--gpu-cards'), () =>
     JSON.parse(execFileSync(cli, ['--json', '--version'], { encoding: 'utf8' })));
   const [common, added] = page.split('\n## Added in Alpha 3\n');
   assert.ok(added, 'Missing Alpha 3 command table');
@@ -66,6 +69,20 @@ test('command tables match the CLI help index and its groups', () => {
       assert.ok(added.includes(`node roots ${action}`));
     }
   }
+});
+
+test('the resource flag table matches both check and submit', t => {
+  const help = command => execFileSync(cli, ['help', command], { encoding: 'utf8' });
+  const submit = help('submit');
+  const check = help('check');
+  assert.equal(check.includes('--gpu-cards'), submit.includes('--gpu-cards'));
+  if (!submit.includes('--gpu-cards')) return t.skip('requires Alpha 4 or later');
+  const ref = readFileSync(new URL('../src/content/docs/reference/job-file.md', import.meta.url), 'utf8');
+  const table = ref.split('### Resource flags (Alpha 4)')[1]
+    .split('\n').filter(line => line.startsWith('|')).join('\n');
+  const flags = source => [...new Set(source.match(/--(?:ram|vram|(?:prefer-)?(?:gpu|node)-[a-z-]+)\b/g))].sort();
+  assert.ok(flags(table).length > 0);
+  for (const usage of [check, submit]) assert.deepEqual(flags(usage), flags(table));
 });
 
 test('retired global --node becomes --via and the package filter stays --node', t => {

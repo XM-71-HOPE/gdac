@@ -13,8 +13,12 @@ training and resume it afterward using the commands you provide.
 
 ## Installation
 
-GDAC is in **alpha**. To build `main` from source, you'll need Linux,
-Go 1.26 or later and Make.
+GDAC is in **alpha**. For Linux x86-64 and ARM64, look for a matching
+archive and `SHA256SUMS` on the [releases page](https://github.com/XM-71-HOPE/gdac/releases).
+[Verify and unpack the archive](website/src/content/docs/installation.md#install-from-an-archive)
+to get both programs and the examples. No Go installation is needed.
+
+To build `main` from source, use Linux, Go 1.26 or later and Make.
 
 ```sh
 git clone https://github.com/XM-71-HOPE/gdac.git
@@ -28,8 +32,8 @@ This builds the client (`gdac`) and daemon (`gdacd`) in `bin/` and puts
 them on the current shell's path. For a user installation, `make install`
 writes both programs to `~/.local/bin`, replacing any existing copies.
 
-If your clone includes the [Alpha 3 tag](website/src/content/docs/installation.md#build-from-source),
-you can build that release by running `git switch --detach v0.1.0-alpha.3`
+If your clone includes the [Alpha 4 tag](website/src/content/docs/installation.md#build-from-source),
+you can build that release by running `git switch --detach v0.1.0-alpha.4`
 before `make build`. Use the same version on every machine.
 [Upgrades](OPERATIONS.md#upgrade-a-network) require a coordinated restart.
 
@@ -50,7 +54,7 @@ gdac nodes
 ```
 
 Once `gdac nodes` shows `local` as `ready`, run the
-[`hello` example](examples/hello.toml) from the repository root.
+[`hello` example](examples/hello.toml) from the checkout or extracted directory.
 
 ```sh
 gdac submit examples/hello.toml
@@ -68,6 +72,7 @@ cat ./result/greeting.txt    # Hello from local
 
 Open [`gdac tui`](OPERATIONS.md#interactive-dashboard) to manage the queue.
 `gdac stop` stops the local daemon without cancelling running jobs.
+After a reboot, run `gdac start` again. Installation does not enable autostart.
 
 **Without a GPU**, you can preview a schedule offline with
 `gdac plan examples/placement.json` or run shell commands on a

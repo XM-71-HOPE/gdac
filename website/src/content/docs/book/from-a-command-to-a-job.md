@@ -42,6 +42,12 @@ The two directories under `inputs/` are read-only. Each job also gets
 its own writable `outputs/` directory. Both runs can save a checkpoint
 as `outputs/latest.pt`, even if they run side by side on the same node.
 
+You can see the working directory for yourself on Alpha 4 or later.
+Try `gdac submit --ram 1GiB -- 'pwd'` and read the log with
+`gdac logs JOB_ID`. You'll see `/job`. The [short form](/gdac/reference/commands/#submit-a-script-alpha-4)
+works well for `pwd`. Our trainer also needs those two packages, so
+we'll put their names and versions in a file along with the command.
+
 ## The job file
 
 Here is `train.toml` for the first run. It uses Project A's own

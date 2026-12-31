@@ -52,13 +52,13 @@ checkpoint and continues at the expected step.
 
 ## When a page and the CLI disagree
 
-The introductory exercises work with all three alpha releases. [Storing packages
+The introductory exercises work with Alpha 1 through Alpha 4. [Storing packages
 on an Entry](/gdac/book/packages-and-replicas/#can-you-close-the-laptop)
 requires `v0.1.0-alpha.2` or later. Compare `gdac --version` with
 the [release revisions](/gdac/installation/#check-the-revision).
 For a grouped command, use its full path, such as `gdac help package verify`.
 
-We tested all three tags on loopback with simulated GPU capacity. Real
+We test the client and daemon on loopback with simulated GPU capacity. Real
 multi-GPU training, rented machines and a live Docker engine still need
 validation. GDAC requires a [coordinated network upgrade](/gdac/installation/#upgrade-a-network).
 

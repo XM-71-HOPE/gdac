@@ -22,3 +22,15 @@
 - Check a proposed publication from outputs/tokens (Alpha 3):
 
 `gdac check {{path/to/job.toml}} --publish {{datasets/tokens@1.0.0}}={{tokens}}`
+
+- Check an inline shell command without executing it (Alpha 4):
+
+`gdac check --ram {{1GiB}} -- 'pwd > outputs/where.txt'`
+
+- Check two named cards on one node (Alpha 4):
+
+`gdac check @{{train}} --node-id {{desk}} --gpu-cards {{top}} {{bottom}}`
+
+- Check a two-GPU request with a preferred model (Alpha 4):
+
+`gdac check {{path/to/job.toml}} --vram {{12GiB}} --gpu-count {{2}} --prefer-gpu-model {{Y16}}`

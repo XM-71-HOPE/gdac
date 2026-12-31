@@ -12,9 +12,9 @@ function sample(name) {
 
 // Opt-in. Only our tiny fixtures enter the temporary catalog.
 test('a CPU producer supplies one package to a GPU consumer', async t => {
-  const { dir, gdac, json, start, ready, completed, run } = network(t);
+  const { dir, gdac, json, start, ready, completed, run, hasScripts } = network(t);
   const canPublish = gdac('help', 'submit').includes('--publish');
-  checkProfile(canPublish, () => json('--version'));
+  checkProfile(canPublish, hasScripts, () => json('--version'));
   if (!canPublish) return t.skip('requires Alpha 3 or later');
   gdac('init', '--virtual', '16GiB', '--port', process.env.GDAC_TEST_PORT || '34870');
   await start();
@@ -56,9 +56,9 @@ test('a CPU producer supplies one package to a GPU consumer', async t => {
 });
 
 test('the link-only path respects node storage and chooses prereleases explicitly', async t => {
-  const { dir, gdac, json, start, run } = network(t);
+  const { dir, gdac, json, start, run, hasScripts } = network(t);
   const hasStorageLimit = gdac('help', 'node').includes('storage-limit');
-  checkProfile(hasStorageLimit, () => json('--version'));
+  checkProfile(hasStorageLimit, hasScripts, () => json('--version'));
   if (!hasStorageLimit) return t.skip('requires Alpha 3 or later');
   gdac('init', '--virtual', '16GiB', '--port', process.env.GDAC_TEST_PORT || '34870');
   await start();

@@ -318,3 +318,35 @@ For example, `gdac check @train --name train-2 --exclusive-node`
 checks the `train` template as `train-2` with a request for exclusive
 use of a node. The check makes no reservation.
 See the [command reference](/gdac/reference/commands/) for related actions.
+
+### Resource flags (Alpha 4)
+
+Use these flags with a file, a template or a
+[single shell script](/gdac/reference/commands/#submit-a-script-alpha-4).
+The middle column sets requirements. A preference only affects the
+[order of eligible placements](/gdac/book/resources-and-placement/#placement-order).
+
+| Field | Required (`requires`) | Preferred (`prefers`) |
+| --- | --- | --- |
+| `ram` | `--ram 32GiB` | — |
+| `node.id` | `--node-id desk` | `--prefer-node-id desk` |
+| `node.labels` | `--node-labels lab fast` | `--prefer-node-labels lab fast` |
+| `gpu.vram` | `--vram 12GiB` per card | — |
+| `gpu.count` | `--gpu-count 2` or `--gpu-count all` | — |
+| `gpu.cards` | `--gpu-cards top bottom` | — |
+| `gpu.vendor` | `--gpu-vendor NVIDIA` | `--prefer-gpu-vendor NVIDIA` |
+| `gpu.model` | `--gpu-model Y16` | `--prefer-gpu-model Y16` |
+| `gpu.labels` | `--gpu-labels quiet` | `--prefer-gpu-labels quiet` |
+| `gpu.same_model` | `--gpu-same-model` | — |
+
+Put the file or `@template` before the first list of cards or labels.
+Separate values with spaces. Quote a name containing spaces. A comma
+is part of the name. Repeating a list flag collects the values for
+this invocation and replaces the corresponding list in the file.
+
+`--gpu-cards` replaces a saved count. Conversely, `--gpu-count` removes
+the restriction to the saved card names. Supplying both flags in one
+command is an error. The per-card memory budget, model and other
+settings stay in effect unless you change them too. For example,
+`--gpu-same-model=false` lets you drop a template's same-model rule
+for one run. GPU preferences require a GPU request.

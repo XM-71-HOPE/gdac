@@ -53,8 +53,8 @@ exporting outputs require Operator or Admin access.
 | Command | Purpose |
 | --- | --- |
 | `gdac new` | Edit and preview a job before submitting. |
-| `gdac check FILE` | Check whether an online node could fit the job at idle capacity. |
-| `gdac submit FILE` | Put a job in the queue. Keep the returned ID. |
+| `gdac check FILE` | Check whether an online node could fit the job at idle capacity. Alpha 4 also accepts an inline shell command. |
+| `gdac submit FILE` | Put a job in the queue. Keep the returned ID. Alpha 4 also accepts an inline shell command. |
 | `gdac plan --live` | Preview a scheduling round. Use `gdac plan FILE` for an offline snapshot. |
 | `gdac snapshot` | Write the current scheduler input as JSON. |
 
@@ -68,6 +68,53 @@ To queue an evaluation after a successful run, use
 Omitting `:success` defaults to `closed`, which includes failure and
 cancellation. A dependency controls ordering. Arrange access to the
 training outputs separately.
+
+### Submit a script (Alpha 4)
+
+To see where a job starts, ask it to write its working directory to
+a file. You can do this without creating a TOML file.
+
+```sh
+gdac check --ram 1GiB -- 'pwd > outputs/where.txt'
+gdac submit --ram 1GiB -- 'pwd > outputs/where.txt'
+```
+
+Pass **one argument** after `--`. The outer quotes keep your terminal
+from redirecting the output of `gdac` itself. The execution node runs
+the script through `/bin/sh -c`, just as it runs `commands.start`.
+For example, write `-- 'python3 -V'`. Passing `python3` and `-V` as
+two arguments is an error.
+
+After the job succeeds and releases its resources, use its ID to
+[export the file](#reuse-a-jobs-outputs). It contains `/job`, even if
+you submitted from your project directory on the same machine.
+For example, `-- 'python train.py'` sends just those two words. GDAC
+doesn't upload `train.py` or activate your local virtual environment.
+Use a [job file](/gdac/reference/job-file/) or template to declare
+project code, datasets or an environment.
+
+Scripts need `--ram`. Add `--vram` for a GPU job. Unless you set `--name`,
+GDAC derives a name like `script-53c908bfba27` from the request ID.
+For a retry, keep the same request ID, options and script. A check never
+submits the job or saves options for later.
+
+Keep secrets out of the script. The JSON response to `submit` shows
+`[redacted]` for the inline command. The job still stores the full script,
+which people with permission to inspect the job can read.
+
+### Change the resources for one run (Alpha 4)
+
+Suppose the saved `train` template asks for two GPUs. To try a run on
+two particular cards, use their registered names on the target node.
+
+```sh
+gdac check @train --node-id desk --gpu-cards top bottom
+gdac submit @train --node-id desk --gpu-cards top bottom
+```
+
+To let GDAC choose any two cards and favor `desk`, use
+`--gpu-count 2 --prefer-node-id desk` instead. The [resource flags](/gdac/reference/job-file/#resource-flags-alpha-4)
+leave the saved template unchanged.
 
 ## Control a job
 
