@@ -8,7 +8,8 @@ next: false
 A job file is a TOML document. Give it a name, a host RAM budget and
 a start command. For GPU work add a VRAM budget **per GPU**. A local
 template uses the same format. Alpha 1 and Alpha 2 require a GPU request.
-For features marked **Alpha 3**, [update the entire network](/gdac/installation/#upgrade-a-network).
+For newer features, [update the entire network](/gdac/installation/#upgrade-a-network).
+**Beta 1** marks changes in the development build after Alpha 4.
 
 ```toml
 name = "where"
@@ -92,6 +93,19 @@ of bytes or strings with `B`, `KiB`, `MiB`, `GiB` or `TiB`. For example,
 | `[requires.node]` | `id` | Exact node ID. Omit to allow any node. |
 | `[requires.node]` | `labels` | Array of labels the node must have. Defaults to `[]`. |
 
+### Host memory in containers
+
+On physical nodes, **Beta 1** caps host RAM at the smallest visible
+hard limit in the daemon's memory cgroup and its parents. Available RAM
+is bounded by the host reading and the remaining space under each
+limit. Sibling usage and charged page cache can reduce that space.
+
+This works with cgroup v2 and the v1 memory controller. `memory.high`
+is a throttling threshold. Without a finite limit GDAC uses the host
+readings. Hidden parents and tighter limits in a runtime can still
+reduce the memory a program gets. Virtual nodes use their configured
+budgets. Inspect the node with `gdac node inspect NODE`.
+
 ### CPU-only jobs (Alpha 3)
 
 Omit `[requires.gpu]` entirely. An empty table, a count of zero, GPU
@@ -110,12 +124,13 @@ queue and preemption rules apply. See the [preprocessing example](/gdac/book/fro
 | Field | Default | Meaning |
 | --- | --- | --- |
 | `vram` | Required | Memory on **each** selected card. |
-| `count` | `1` | Positive integer or `"all"` for every managed GPU on the node. Omit if using `cards`. |
+| `count` | `1`, or the full set when following another job | Positive integer or `"all"` for every managed GPU on the node. Omit if using `cards`. |
 | `cards` | Unset | Nonempty array of distinct, nonblank names assigned to cards on the node. Incompatible with `count`. |
 | `vendor` | Any | Vendor required on each card. |
 | `model` | Any | Model required on each card. |
 | `labels` | `[]` | Array of labels required on every selected card. |
 | `same_model` | `false` | Require a known, matching vendor and model across the set. |
+| `same_as` (Beta 1) | Unset | Follow the first confirmed placement of another GPU job, or keep this job's first placement with `"self"`. |
 | `exclusive` | `"none"` | `"gpu"` reserves the selected cards exclusively. `"node"` reserves the node exclusively. |
 
 Names and labels match exactly. Vendor and model comparisons ignore
@@ -123,6 +138,46 @@ case, trim whitespace and collapse repeated whitespace. A request
 for `"all"` applies the filters to the entire set. One mismatch
 rules out that node. A job with `exclusive = "node"` still gets
 only the cards it requested.
+
+### Following a job
+
+**Beta 1** accepts `same_as` in `[requires.gpu]`. Submit a GPU job
+named `baseline` first. While it's open, you can submit this second
+job to record the node where the comparison will run.
+
+```toml
+name = "comparison"
+require = ["baseline:success"]
+
+[requires]
+ram = "2 GiB"
+
+[requires.gpu]
+same_as = "baseline"
+vram = "10 GiB"
+
+[commands]
+start = 'echo "$GDAC_NODE_ID" > outputs/node.txt'
+```
+
+- The reference must resolve at submission. Use an open job's name,
+  an ID or a unique ID prefix. Use `"@baseline"` to specify a name
+  or `"#8d12f4c0"` to specify an ID prefix. For a closed job use the
+  ID or prefix. `"self"` binds this job to its own first placement.
+  `"@self"` selects
+  a different open job named `self`. An unknown, ambiguous or CPU-only
+  target is invalid. Renaming the referenced job preserves the binding.
+- A plan or assignment cannot fix the placement. Until the referenced
+  start command has run, the follower waits without preparing its
+  environment, transferring inputs or reserving GPUs. If the target
+  closes without starting, the follower stays blocked.
+- The first confirmed start fixes the node and the **entire set of
+  physical GPU UUIDs**, regardless of order or later resumes. Other
+  requirements still apply, including any explicit count, card names,
+  labels and memory budgets. An incompatible set leaves the job waiting.
+- The target can still be running. The separate `require` line above
+  makes the comparison wait for success. Each job has its own resource
+  budget. `self` grants no queue priority or reservation during a pause.
 
 ### Preferences
 
@@ -338,6 +393,7 @@ The middle column sets requirements. A preference only affects the
 | `gpu.model` | `--gpu-model Y16` | `--prefer-gpu-model Y16` |
 | `gpu.labels` | `--gpu-labels quiet` | `--prefer-gpu-labels quiet` |
 | `gpu.same_model` | `--gpu-same-model` | — |
+| `gpu.same_as` (Beta 1) | `--gpu-same-as self` or `--gpu-same-as JOB` | — |
 
 Put the file or `@template` before the first list of cards or labels.
 Separate values with spaces. Quote a name containing spaces. A comma

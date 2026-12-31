@@ -15,9 +15,9 @@
 
 `gdac submit {{path/to/job.toml}} --auto-transfer`
 
-- Wait for another job to succeed before starting:
+- Wait for another job to succeed and use its exact GPUs (Beta 1):
 
-`gdac submit {{path/to/evaluate.toml}} --require {{job_id}}:success`
+`gdac submit {{path/to/evaluate.toml}} --gpu-same-as {{job_id}} --require {{job_id}}:success`
 
 - Run a shell command in /job and let GDAC name the job (Alpha 4):
 

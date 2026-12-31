@@ -141,7 +141,7 @@ to the first device visible to that program. A job given only
 
 A list such as `cards = ["middle", "bottom"]` requests both named
 cards. Use `cards` or `count` in a request. If you omit both,
-GDAC looks for one card.
+GDAC normally looks for one card.
 
 `count = "all"` means every GPU managed by GDAC on the selected
 node. Try combining it with `same_model = true` on `desk`. The two
@@ -151,6 +151,38 @@ The node can't supply a suitable set.
 A multi-GPU job always runs on a single node. A free Y16 on a
 second machine can't complete a pair on `desk`. GDAC won't take
 one card and hold it while it searches for a second one.
+
+### Run the comparison on the same cards
+
+Suppose you're comparing two versions of the trainer. You don't mind
+which pair you get for the first run. You do mind if the second run
+gets a faster pair. You could wait for the first run to start, look up
+the two cards and write their names into the second job file.
+
+With **Beta 1** you can queue both runs before you leave. Submit the
+first one, then use its job ID in the second request. Suppose the ID
+starts with `8d12f4c0` and that prefix is unique.
+
+```sh
+gdac submit baseline.toml --gpu-count 2 --gpu-same-as self
+gdac submit candidate.toml --gpu-same-as 8d12f4c0 --require 8d12f4c0:success
+```
+
+Both files specify their own RAM and per-card VRAM. The second file
+can omit the card count. If the baseline starts on `middle` and
+`bottom`, the candidate needs exactly those two GPUs on `desk`.
+Even if somebody installs another Y16 overnight, it won't do.
+
+The two options answer different questions. `--gpu-same-as` settles
+**where** the comparison can run. `--require` says **when** it may
+begin. Leave out the latter and both runs can overlap if they fit.
+Until the first run actually starts, there are no cards to follow.
+
+The baseline's `self` keeps it on the same pair if you pause it and
+resume it later. Pausing still frees the cards. Other jobs can use
+them in the meantime, so the baseline may have to wait to resume.
+See [the rules for following a job](/gdac/reference/job-file/#following-a-job)
+for closed jobs and conflicting requests.
 
 ## Which cards can other jobs use?
 
@@ -206,13 +238,24 @@ A request doesn't impose a hard limit on what a program can allocate.
 Size it for the busy part of the run. An experiment that fits during
 training may need more memory when it starts validation.
 
+On a rented machine, the host might have 512 GiB of RAM while your
+container gets 16 GiB. Starting with **Beta 1**, a daemon that can see
+that limit uses at most 16 GiB as its total. If other processes in
+the container already use 6 GiB, there's at most 10 GiB left. See
+[host memory in containers](/gdac/reference/job-file/#host-memory-in-containers)
+for what the daemon can measure.
+
 ## Placement order
 
 The [queue](/gdac/book/priorities-and-queues/) determines which job
 gets a turn. GDAC then compares placements **for that one job**,
 using the same rules across nodes and across GPU sets on one node.
 
-First, rule out any node where the job's inputs or environment aren't
+If the job follows another job's GPUs, wait for its first confirmed
+start and consider only that node and GPU set. A job following itself
+chooses freely on its first run, subject to its other requirements.
+
+Rule out any node where the job's inputs or environment aren't
 ready. On each remaining node, find complete GPU sets that meet the
 hard requirements. A plan for a set must respect queue protections,
 sharing and exclusivity, and fit both host RAM and each card's VRAM,

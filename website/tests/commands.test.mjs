@@ -12,7 +12,9 @@ const page = readFileSync(new URL('../src/content/docs/reference/commands.md', i
 test('tldr command paths and options appear in the Alpha 3 or later help', t => {
   const help = (...path) => execFileSync(cli, ['help', ...path], { encoding: 'utf8' });
   if (!help('job').includes('retry-publish')) return t.skip('Pages target Alpha 3 and later');
-  const scripts = help('submit').includes('--gpu-cards');
+  const submitHelp = help('submit');
+  const scripts = submitHelp.includes('--gpu-cards');
+  const binding = submitHelp.includes('--gpu-same-as');
   const directory = new URL('../../tldr/pages/linux/', import.meta.url);
   const files = readdirSync(directory).filter(f => f.endsWith('.md'));
   for (const file of files) {
@@ -23,6 +25,7 @@ test('tldr command paths and options appear in the Alpha 3 or later help', t => 
     // Only query help. Never execute example commands or their redirections.
     for (const [, description, line] of source.matchAll(/^- (.+):\n\n`gdac (.+)`$/gm)) {
       if (!scripts && description.includes('(Alpha 4)')) continue;
+      if (!binding && description.includes('(Beta 1)')) continue;
       const args = line.replace(/^(?:--json |--(?:via|request-id) \S+ )+/, '');
       const path = args.match(/^[a-z][a-z-]*(?: [a-z][a-z-]*)*/)[0].split(' ');
       // The network create alias directs readers to init for its options.
@@ -51,7 +54,7 @@ test('command tables match the CLI help index and its groups', () => {
   const jobActions = commands('job');
   expected.push(...jobActions.map(action => `job ${action}`));
   const submitHelp = execFileSync(cli, ['help', 'submit'], { encoding: 'utf8' });
-  checkProfile(jobActions.includes('export'), submitHelp.includes('--gpu-cards'), () =>
+  checkProfile(jobActions.includes('export'), submitHelp.includes('--gpu-cards'), submitHelp.includes('--gpu-same-as'), () =>
     JSON.parse(execFileSync(cli, ['--json', '--version'], { encoding: 'utf8' })));
   const [common, added] = page.split('\n## Added in Alpha 3\n');
   assert.ok(added, 'Missing Alpha 3 command table');
@@ -101,10 +104,12 @@ test('the resource flag table matches both check and submit', t => {
   const submit = help('submit');
   const check = help('check');
   assert.equal(check.includes('--gpu-cards'), submit.includes('--gpu-cards'));
+  assert.equal(check.includes('--gpu-same-as'), submit.includes('--gpu-same-as'));
   if (!submit.includes('--gpu-cards')) return t.skip('requires Alpha 4 or later');
   const ref = readFileSync(new URL('../src/content/docs/reference/job-file.md', import.meta.url), 'utf8');
   const table = ref.split('### Resource flags (Alpha 4)')[1]
-    .split('\n').filter(line => line.startsWith('|')).join('\n');
+    .split('\n').filter(line => line.startsWith('|'))
+    .filter(line => submit.includes('--gpu-same-as') || !line.includes('(Beta 1)')).join('\n');
   const flags = source => [...new Set(source.match(/--(?:ram|vram|(?:prefer-)?(?:gpu|node)-[a-z-]+)\b/g))].sort();
   assert.ok(flags(table).length > 0);
   for (const usage of [check, submit]) assert.deepEqual(flags(usage), flags(table));

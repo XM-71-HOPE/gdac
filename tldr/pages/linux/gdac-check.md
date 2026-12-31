@@ -15,10 +15,6 @@
 
 `gdac --json check {{path/to/job.toml}} --auto-transfer --details`
 
-- Try a new name for a template:
-
-`gdac check @{{baseline}} --name {{trial-17}}`
-
 - Check a proposed publication from outputs/tokens (Alpha 3):
 
 `gdac check {{path/to/job.toml}} --publish {{datasets/tokens@1.0.0}}={{tokens}}`
@@ -34,3 +30,7 @@
 - Check a two-GPU request with a preferred model (Alpha 4):
 
 `gdac check {{path/to/job.toml}} --vram {{12GiB}} --gpu-count {{2}} --prefer-gpu-model {{Y16}}`
+
+- Check a job that must resume on its original GPUs (Beta 1):
+
+`gdac check {{path/to/job.toml}} --gpu-same-as self`

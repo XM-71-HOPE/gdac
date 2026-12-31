@@ -4,25 +4,27 @@ import { readFileSync } from 'node:fs';
 
 // Check the selected build before deciding whether older releases can skip
 // an exercise. Archives without Git metadata can use a feature profile.
-export function checkProfile(hasWorkloads, hasScripts, version) {
+export function checkProfile(hasWorkloads, hasScripts, hasBinding, version) {
   const profile = process.env.GDAC_TEST_PROFILE;
   if (!profile) return;
-  assert.ok(['alpha', 'alpha.1', 'alpha.2', 'alpha.3', 'alpha.4', 'development'].includes(profile),
+  const beta = profile === 'beta.1' || profile === 'development';
+  assert.ok(beta || ['alpha', 'alpha.1', 'alpha.2', 'alpha.3', 'alpha.4'].includes(profile),
     'Unknown GDAC_TEST_PROFILE');
-  assert.equal(hasWorkloads, ['alpha.3', 'alpha.4', 'development'].includes(profile),
+  assert.equal(hasWorkloads, beta || ['alpha.3', 'alpha.4'].includes(profile),
     'Wrong GDAC feature set for ' + profile);
-  assert.equal(hasScripts, profile === 'alpha.4' || profile === 'development',
+  assert.equal(hasScripts, beta || profile === 'alpha.4',
     'Unexpected script support for ' + profile);
+  assert.equal(hasBinding, beta, 'Unexpected GPU binding support for ' + profile);
 
-  if (!profile.startsWith('alpha.')) return;
+  if (profile === 'alpha' || profile === 'development') return;
   const guide = readFileSync(new URL('../src/content/docs/installation.md', import.meta.url), 'utf8');
   const row = guide.split('\n').find(line => line.startsWith('| `v0.1.0-' + profile + '` |'));
   assert.ok(row, 'Missing installation guide entry for ' + profile);
   const { version: release, revision, modified } = version();
   assert.equal(modified, false, 'Expected a clean release build');
-  if (profile === 'alpha.4') assert.equal(release, 'v0.1.0-alpha.4');
+  if (beta || profile === 'alpha.4') assert.equal(release, 'v0.1.0-' + profile);
   // A release cannot include its own commit ID in its installation guide.
-  if (profile === 'alpha.3' || profile === 'alpha.4') {
+  if (beta || profile === 'alpha.3' || profile === 'alpha.4') {
     const tag = 'refs/tags/v0.1.0-' + profile;
     const expected = execFileSync('git', ['rev-parse', '--verify', tag + '^{commit}'], {
       cwd: new URL('../../', import.meta.url), encoding: 'utf8',

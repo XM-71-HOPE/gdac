@@ -41,7 +41,7 @@ empty stream, a client that didn't start or an interrupted response.
 | --- | --- | --- |
 | 0 | At least one confirmed online node fits at idle capacity. | Inspect which inputs it would use. |
 | 1 | No node matches, including when there are no confirmed execution nodes. | Read the per-node results before deciding what to change. |
-| 2 | Invalid input, failed request or inconclusive hardware evidence with no match. | Read the diagnostic. A full report may be absent. |
+| 2 | Invalid input, a failed request or an inconclusive check with no match. | Read the diagnostic. A full report may be absent. |
 
 These codes belong to `check`. For example, `package verify` returns
 1 on failure and can still describe a mismatched replica on stdout.
@@ -70,11 +70,21 @@ An `unknown` result doesn't prevent exit 0 if a different node fits.
 | --- | --- |
 | `ready` | `local` |
 | `transferable` | `transfer` |
-| `blocked` | `node_id`, `node_label`, `ram`, `vram`, `no_gpu`, `gpu_match`, `gpu_set`, `hardware`, `missing_inputs` |
-| `unknown` | `resource_unavailable`, `gpu_unverified` |
+| `blocked` | `node_id`, `node_label`, `ram`, `vram`, `no_gpu`, `gpu_match`, `gpu_set`, `hardware`, `missing_inputs`, `cpu_disabled` (Alpha 3) |
+| `blocked` (Beta 1) | `gpu_start_missing`, `gpu_reference`, `gpu_node`, `gpu_missing` |
+| `unknown` | `resource_unavailable`, `gpu_unverified`, `gpu_start_pending` (Beta 1) |
 
-Alpha 3 can also report `cpu_disabled` when a node accepts
-no CPU-only jobs. A `missing_inputs` result can include a matching
+When [following another job](/gdac/reference/job-file/#following-a-job),
+`gpu_start_pending` means you can submit now and wait for its first
+start. Exit 2 in this case does not mean the job file is invalid.
+`gpu_start_missing` means there is no usable first placement, for
+example because the target was cancelled before it started. Retrying
+that check won't give it one. Check the saved ID for `gpu_reference`.
+`gpu_node` points to the wrong node and `gpu_missing` to a missing
+physical GPU on the right node.
+
+The code `cpu_disabled` means the node accepts no CPU-only jobs.
+A `missing_inputs` result can include a matching
 reservation in `nodes[ID].inputs[ALIAS].expected_from`, keyed by the full `NAME@VERSION`.
 That job may still be producing the data. Check
 [each publication](/gdac/book/from-preprocessing-to-training/#what-if-publication-fails)

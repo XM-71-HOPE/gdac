@@ -37,6 +37,12 @@ A published page carries no guarantee of line-by-line human review.
   uses Alpha 3. A CPU-only job publishes three lines and
   a second job reads them with a virtual GPU allocation. The storage
   exercise uses tiny fixtures in a separate temporary network.
+- **[Following a job](/gdac/reference/job-file/#following-a-job)** uses the
+  Beta 1 development build. The example submits a second job by the
+  first job's ID after it finishes. We compare the recorded node and
+  GPU IDs on a virtual node. Tests with several simulated cards also
+  check that a different card of the same model cannot replace one
+  of the originals.
 
 We also ran a development build on one physical Linux workstation with
 an RTX 5060 Ti. A resumed CPU job produced the same checkpoint as an
@@ -58,9 +64,11 @@ requires `v0.1.0-alpha.2` or later. Compare `gdac --version` with
 the [release revisions](/gdac/installation/#check-the-revision).
 For a grouped command, use its full path, such as `gdac help package verify`.
 
-We test the client and daemon on loopback with simulated GPU capacity. Real
-multi-GPU training, rented machines and a live Docker engine still need
-validation. GDAC requires a [coordinated network upgrade](/gdac/installation/#upgrade-a-network).
+We tested some operating system features separately on rented Linux
+containers. Neither host allowed Bubblewrap to create the namespaces
+needed by Native and venv. We have yet to validate a complete GDAC
+training run on a rented container, a real multi-GPU training run or
+a live Docker engine. GDAC requires a [coordinated network upgrade](/gdac/installation/#upgrade-a-network).
 
 If you suspect a security issue, follow the
 [security policy](https://github.com/XM-71-HOPE/gdac/security/policy)

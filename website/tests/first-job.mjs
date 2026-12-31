@@ -1,10 +1,31 @@
 import assert from 'node:assert/strict';
-import { copyFileSync, readFileSync } from 'node:fs';
+import { copyFileSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { network } from './loopback.mjs';
 
 const example = new URL('../../examples/hello.toml', import.meta.url);
+
+test('Beta 1 follows a completed job by ID using the job file reference', async t => {
+  const { dir, gdac, json, start, completed, hasBinding } = network(t);
+  if (!hasBinding) return t.skip('requires Beta 1 or later');
+  const ref = readFileSync(new URL('../src/content/docs/reference/job-file.md', import.meta.url), 'utf8');
+  const toml = ref.match(/^```toml\n(name = "comparison"\n[\s\S]*?)^```$/m)?.[1];
+  assert.ok(toml, 'Missing comparison job in the job file reference');
+  gdac('init', '--virtual', '16GiB', '--port', process.env.GDAC_TEST_PORT || '29870');
+  await start();
+  const { id } = json('submit', '--name', 'baseline', '--ram', '1GiB',
+    '--vram', '1GiB', '--gpu-same-as', 'self', '--', 'true');
+  const first = (await completed(id)).attempts[0];
+  assert.equal(first.gpus.length, 1);
+  const path = join(dir, 'comparison.toml');
+  writeFileSync(path, toml.replaceAll('baseline', id));
+  gdac('check', path);
+  assert.equal(json('jobs', '-a').length, 1);
+  const follow = (await completed(json('submit', path).id)).attempts[0];
+  assert.equal(follow.node, first.node);
+  assert.deepEqual(follow.gpus, first.gpus);
+});
 
 test('Alpha 4 checks, submits and exports one shell script from the command reference', async t => {
   const { dir, gdac, json, start, completed, hasScripts } = network(t);

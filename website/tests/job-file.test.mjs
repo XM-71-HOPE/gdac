@@ -6,12 +6,23 @@ import { cli, copyTemplate } from './parse-job.mjs';
 
 const page = readFileSync(new URL('../src/content/docs/reference/job-file.md', import.meta.url), 'utf8');
 const examples = [...page.matchAll(/^```toml\n([\s\S]*?)^```$/gm)].map(m => m[1]);
+const [where, comparison, project] = examples;
 
 test('the job file reference shows complete, valid TOML examples', t => {
-  assert.equal(examples.length, 2);
-  for (const toml of examples) {
+  assert.equal(examples.length, 3);
+  for (const toml of [where, project]) {
     const result = copyTemplate(t, toml);
     assert.equal(result.status, 0, result.stderr);
+  }
+});
+
+test('the GPU comparison in the reference uses a matching client', t => {
+  const binding = execFileSync(cli, ['help', 'submit'], { encoding: 'utf8' }).includes('--gpu-same-as');
+  assert.match(comparison, /^same_as = "baseline"$/m);
+  for (const ref of ['baseline', 'self', '@self']) {
+    const result = copyTemplate(t, comparison.replace('same_as = "baseline"', `same_as = "${ref}"`));
+    assert.equal(result.status, binding ? 0 : 1, result.stderr);
+    if (!binding) assert.match(result.stderr, /same_as/);
   }
 });
 
@@ -26,7 +37,6 @@ test('the standalone GDAC skill supplies a valid training job', t => {
 });
 
 test('the job parser rejects incompatible settings in the reference example', t => {
-  const [, project] = examples;
   for (const [line, change, reason] of [
     ['count = 2', 'count = 2\ncards = ["a", "b"]', /cannot be combined with count/],
     ['12 GiB', '12 GB', /invalid memory quantity/],
@@ -75,7 +85,6 @@ test('the package and environment settings work with the training command', t =>
 
 test('Alpha 3 job options work only on a matching CLI', t => {
   const hasWorkloads = execFileSync(cli, ['help', 'submit'], { encoding: 'utf8' }).includes('--publish');
-  const [, project] = examples;
   const [shared] = bookExamples('environments.md');
   const change = value => project.replace('>=1.3.0, <2.0.0', value);
   for (const example of [

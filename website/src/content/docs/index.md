@@ -39,6 +39,10 @@ different teams, see [Kueue](https://kueue.sigs.k8s.io/docs/concepts/cluster_que
 
 [Install GDAC v0.1.0-alpha.4](/gdac/installation/) from a package, archive or source.
 If you already have GDAC, [check your revision](/gdac/installation/#check-the-revision).
+Sections marked **Beta 1** cover the development build. They include
+[running a comparison on the same GPUs](/gdac/book/resources-and-placement/#run-the-comparison-on-the-same-cards)
+and [expanding long fields in the dashboard](/gdac/guides/dashboard/).
+
 You can inspect a scheduling decision without starting the daemon or
 using a GPU. With a DEB or RPM, use `/usr/share/doc/gdac/examples/recovery.json`
 as the path below.

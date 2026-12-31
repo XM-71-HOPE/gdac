@@ -1,6 +1,6 @@
 ---
 title: Installation
-description: Install GDAC on Linux, identify your alpha release and try a scheduling decision without starting a daemon.
+description: Install GDAC on Linux, identify your build and try a scheduling decision without starting a daemon.
 ---
 
 You type commands into **`gdac`**. The **`gdacd`** daemon runs on a
@@ -10,6 +10,11 @@ matching daemon. Use the same release on all machines.
 If you're upgrading a network, read the [upgrade procedure](#upgrade-a-network)
 before you replace either program. For an installation without administrator
 access, use a [portable archive](#install-from-an-archive).
+
+The package examples below use **Alpha 4**. **Beta 1** is in development.
+If you need [the same GPUs across runs](/gdac/reference/job-file/#following-a-job),
+check for `--gpu-same-as` in both `gdac help check` and `gdac help submit`.
+Use matching builds throughout the network before relying on that option.
 
 ## Install a DEB or RPM
 
@@ -155,6 +160,7 @@ source tree as the tag in its row.
 
 | Git tag | Tag revision | Pilot build | What this version adds |
 | --- | --- | --- | --- |
+| `v0.1.0-beta.1` | Planned | — | First-start GPU placement, container RAM accounting and expandable dashboard fields. |
 | `v0.1.0-alpha.4` | See command above | — | Inline shell commands, resource flags and automatic cleanup of released attempt scratch space. |
 | `v0.1.0-alpha.3` | `322c0cc` | — | CPU-only jobs, output publication, package roots and storage limits. |
 | `v0.1.0-alpha.2` | `1e646e3` | `26df1f4` | Entry nodes can also store and transfer packages. |
@@ -209,6 +215,12 @@ job and reserved no GPU. You can [explore this example](/gdac/book/preemption-an
 without any further setup.
 
 ## Prepare to run jobs
+
+If you're renting a **container**, check its permissions before transferring
+data. Even a root shell may lack permission to create namespaces.
+Run the checks below on the machine that will execute the job. Native
+and venv both need Bubblewrap, even if your input package already
+includes Python and all its libraries.
 
 The [first job](/gdac/your-first-job/) runs a real shell command on your CPU.
 It needs `/bin/sh`, Bubblewrap, and a Linux kernel with `openat2` and

@@ -122,6 +122,24 @@ To let GDAC choose any two cards and favor `desk`, use
 `--gpu-count 2 --prefer-node-id desk` instead. The [resource flags](/gdac/reference/job-file/#resource-flags-alpha-4)
 leave the saved template unchanged.
 
+### Follow the first GPU placement (Beta 1)
+
+Use the same flag for the check and the submission. Replace
+`8d12f4c0` with an existing GPU job's ID.
+
+```sh
+gdac check comparison.toml --gpu-same-as 8d12f4c0
+gdac submit comparison.toml --gpu-same-as 8d12f4c0
+```
+
+While the other job is queued, adding `--details` to the check can
+show `gpu_start_pending` with exit code 2. You can still submit the
+comparison. If the other job closes without starting, look for
+`gpu_start_missing`. To wait for a
+successful result too, add `--require 8d12f4c0:success`. Use
+`--gpu-same-as self` to keep your own first placement across resumes.
+See [Following a job](/gdac/reference/job-file/#following-a-job).
+
 ## Control a job
 
 | Command | Effect |

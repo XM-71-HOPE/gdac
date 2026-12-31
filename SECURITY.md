@@ -30,7 +30,7 @@ codes and real datasets. Never attach your deployment directory
 
 ## Supported versions
 
-Only the latest alpha release receives security support. We welcome
+Only the latest published prerelease receives security support. We welcome
 reports about older versions and `main` too.
 
 We review reports privately and coordinate disclosure with the reporter.

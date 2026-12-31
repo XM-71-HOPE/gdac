@@ -125,6 +125,12 @@ deployment. Check that both machines can resolve and reach the
 addresses they will advertise. A workstation initialized for loopback
 alone won't become reachable from a rental by issuing an invitation.
 
+For a rented container, [check the execution environment](/gdac/installation/#prepare-to-run-jobs)
+before joining. Test with the same account and GPU configuration you
+intend to use. A provider may place a restarted instance on a different
+host. Run a small job on a private test network before you let the worker
+take work from a live queue.
+
 - On a **new** network, set a reachable hostname at creation, for
   example `gdac init --id desk --my-host desk.lab.example`.
   Start the daemon. Omit `--virtual` to use real hardware.

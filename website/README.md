@@ -1,10 +1,12 @@
 # GDAC documentation
 
-The English site on `main` covers [four alpha releases](src/content/docs/installation.md#check-the-revision).
+The English site covers [four alpha releases and the Beta 1 development build](src/content/docs/installation.md#check-the-revision).
 Keep introductory exercises usable with all four. Entry storage starts
 with Alpha 2. CPU-only jobs and publication start with Alpha 3.
 Inline shell commands, resource flags and the daemon's offline version
-report start with Alpha 4. Mark the first release that supports each
+report start with Alpha 4. Beta 1 adds GPU binding to the first confirmed
+start, cgroup-aware host memory and expandable dashboard fields.
+Mark the first release that supports each
 lesson and test it with a matching CLI
 and daemon. See [commands added in Alpha 3](src/content/docs/reference/commands.md#added-in-alpha-3).
 
@@ -72,11 +74,11 @@ Run `npm run test:loopback` separately for the following exercises.
 Review the example files first. These tests start private daemons and run
 real shell commands with simulated GPU capacity. They need Bubblewrap and
 user namespaces. Each test creates a fresh deployment and shuts down its
-own daemons. You can still use `npm run test:first-job` for just the greeting.
+own daemons. Use `npm run test:first-job` for the single-node submission examples.
 
 | Exercise | Test | Default loopback ports |
 | --- | --- | --- |
-| Your First Job and single-script submission (Alpha 4) | `tests/first-job.mjs` | 29870–29872 |
+| Your First Job, single-script submission (Alpha 4) and the same GPUs across jobs (Beta 1) | `tests/first-job.mjs` | 29870–29872 |
 | Working with Packages | `tests/dataset.mjs` | 31870–31872 |
 | Add a worker and transfer a linked dataset | `tests/network.mjs` | 32870–32875 |
 | Test a handoff | `tests/handoff.mjs` | 33870–33872 |
@@ -99,13 +101,16 @@ node --test tests/*.test.mjs
 node --test --test-concurrency=1 tests/first-job.mjs tests/dataset.mjs tests/network.mjs tests/handoff.mjs tests/workloads.mjs
 ```
 
-Use `alpha.1`, `alpha.2`, `alpha.3` or `alpha.4` to check the feature set
-and the clean client revision. For Alpha 3 and 4, run these tests from
+Use `alpha.1`, `alpha.2`, `alpha.3`, `alpha.4` or `beta.1` to check the feature set
+and the clean client revision. For Alpha 3 and later, run these tests from
 a clone containing the matching tag. The full revision must match the
 tagged commit. Alpha 1 and Alpha 2 accept the tag and pilot revisions
 listed in the installation guide. The two workload tests skip on Alpha 1
 and Alpha 2. Both must pass on Alpha 3 and later. The single-script
 exercise and the offline version comparison run on Alpha 4 and later.
+The comparison job in the reference runs on Beta 1 and later. Its
+loopback test uses the ID of a completed job and checks the recorded
+node and GPU set.
 
 For a build without Git metadata, `alpha` checks the older feature set
 and `development` checks the current one. These two profiles skip the

@@ -72,6 +72,12 @@ network with one member. It listened on `127.0.0.1`. From the rental
 that address refers to the rental itself. To use two physical machines,
 both have to advertise addresses the other can reach.
 
+You may already have an SSH prompt on the rental. Try looking at the
+connection from the other end. Can the rental reach the workstation's
+GDAC port? Can your client reach the worker to read a log? A provider
+can forward SSH to a container without giving you either of those paths.
+Check both before you claim an invitation.
+
 For a **new** network, you can give the first node a stable hostname
 when you create it. In the examples, replace `desk.lab.example` and
 `worker.lab.example` with names that resolve on your private network.
@@ -98,6 +104,10 @@ registered name changes, update name resolution and restart the affected
 daemon. Other members look up the name on new connections.
 
 ### Invite one worker
+
+The worker can pick up jobs as soon as it's ready. Check the queue first.
+If a job allows automatic transfers, bringing a new machine online can
+start a dataset transfer before you've submitted anything new.
 
 From an Admin client on the existing network, create an invitation.
 

@@ -2,7 +2,8 @@
 
 See the [project overview](README.md) for a short introduction and documentation links.
 
-This guide covers [Alpha 4](website/src/content/docs/installation.md#check-the-revision).
+The [installation guide](website/src/content/docs/installation.md#check-the-revision)
+uses Alpha 4. Changes marked **Beta 1** require the development build.
 GDAC schedules GPU and CPU-only jobs on Linux GPU hosts. It can interrupt cooperative
 training jobs, run higher-priority work and restore the original jobs in
 order. A majority of voting members elects a scheduler. Executors keep local evidence
@@ -272,11 +273,11 @@ reserve resources. Candidates can change before dispatch.
 | --- | --- |
 | 0 | At least one node fits with local inputs (`ready`) or with permitted transfers (`transferable`). |
 | 1 | No node fits. This includes an empty set of confirmed online execution nodes. |
-| 2 | Invalid job or options, a request failure, or no match with at least one unresolved hardware check (`unknown`). |
+| 2 | Invalid job or options, a request failure, or no match with at least one unresolved check (`unknown`). |
 
 Older clients exited 0 after printing any completed check. Update scripts
 that assume this behavior. Keep stdout on negative checks. A completed
-report is available even on exit 1 or an inconclusive hardware check.
+report is available even on exit 1 or an inconclusive placement check.
 Invalid requests may produce only a diagnostic.
 
 ```sh
@@ -304,7 +305,8 @@ sources. Use the codes in scripts and keep the reason for people.
 | `ready` | `local` |
 | `transferable` | `transfer` |
 | `blocked` | `node_id`, `node_label`, `ram`, `vram`, `no_gpu`, `gpu_match`, `gpu_set`, `hardware`, `missing_inputs`, `cpu_disabled` (Alpha 3) |
-| `unknown` | `resource_unavailable`, `gpu_unverified` |
+| `blocked` (Beta 1) | `gpu_start_missing`, `gpu_reference`, `gpu_node`, `gpu_missing` |
+| `unknown` | `resource_unavailable`, `gpu_unverified`, `gpu_start_pending` (Beta 1) |
 
 After submitting, use `gdac job JOB` for one job or `gdac plan --live` for
 the whole queue. When no placement is possible, look for the reason next
@@ -315,6 +317,29 @@ finish would not resolve either constraint. If the static checks pass,
 `waiting for preparation report` means the node has yet to report an
 environment instance or a more specific problem. Once prepared, the
 planner checks current commitments, queue order and preemption rules.
+
+### Compare runs on the same cards (Beta 1)
+
+If the first run is still open, you can refer to it by name. Use its
+ID or a unique ID prefix after it closes. For example, if the first
+job is called `baseline`, run these commands while it is open.
+
+```sh
+gdac --json check candidate.toml --gpu-same-as baseline --details
+gdac submit candidate.toml --gpu-same-as baseline --require baseline:success
+```
+
+Until the first job starts, the check can exit 2 with
+`gpu_start_pending`. You can still queue the second job. GDAC saves
+the referenced ID at submission and waits for a confirmed start before
+preparing the follower or transferring its inputs. A job cancelled
+before starting leaves no placement to follow (`gpu_start_missing`).
+
+The second run requests its own memory on the original node and **all**
+the original GPUs. It can omit the count. The success requirement is
+optional. Without it both jobs can run together if they fit. To keep
+a job's own placement across resumes, submit it with `--gpu-same-as self`.
+Pausing still gives up its reservation. See the [job file reference](website/src/content/docs/reference/job-file.md#following-a-job).
 
 ## Run a private development node
 
@@ -382,7 +407,7 @@ An explicit subset must be present in full.
 
 ### Host RAM inside containers
 
-On a physical node, `gdac node inspect NODE` reports the RAM budget visible
+Starting with **Beta 1**, `gdac node inspect NODE` reports the RAM budget visible
 to `gdacd`. The total is capped by the smallest visible memory limit. Free
 space is also bounded by the remaining bytes at each level. A sibling
 container using a shared parent can reduce this space. **Used RAM** is the
@@ -932,11 +957,14 @@ local templates but cannot submit jobs.
 | Esc | Dismiss a prompt |
 | q / Ctrl+C | Quit from the dashboard without stopping the daemon. In menus, q backs out and Ctrl+C quits |
 
-To read a long **Reason**, open details with `l`, select the row with
+In **Beta 1**, open details with `l` to read a long **Reason** or
+**Description**. Select the row with
 uppercase `J` or `K` and press Space. The label stays visible while you
 scroll. For example, **3–8/12** means lines 3 through 8 of 12 are visible.
 Press Space to return to the same row. Moving to another field with `J` or
 `K` also folds the value. Lowercase `j` and `k` switch jobs or nodes.
+The **Auto-transfer** field was called **Auto-copy** in Alpha 4. The
+job and node settings still control the same transfer permissions.
 
 In a text field, use ← and → to move by character, Home and End to jump,
 Backspace and Delete to erase on either side, and Ctrl+U to clear the field.

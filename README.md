@@ -13,7 +13,8 @@ training and resume it afterward using the commands you provide.
 
 ## Installation
 
-GDAC is in **alpha**. On the [releases page](https://github.com/XM-71-HOPE/gdac/releases),
+**Beta 1 is in development.** The installation examples use Alpha 4.
+On the [releases page](https://github.com/XM-71-HOPE/gdac/releases),
 look for [DEB or RPM packages](website/src/content/docs/installation.md#install-a-deb-or-rpm)
 or [portable archives](website/src/content/docs/installation.md#install-from-an-archive)
 for Linux x86-64 and ARM64. Each includes the client, daemon and examples.
@@ -92,6 +93,9 @@ After a reboot, run `gdac start` again. Installation does not enable autostart.
   a preempted job will need when it returns.
 - **Job dependencies.** Start an evaluation after training succeeds or
   run a report after the job closes, even if it failed.
+- **Repeatable GPU placement (Beta 1).** Compare runs on the
+  [same physical cards](website/src/content/docs/reference/job-file.md#following-a-job)
+  even when you don't know which GPUs will be free at the start.
 - **Versioned packages.** [Register a dataset in place](OPERATIONS.md#register-a-dataset-where-it-already-lives)
   or copy it into managed storage. Jobs can request a specific version
   and opt into automatic transfers.
