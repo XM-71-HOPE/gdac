@@ -13,6 +13,45 @@ the release criteria. This page records what has actually been tested.
 | Package transfer, cleanup and isolated environments | T07 staging, T22 and T30 automatic transfers, T61 repair and T68 retention checks tested. Two-daemon TLS transfer, job input read, deduplication and protected cleanup exercised with a small local package. |
 | Terminal client and operations guide | English CLI and TUI, interactive selection, submission and controls. A separate pseudo-terminal smoke test reached a live daemon, switched views and verified terminal restoration on exit. |
 
+## Beta 1 rehearsal
+
+The [Beta 1 review](docs/design/BETA_1_REVIEW.md) separates the candidate
+from the independent isolation experiments. The integration branch combines
+first-start GPU placement (T90–T90b), container memory accounting (T06a,
+T06b) and expandable terminal details. No alternate execution path ships
+with this candidate.
+
+- The integrated Go sources passed `go vet ./...`, the formatting check,
+  and uncached regular and race runs with a 25-minute package timeout.
+  Each run passed 310 top-level tests including 45 integration tests.
+  The opt-in NVIDIA probe was skipped. The standalone PTY test passed
+  on loopback with virtual GPUs and an offline uv environment.
+- The site build checked 35 pages, internal links, downloadable skill
+  files and all 16 tldr pages. The GDAC skill passed structural validation.
+  The new loopback case checks the reference's comparison job using a
+  closed job's ID. It checks that preflight leaves the queue unchanged
+  and compares the actual node and GPU IDs after both jobs finish.
+- We tested commands against each tagged Alpha revision and a disposable
+  Beta 1 build. Counts below exclude scenarios that require a later
+  version. Each loopback test used a private deployment and simulated
+  GPU capacity. The shell commands, file operations and daemons were real.
+
+| Build | Offline checks passed / applicable | Loopback exercises passed / applicable |
+| --- | --- | --- |
+| Alpha 1 | 26/26 | 4/4 |
+| Alpha 2 | 26/26 | 4/4 |
+| Alpha 3 | 27/27 | 6/6 |
+| Alpha 4 | 29/29 | 7/7 |
+| Beta 1 rehearsal | 29/29 | 8/8 |
+
+A disposable clone with no remote carried the rehearsal tag.
+`make release` produced Linux amd64 and arm64 DEBs, RPMs and portable
+archives, plus the source archive. The outer checksums, both inner
+manifests and binary comparisons after extraction passed. Debian and RPM
+version comparisons placed Beta 1 after Alpha 4 and before the stable
+version. We ran the amd64 archive locally. The arm64 binaries were
+cross-compiled and inspected only. No package was installed.
+
 ## AutoDL isolation experiments
 
 These were stand-alone probes on rented Linux containers. They used synthetic
@@ -43,6 +82,18 @@ Native and venv still require Bubblewrap.
   permission on the parent allowed absolute paths to work after `cd`. It
   also made a known, publicly readable sibling accessible until Landlock
   restricted access. The actual parent permissions were left unchanged.
+- The standalone Go prototype ran a first session for start and
+  interrupt, then a second for resume, finalize and a separate failure
+  exercise. It passed locally on ABI 11 and three times on the rented
+  ABI 8 host. A second version checked a pre-existing thread, inherited
+  descriptors and a lost session manager. On the rental, two disposable
+  unprivileged identities ran both the self-test and a shared-input test
+  in succession. Each saw the same device and inode and could write its
+  own scratch and outputs. Opening the other identity's private directory
+  failed. In both runs a detached test shell outlived the manager.
+  The observer reaped it with status 23 only after closing a test pipe.
+  Temporary files were removed. No production grant, real input, driver
+  under confinement or recovery after loss of the observer was tested.
 
 ## Container RAM after Alpha 4 (T06, T06a, T06b, T38)
 

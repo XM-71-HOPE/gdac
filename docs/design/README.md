@@ -24,6 +24,7 @@
 
 ## 评审与验收
 
+- [Beta 1 汇总与租机隔离评审](BETA_1_REVIEW.md)区分版本改进、独立原型和真实迁移的前提。
 - [系统设计评审](DESIGN_REVIEW.md)记录设计取舍。[验收计划](DESIGN_REVIEW.md#验收计划)列出测试场景、编号和预期结果。
 - [设计一致性复审](CONSISTENCY_REVIEW.md)检查跨模块的边界条件和故障场景。
 - [git-annex 调研](GIT_ANNEX_REVIEW.md)记录包管理方案的实验与评估。
