@@ -28,6 +28,12 @@ node before you stop it.
    you need the attempt IDs. The report can include command text.
 4. Press Esc to return. Use `/`, Ctrl+U and Enter to clear the search.
 
+In the development build, select **Reason** or **Description** with
+uppercase `J` and `K` in job details. Press Space to read the full value.
+Use `u` and `d` to scroll one line or PgUp and PgDn to turn pages. Press
+Space again to fold the text. The same keys work in node details. Lowercase
+`j` and `k` select a different job or node.
+
 Use Shift+Tab for the previous tab and Tab for the next. Alpha 3
 also accepts uppercase `H` and `L`, respectively. From Jobs, press
 `H` to wrap around to Templates and `L` to return.

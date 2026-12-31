@@ -184,7 +184,7 @@ func TestDashboardAnchors(t *testing.T) {
 		sameColumn(t, after[5], panel[5], "running")
 		d.input('j')
 		next := checkedRows(t, &d, width, 24)
-		for r, field := range map[int]string{4: "Job details", 5: "│", 6: "State", 7: "Progress", 8: "Node", 19: "State", 20: "Node"} {
+		for r, field := range map[int]string{4: "Job details", 5: "│", 6: "State", 7: "Reason", 8: "Description", 9: "Progress", 10: "Node", 19: "State", 20: "Node"} {
 			sameColumn(t, panel[r], next[r], field)
 		}
 	}
@@ -299,6 +299,34 @@ func TestEmptyJobFilters(t *testing.T) {
 	d.input('a')
 	if d.selected == "" {
 		t.Fatal("expected history after switching to all jobs")
+	}
+}
+
+func TestInspectorAutoTransfer(t *testing.T) {
+	for _, enabled := range []bool{false, true} {
+		d := dashboardFixture()
+		d.view.Jobs["a"].Spec.AutoTransfer = enabled
+		node := d.view.Fleet["box"]
+		node.DeclineAuto = enabled // Same stored bit, opposite meaning.
+		d.view.Fleet["box"] = node
+		d.details = true
+		check := func(tab dashboardTab, want, neighbor string) {
+			t.Helper()
+			d.switchTab(tab)
+			for _, width := range []int{24, 28, 38, 80, 120} {
+				label := "Auto-transfer"
+				if width == 24 {
+					label = "Auto-tra…"
+				}
+				frame := strings.Join(checkedRows(t, &d, width, 56), "\n")
+				aligned := fmt.Sprintf("  %-*s no", uniseg.StringWidth(label), neighbor)
+				if !strings.Contains(frame, "  "+label+" "+want) || !strings.Contains(frame, aligned) {
+					t.Fatalf("tab %d, width %d: want %s %s aligned with %s", tab, width, label, want, neighbor)
+				}
+			}
+		}
+		check(jobsTab, yes(enabled), "Started")
+		check(nodesTab, yes(!enabled), "Sharing")
 	}
 }
 
