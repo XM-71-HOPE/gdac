@@ -33,6 +33,10 @@ Resource overrides
   --gpu-model MODEL             --prefer-gpu-model MODEL
   --gpu-labels LABEL ...        --prefer-gpu-labels LABEL ...
   --gpu-same-model[=false]      Require matching GPU models or clear it
+  --gpu-same-as JOB|self        Use the exact node and GPUs of the first start
+Use self to keep the first placement across resumes. Jobs may overlap
+after the referenced job starts. Add --require JOB:success to wait for
+success. Set your own --vram. Omit count to follow the full set.
 Omit GPU options for CPU only. GPU preferences require a GPU request.
 Choose at most one of --gpu-count and --gpu-cards.
 Separate labels and card names with spaces. Repeated groups combine

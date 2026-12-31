@@ -167,6 +167,9 @@ func (r *report) job(st api.Status, j *control.Job) {
 	}, func(r *report) {
 		r.heading("Requirements")
 		r.fields([2]string{"GPUs", fields.count}, [2]string{"VRAM/GPU", fields.vram}, [2]string{"Host RAM", fields.ram}, [2]string{"Access", jobAccess(j.Spec.Requires.Scope())}, [2]string{"Environment", fields.environment})
+		if ref := j.Spec.Requires.GPU.SameAs; ref != "" {
+			r.fields([2]string{"Same GPUs as", ref})
+		}
 	})
 	if r.width > 0 {
 		if why != "" {

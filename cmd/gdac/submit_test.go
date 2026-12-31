@@ -179,6 +179,11 @@ func TestCommandBarScriptSubmission(t *testing.T) {
 	const script = `printf "%s\n" "$PWD" > outputs/where`
 	for _, verb := range []string{"submit", "check"} {
 		d := dashboardFixture()
+		typeKeys(&d, ":gdac "+verb+" --ram 1GiB --vram 1GiB --gpu-same-as self -- 'echo ok'\r")
+		if !d.command.running || !slices.Contains(d.command.pending, "--gpu-same-as") {
+			t.Fatal("same_as command rejected", d.command.pending)
+		}
+		d = dashboardFixture()
 		typeKeys(&d, ":gdac --via box "+verb+" --ram 1GiB -- '"+script+"'\r")
 		if !d.command.running || len(d.historyLines) != 0 || !slices.Equal(d.command.pending, []string{"--via", "box", verb, "--ram", "1GiB", "--", script}) {
 			t.Fatalf("bad arguments or history: %q %q", d.command.pending, d.historyLines)
@@ -225,6 +230,34 @@ func TestCommandBarScriptSubmission(t *testing.T) {
 		b.complete()
 		if string(b.text) != want {
 			t.Errorf("completion %q, expected %q", b.text, want)
+		}
+	}
+}
+
+func TestSameAsSourcesT90(t *testing.T) {
+	dir := t.TempDir()
+	s := jobSpecForTest(t, dir, "req", "submit", "--ram", "1GiB", "--vram", "2GiB", "--gpu-same-as", "self", "--", "echo training")
+	if s.Requires.GPU.SameAs != "self" || describeSpec(s).count != "1" {
+		t.Fatal(s)
+	}
+	data, err := specTOML(s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = os.Mkdir(filepath.Join(dir, "templates"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err = os.WriteFile(filepath.Join(dir, "templates", "run.toml"), data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, verb := range []string{"check", "submit"} {
+		s = jobSpecForTest(t, dir, "req", verb, "@run", "--name", "new")
+		if s.Requires.GPU.SameAs != "self" {
+			t.Fatal(s)
+		}
+		s = jobSpecForTest(t, dir, "req", verb, "@run", "--gpu-same-as", "@self")
+		if s.Requires.GPU.SameAs != "@self" || s.Requires.GPU.Count != 0 || describeSpec(s).count != "ref" {
+			t.Fatal(s)
 		}
 	}
 }

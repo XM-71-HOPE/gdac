@@ -46,7 +46,11 @@ func (j *Job) placementRequirements() domain.Requirements {
 // CheckNode explains static eligibility from the snapshot alone. It doesn't
 // check contention, prepare an environment or initiate a transfer.
 func (s *State) CheckNode(j *Job, n scheduler.Node) (map[string]Input, error) {
-	if err := n.MatchesIdle(j.placementRequirements()); err != nil {
+	set, err := s.GPUSet(j)
+	if err != nil {
+		return nil, err
+	}
+	if err := n.MatchesPlacement(j.placementRequirements(), set); err != nil {
 		return nil, err
 	}
 	inputs, _, err := s.Catalog.Resolve(j, n.ID, false, nil)
@@ -55,6 +59,22 @@ func (s *State) CheckNode(j *Job, n scheduler.Node) (map[string]Input, error) {
 
 func (s *State) prepared(j *Job, node string, info Facts) string {
 	p := info.Prepared[j.ID]
+	// Recheck even a cached instance, including preempted recoveries
+	// which enter the scheduler through the allocation ledger.
+	if j.Spec.Requires.GPU.SameAs != "" {
+		info.Hardware.ID = node
+		set, err := s.GPUSet(j)
+		if err != nil {
+			return err.Error()
+		}
+		r, err := scheduler.WithVendor(j.placementRequirements(), p.Vendor)
+		if err != nil {
+			return err.Error()
+		}
+		if err := info.Hardware.MatchesPlacement(r, set); err != nil {
+			return err.Error()
+		}
+	}
 	stale := !j.Started && p.Generation != j.Generation
 	if !stale && p.Problem != "" {
 		return p.Problem
@@ -187,17 +207,42 @@ func (s *State) Build(f Fleet) (scheduler.Snapshot, map[string]string) {
 	}
 	for _, id := range keys {
 		j := s.Jobs[id]
-		if j.Result != "" || j.Intent == Pause || j.Allocation != nil || busy[id] {
+		if j.Result != "" || j.Intent == Pause || busy[id] {
 			continue
 		}
 		if j.Intent == Cancel && !j.Suspended() {
+			continue
+		}
+		if j.Allocation != nil && (j.Spec.Requires.GPU.SameAs == "" || !j.Suspended() && !j.Latest().Main.Pending()) {
+			continue
+		}
+		set, err := s.GPUSet(j)
+		if err != nil {
+			waiting[id] = err.Error()
+			continue
+		}
+		// A missing device can also suppress the node's entire ledger.
+		// Preserve the specific reason even when no scheduler node remains.
+		if set != nil {
+			n := f[set.Node].Hardware
+			n.ID = set.Node
+			if !f.Live(set.Node) || len(n.GPUs) == 0 {
+				waiting[id] = fmt.Sprintf("same_as requires unavailable node %q", set.Node)
+				continue
+			}
+			if err := n.MatchesPlacement(j.placementRequirements(), set); err != nil {
+				waiting[id] = err.Error()
+				continue
+			}
+		}
+		if j.Allocation != nil {
 			continue
 		}
 		if why := s.WaitingFor(j, f.Live); why != "" {
 			waiting[id] = why
 			continue
 		}
-		r := scheduler.Request{ID: id, Rank: j.Rank, Requires: j.placementRequirements(), Prefers: j.Spec.Prefers,
+		r := scheduler.Request{ID: id, Rank: j.Rank, Requires: j.placementRequirements(), GPUSet: set, Prefers: j.Spec.Prefers,
 			CanPreempt: domain.Enabled(j.Spec.CanPreempt), Unavailable: map[string]string{}}
 		if !j.Started {
 			for _, rule := range j.Spec.When {
@@ -413,6 +458,14 @@ func (s *State) Reconcile(f Fleet) error {
 			if op == &a.Main && s.WaitingFor(j, f.Live) != "" {
 				op.Phase, op.Detail = Sealed, "withdrawn before grant"
 				continue
+			}
+			if op == &a.Main && j.Spec.Requires.GPU.SameAs != "" {
+				n := f[a.Node].Hardware
+				n.ID = a.Node
+				assigned := &scheduler.GPUSet{Node: a.Node, UUIDs: a.GPUs}
+				if n.MatchesPlacement(j.placementRequirements(), assigned) != nil {
+					continue
+				}
 			}
 			if err := s.Grant(j, op, f.Live); err != nil {
 				continue

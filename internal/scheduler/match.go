@@ -60,9 +60,33 @@ func mismatch(code, format string, args ...any) error {
 	return &MatchError{Code: code, message: fmt.Sprintf(format, args...)}
 }
 
+// GPUSet is resolved by the control plane, never supplied by a job spec.
+// A snapshot keeps it separate from count, card names and other constraints.
+type GPUSet struct {
+	Node  string   `json:"node"`
+	UUIDs []string `json:"uuids"`
+}
+
 // visitSets checks the idle hardware, without current load. It never silently
 // shrinks an "all" or named request. A nil visitor only tests existence.
-func (n Node) visitSets(r domain.Requirements, visit func([]domain.GPU)) error {
+func (n Node) visitSets(r domain.Requirements, bound *GPUSet, visit func([]domain.GPU)) error {
+	g := r.GPU
+	if bound == nil && g.SameAs != "" && g.SameAs != "self" {
+		return mismatch("gpu_start_pending", "same_as requires the first GPU placement of %s", g.SameAs)
+	}
+	if bound != nil {
+		if n.ID != bound.Node {
+			return mismatch("gpu_node", "same_as requires node %q", bound.Node)
+		}
+		if len(bound.UUIDs) == 0 || g.IsZero() {
+			return mismatch("gpu_set", "same_as requires a nonempty GPU set")
+		}
+		for i, uuid := range bound.UUIDs {
+			if uuid == "" || slices.Contains(bound.UUIDs[:i], uuid) || !slices.ContainsFunc(n.GPUs, func(c domain.GPU) bool { return c.UUID == uuid }) {
+				return mismatch("gpu_missing", "same_as requires GPU %q on %s, currently unavailable", uuid, n.ID)
+			}
+		}
+	}
 	if r.Node.ID != "" && n.ID != r.Node.ID {
 		return mismatch("node_id", "requires node %q", r.Node.ID)
 	}
@@ -74,7 +98,6 @@ func (n Node) visitSets(r domain.Requirements, visit func([]domain.GPU)) error {
 	if r.RAM > n.RAM {
 		return mismatch("ram", "requires %s RAM, node has %s", r.RAM, n.RAM)
 	}
-	g := r.GPU
 	if g.IsZero() {
 		if n.CPULimit() <= 0 {
 			return mismatch("cpu_disabled", "CPU-only jobs disabled")
@@ -90,13 +113,21 @@ func (n Node) visitSets(r domain.Requirements, visit func([]domain.GPU)) error {
 		count = len(n.GPUs)
 	case len(g.Cards) > 0:
 		count = len(g.Cards)
+	case count == 0 && bound != nil:
+		count = len(bound.UUIDs)
 	case count == 0:
 		count = 1
+	}
+	if bound != nil && count != len(bound.UUIDs) {
+		return mismatch("gpu_set", "same_as requires %d GPUs, selector requests %d", len(bound.UUIDs), count)
 	}
 	var eligible []domain.GPU
 	var largest domain.Bytes
 	unknown := false
 	for _, c := range n.GPUs {
+		if bound != nil && !slices.Contains(bound.UUIDs, c.UUID) {
+			continue
+		}
 		largest = max(largest, c.VRAM)
 		if len(g.Cards) > 0 && !slices.Contains(g.Cards, c.Name) {
 			continue
@@ -143,6 +174,9 @@ func (n Node) visitSets(r domain.Requirements, visit func([]domain.GPU)) error {
 		if unknown {
 			return mismatch("gpu_unverified", "required GPU properties are unverified")
 		}
+		if bound != nil {
+			return mismatch("gpu_set", "same_as GPUs %v do not satisfy all GPU requirements", bound.UUIDs)
+		}
 		if count == 1 {
 			return mismatch("gpu_match", "no matching GPU")
 		}
@@ -154,11 +188,16 @@ func (n Node) visitSets(r domain.Requirements, visit func([]domain.GPU)) error {
 // MatchesIdle performs only structural and hardware checks. It makes no
 // reservation and intentionally ignores contention with existing jobs.
 func (n Node) MatchesIdle(r domain.Requirements) error {
+	return n.MatchesPlacement(r, nil)
+}
+
+// MatchesPlacement checks the same physical candidate set used by Schedule.
+func (n Node) MatchesPlacement(r domain.Requirements, bound *GPUSet) error {
 	if err := r.Validate(); err != nil {
 		return err
 	}
 	if len(n.GPUs) == 0 {
 		return mismatch("no_gpu", "no managed GPUs")
 	}
-	return n.visitSets(r, nil)
+	return n.visitSets(r, bound, nil)
 }

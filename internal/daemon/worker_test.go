@@ -34,6 +34,26 @@ func TestWorkerViewRedaction(t *testing.T) {
 		}
 	}
 	redacted()
+	j.Spec.Requires.GPU.SameAs = other.ID
+	if got := view(); got.State.Jobs[j.ID] != nil || len(got.Prepare) != 0 {
+		t.Fatal("unbound follower reached worker")
+	}
+	other.Started = true
+	other.Result = control.Succeeded
+	other.Attempts = []*control.Attempt{{Node: "home", GPUs: []string{"v"}, Main: control.Command{Kind: "start", Phase: control.Exited}}}
+	if got := view(); got.State.Jobs[j.ID] != nil {
+		t.Fatal("unrelated worker received candidate")
+	}
+	other.Attempts[0].Node = "rented"
+	got := view()
+	if set := got.GPUSets[j.ID]; set == nil || set.Node != "rented" || len(set.UUIDs) != 1 || set.UUIDs[0] != "v" ||
+		got.State.Jobs[j.ID] == nil || got.State.Jobs[j.ID].Spec.Requires.GPU.SameAs != "" || j.Spec.Requires.GPU.SameAs != other.ID {
+		t.Fatal("worker needs the local set only", got.GPUSets)
+	}
+	other.Attempts = nil
+	other.Started = false
+	other.Result = ""
+	j.Spec.Requires.GPU.SameAs = ""
 	a := &control.Attempt{ID: "one", Node: "rented", Main: control.Command{Kind: "start", ID: "cmd", Phase: control.Ready}}
 	j.Attempts = []*control.Attempt{a}
 	redacted()

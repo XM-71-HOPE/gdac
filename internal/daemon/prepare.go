@@ -195,7 +195,7 @@ func definition(path string, input control.Input) (domain.Environment, string, e
 	return env, host.Vendor, nil
 }
 
-func (s *server) updateFacts(ctx context.Context, st *control.State, fleet control.Fleet, order []string) {
+func (s *server) updateFacts(ctx context.Context, st *control.State, fleet control.Fleet, order []string, workerSets map[string]*scheduler.GPUSet) {
 	s.catalog = st.Catalog
 	for len(s.completed) > 0 {
 		done := <-s.completed
@@ -283,7 +283,15 @@ func (s *server) updateFacts(ctx context.Context, st *control.State, fleet contr
 		if j.Result != "" || j.Intent == control.Pause || j.Spec.Requires.Node.ID != "" && j.Spec.Requires.Node.ID != s.cfg.ID {
 			continue
 		}
-		if !j.Started && (j.Rejected[s.cfg.ID] != "" || st.WaitingFor(j, fleet.Live) != "" || hardware.Unavailable != "" || hardware.MatchesIdle(j.Spec.Requires.Requirements) != nil) {
+		set := workerSets[id]
+		if s.worker == nil {
+			var err error
+			set, err = st.GPUSet(j)
+			if err != nil {
+				continue
+			}
+		}
+		if !j.Started && (j.Rejected[s.cfg.ID] != "" || st.WaitingFor(j, fleet.Live) != "" || hardware.Unavailable != "" || hardware.MatchesPlacement(j.Spec.Requires.Requirements, set) != nil) {
 			continue
 		}
 		if (j.Started || j.Allocation != nil) && j.Latest().Node != s.cfg.ID {
@@ -342,7 +350,7 @@ func (s *server) updateFacts(ctx context.Context, st *control.State, fleet contr
 						var merged domain.Requirements
 						merged, problem = scheduler.WithVendor(spec.Requires.Requirements, p.Vendor)
 						if problem == nil {
-							problem = hardware.MatchesIdle(merged)
+							problem = hardware.MatchesPlacement(merged, set)
 						}
 					}
 				}

@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 
+	"gdac/internal/diagnostic"
 	"gdac/internal/domain"
 	"gdac/internal/scheduler"
 )
@@ -69,14 +70,27 @@ func (c *Catalog) checkInput(r domain.PackageRequirement, node string, auto bool
 // identify remote inputs, so it must never gate execution.
 func (s *State) PreflightNode(j *Job, id string, online Fleet) NodeCheck {
 	n := online[id].Hardware
+	n.ID = id
 	r := j.placementRequirements()
+	set, err := s.GPUSet(j)
+	if err != nil {
+		code := diagnostic.Code(err, "gpu_reference")
+		result := "blocked"
+		if code == "gpu_start_pending" {
+			result = "unknown"
+		}
+		return NodeCheck{Result: result, Code: code, Reason: err.Error()}
+	}
+	if set != nil && set.Node != id {
+		return NodeCheck{Result: "blocked", Code: "gpu_node", Reason: fmt.Sprintf("same_as requires node %q", set.Node)}
+	}
 	if r.Node.ID != "" && id != r.Node.ID {
 		return NodeCheck{Result: "blocked", Code: "node_id", Reason: fmt.Sprintf("requires node %q", r.Node.ID)}
 	}
 	if n.Unavailable != "" {
 		return NodeCheck{Result: "unknown", Code: "resource_unavailable", Reason: n.Unavailable}
 	}
-	if err := n.MatchesIdle(r); err != nil {
+	if err := n.MatchesPlacement(r, set); err != nil {
 		check := NodeCheck{Result: "blocked", Code: "hardware", Reason: err.Error()}
 		if why, ok := err.(*scheduler.MatchError); ok {
 			check.Code = why.Code

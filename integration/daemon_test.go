@@ -66,6 +66,11 @@ func newRig(t *testing.T, size int) *rig { return buildRig(t, size, true) }
 
 func buildRig(t *testing.T, size int, virtual bool) *rig {
 	t.Helper()
+	return buildRigWithGPUs(t, size, virtual, []domain.GPU{{UUID: "virtual-0", Name: "gpu0", VRAM: 16 * domain.GiB}})
+}
+
+func buildRigWithGPUs(t *testing.T, size int, virtual bool, gpus []domain.GPU) *rig {
+	t.Helper()
 	if testing.Short() {
 		t.Skip("needs loopback listeners and Linux namespaces")
 	}
@@ -96,7 +101,7 @@ func buildRig(t *testing.T, size int, virtual bool) *rig {
 	var nodes []config.Machine
 	for i, p := range ports(t, size) {
 		id := fmt.Sprintf("n%d", i)
-		nodes = append(nodes, config.Machine{ID: id, Host: "127.0.0.1", Port: p, Virtual: true, Hardware: scheduler.Node{RAM: 64 * domain.GiB, Concurrent: true, GPUs: []domain.GPU{{UUID: "virtual-0", Name: "gpu0", VRAM: 16 * domain.GiB}}}})
+		nodes = append(nodes, config.Machine{ID: id, Host: "127.0.0.1", Port: p, Virtual: true, Hardware: scheduler.Node{RAM: 64 * domain.GiB, Concurrent: true, GPUs: gpus}})
 	}
 	if !virtual {
 		for i := range nodes {

@@ -43,3 +43,16 @@ func TestInvalidGPURequestsT46(t *testing.T) {
 		}
 	}
 }
+
+func TestSameAsSyntaxT90(t *testing.T) {
+	for _, ref := range []string{`""`, `null`, `false`, `123`, `" "`, `"@"`, `"@#id"`, `"j:start"`, `" n"`} {
+		r := Requirements{RAM: GiB}
+		if json.Unmarshal([]byte(`{"vram":1,"same_as":`+ref+`}`), &r.GPU) == nil && r.Validate() == nil {
+			t.Fatal(ref)
+		}
+	}
+	var r Requirements
+	if json.Unmarshal([]byte(`{"ram":1,"gpu":{"same_as":"self"}}`), &r) == nil {
+		t.Fatal("same_as cannot replace VRAM")
+	}
+}
