@@ -6,7 +6,7 @@ umask 022
 fail() { echo "release: $*" >&2; exit 1; }
 
 version=$(git describe --tags --exact-match --match 'v[0-9]*' HEAD) || fail "check out the release tag first"
-[[ $version =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-alpha\.[0-9]+)?$ ]] || fail "unexpected release tag $version"
+[[ $version =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-(alpha|beta)\.[0-9]+)?$ ]] || fail "unexpected release tag $version"
 revision=$(git rev-parse HEAD)
 epoch=$(git show -s --format=%ct HEAD)
 [[ -z $(git status --porcelain) ]] || fail "build from a clean checkout"

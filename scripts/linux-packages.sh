@@ -13,9 +13,9 @@ case "$arch" in
 esac
 tag=$(cat "$root/VERSION")
 # GitHub rewrites '~' in asset names, which would break SHA256SUMS.
-# Keep the tag spelling in filenames and sort alpha before stable in metadata.
+# Preserve the tag in filenames. Both DEB and RPM sort '~' before stable.
 release=${tag#v}
-version=${release/-alpha./~alpha.}
+version=${release/-/\~}
 deb="$out/gdac_${release}-1_$arch.deb"
 rpm="$out/gdac-$release-1.$rpmarch.rpm"
 : "${SOURCE_DATE_EPOCH:?set the release commit timestamp}"

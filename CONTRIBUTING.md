@@ -53,6 +53,13 @@ Install `dpkg-deb`, `rpmbuild`, `rpm`, `rpm2cpio` and GNU cpio on the build
 host. These are release tools. A normal `make build` only needs Go and Make.
 The release target never creates a tag, installs a package or publishes files.
 
+For a prerelease, use a tag such as `v0.1.0-alpha.4` or `v0.1.0-beta.1`.
+Download filenames keep the hyphen. DEB and RPM metadata use
+`0.1.0~beta.1-1` so an upgrade from Alpha 4 sorts before the final
+`0.1.0-1`. During rehearsal, check both package managers' ordering.
+Keep published download examples on the last available version until
+the matching assets are live.
+
 Find seven files and `SHA256SUMS` in `bin/releases/<tag>/`. Each of the
 two Linux architectures gets a DEB, an RPM and a portable archive. The
 source archive covers both. A second run refuses to replace the output.
