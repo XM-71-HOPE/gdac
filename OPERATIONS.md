@@ -380,6 +380,25 @@ and detected model names. To manage only particular devices, set
 optional `labels`. Physical capacity and model still come from the driver.
 An explicit subset must be present in full.
 
+### Host RAM inside containers
+
+On a physical node, `gdac node inspect NODE` reports the RAM budget visible
+to `gdacd`. The total is capped by the smallest visible memory limit. Free
+space is also bounded by the remaining bytes at each level. A sibling
+container using a shared parent can reduce this space. **Used RAM** is the
+part of the budget currently unavailable, including charged page cache.
+
+GDAC follows the mounted cgroup v2 hierarchy or the v1 memory controller
+on legacy and hybrid systems. It ignores `memory.high` as a capacity
+limit. With no controller or no finite limits, the host readings apply.
+Virtual nodes keep their configured budgets.
+
+If memory cannot be verified, check the daemon's view of
+`/proc/self/cgroup` and `/proc/self/mountinfo` and its read access to the
+controller files. The next sample retries automatically. Hidden ancestors
+and limits imposed separately inside a Runtime can still reduce available
+memory. See the [accounting rules](docs/design/SCHEDULER.md#容器内的可用内存).
+
 ## Edit a compute node
 
 Use **Nodes → Enter** in the dashboard or run the following commands with

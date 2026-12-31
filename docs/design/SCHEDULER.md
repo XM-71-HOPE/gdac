@@ -35,6 +35,19 @@ name = "training-1"
 labels = ["training"]
 ```
 
+## 容器内的可用内存
+
+物理节点从 `gdacd` 所在的执行环境采样。开启 `--virtual` 的模拟节点沿用声明的硬件预算。用户仍按每个 Job 的需求填写 `requires.ram`。
+
+1. 从 `/proc/meminfo` 读取宿主视图的 `MemTotal` 和 `MemAvailable`。根据 `/proc/self/cgroup` 和 [mountinfo](https://man7.org/linux/man-pages/man5/proc_pid_mountinfo.5.html) 的挂载根与挂载点定位当前组。存在多个匹配挂载时，选能看到最多祖先的那个。
+2. 从当前组逐层查到可见的挂载根。[cgroup v2](https://docs.kernel.org/admin-guide/cgroup-v2.html#memory) 读取 `memory.max` 和 `memory.current`，跳过 `max` 和未启用内存控制器的层级。`memory.high` 只影响回收和节流。混合层级有明确的 [v1 memory](https://docs.kernel.org/admin-guide/cgroup-v1/memory.html) 归属时，使用 `memory.limit_in_bytes` 和 `memory.usage_in_bytes`，按层级记账。v1 的用量是近似值。
+3. 总量取 `MemTotal` 与所有硬上限的最小值。各层分别计算 `max(0, 上限 − 本层用量)`，可用量取这些余额与 `MemAvailable` 的最小值。父组用量已经包含子组，也可能包含同级任务。页缓存按内核已计入的用量处理，不预支回收收益。不将交换空间计入 RAM。
+4. 原始 `External.RAM` 为总量减可用量，表示此刻不可用的预算，包含 GDAC 进程。`normalize` 只扣一次对应活跃 Attempt 的实测用量，承诺图仍取申请值和实测值中较大者。启动前从新采样的剩余额度复核。预检只检查空载上限，无法预留此刻的余额。
+
+例如，子组限额 2 GiB，已用 512 MiB，父组限额 8 GiB 且只剩 256 MiB，宿主有充足内存。节点总量为 2 GiB，实时可用量为 256 MiB。9 GiB 的申请在预检时即不匹配，1 GiB 的申请可通过容量检查，仍需等待足够的空闲内存。
+
+没有内存控制器或没有有效限制时沿用宿主读数。挂载无法定位、层级路径不可信、采样中归属变化、有限额度缺用量或读数损坏时，本轮资源不可用。零硬上限无法提供正容量。命名空间隐藏的祖先和独立 Runtime 另设的额度不在该视图内。采样不能保证执行期间的内存或隔离其他进程。
+
 ## 申请一组 GPU
 
 [CPU-only Job](WORKLOADS.md#cpu-only-与调度) 省略整个 `[requires.gpu]`，GPU 集合为空，仍然检查整机内存、并发策略和 CPU-only 名额。给出该表时，单卡是大小为 1 的集合。以下 TOML 展示约定的行为，字段拼写与 CLI 为接口草案。可与[文件和运行环境](FILES_AND_ENVIRONMENT.md#job-如何选择文件)一起声明。

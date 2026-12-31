@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"os/exec"
 	"slices"
@@ -83,15 +84,17 @@ func parseCards(data string) ([]domain.GPU, map[string]domain.Bytes, error) {
 // Discover uses the driver utility, keeping the daemon and the reaper
 // independent of link-time CUDA libraries. Configured IDs restrict enrollment.
 func Discover(ctx context.Context, config scheduler.Node) (scheduler.Node, error) {
-	mem, err := os.ReadFile("/proc/meminfo")
+	return discover(os.DirFS("/"), config, func() ([]byte, error) {
+		return exec.CommandContext(ctx, "nvidia-smi", "--query-gpu=uuid,name,memory.total,memory.free,utilization.gpu", "--format=csv,noheader,nounits").Output()
+	})
+}
+
+func discover(files fs.FS, config scheduler.Node, sampleCards func() ([]byte, error)) (scheduler.Node, error) {
+	total, avail, err := effectiveMemory(files)
 	if err != nil {
 		return config, err
 	}
-	total, avail, err := memory(string(mem))
-	if err != nil {
-		return config, err
-	}
-	out, err := exec.CommandContext(ctx, "nvidia-smi", "--query-gpu=uuid,name,memory.total,memory.free,utilization.gpu", "--format=csv,noheader,nounits").Output()
+	out, err := sampleCards()
 	if err != nil {
 		return config, fmt.Errorf("GPU sample failed: %w", err)
 	}
@@ -100,6 +103,8 @@ func Discover(ctx context.Context, config scheduler.Node) (scheduler.Node, error
 		return config, err
 	}
 	config.RAM = total
+	// Keep the raw sample inclusive of GDAC's processes. Only the scheduler
+	// knows which observations match its current allocation ledger.
 	config.External = scheduler.Usage{RAM: total - avail, VRAM: map[string]domain.Bytes{}}
 	want := config.GPUs
 	config.GPUs = nil

@@ -44,6 +44,39 @@ Native and venv still require Bubblewrap.
   also made a known, publicly readable sibling accessible until Landlock
   restricted access. The actual parent permissions were left unchanged.
 
+## Container RAM after Alpha 4 (T06, T06a, T06b, T38)
+
+- Physical discovery now bounds both total RAM and current headroom by
+  the host and each visible hard limit. It resolves the daemon's cgroup
+  membership through its mount table. Sampling leaves attributed usage
+  in the raw reading for the existing scheduler normalization step.
+  The scheduling algorithm, Runtime and virtual hardware remain unchanged.
+- In-memory fixtures replayed a reported AutoDL sample with a simulated
+  GPU. The host view gave 527992104 KiB total and 250070372 KiB available.
+  The v2 limit of 2147483648 B and charge of 511463424 B left 1636020224 B.
+  The static check and scheduler both rejected a 9 GiB request. Two 1 GiB
+  requests together admitted only one. Tests also covered a tighter
+  parent, alternate mount roots, v1 and hybrid membership, an unlimited
+  host, missing controllers, invalid readings, concurrent probes,
+  charged cache, live and stale measurements, and preemption.
+- A temporary Go overlay redirected only the sampler's filesystem root
+  to an isolated fixture and used a stub `nvidia-smi`. With race detection,
+  the daemon's pre-launch recheck rejected a one-byte deficit, a reduced
+  hard limit and a malformed counter, then accepted an exact fit. A separate
+  loopback CLI run reported 2 GiB total, 499476 KiB used and `blocked` with
+  code `ram` for 9 GiB. Invalid usage produced `resource_unavailable` until
+  the next valid sample. The checks created no jobs. No rental host,
+  live GDAC network, user workload or physical GPU was accessed.
+- The visible hierarchy is the measurement boundary. Hidden ancestors
+  and separate per-Runtime limits were not exercised. The original report
+  came from a GPU-less container and did not establish a real overdispatch.
+- On Go 1.27.5 (Linux amd64), the uncached normal and race suites each
+  passed 297 top-level tests in 15 tested packages, including 44 integration
+  tests. Only the opt-in NVIDIA probe skipped. The resource package passed
+  25 repeated race runs. The failing-driver heartbeat test passed with
+  race-instrumented daemons. `go vet ./...`, `gofmt -l` on changed Go files
+  and `git diff --cached --check` passed.
+
 ## Alpha 4 Linux packages and version reports
 
 GitHub replaced `~` with `.` in the four package filenames on a draft
