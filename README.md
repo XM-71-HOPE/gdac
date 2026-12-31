@@ -35,9 +35,10 @@ before `make build`. Use the same version on every machine.
 
 ## Quick start
 
-For a single workstation, `gdac init` creates a local queue and stores
-its credentials in `~/.gdac`. This setup uses an NVIDIA GPU visible to
-`nvidia-smi` and [Bubblewrap with unprivileged user namespaces](website/src/content/docs/installation.md#prepare-to-run-jobs).
+This setup uses an NVIDIA GPU visible to `nvidia-smi` and
+[Bubblewrap with unprivileged user namespaces](website/src/content/docs/installation.md#prepare-to-run-jobs).
+On a single workstation, `gdac init` creates a local queue and generates
+the configuration and credentials in `~/.gdac`.
 
 If you plan to [connect other machines](OPERATIONS.md#add-a-node-to-a-running-network),
 set `--my-host` during initialization. The default address is `127.0.0.1`.
@@ -99,16 +100,22 @@ Open [`gdac tui`](OPERATIONS.md#interactive-dashboard) to manage the queue.
 
 ## Scope and limitations
 
-GDAC is designed for operators who trust one another. Operators can read
-each other's job logs and outputs. Voting hosts define the network.
+GDAC is designed for a single workstation or a small cluster. Each job
+runs on one host, even if it uses several GPUs.
+
+For large clusters or jobs that span multiple hosts, we recommend
+[Slurm](https://slurm.schedmd.com/overview.html) or
+[Kubernetes](https://kubernetes.io/docs/concepts/overview/) with
+[Volcano](https://volcano.sh/docs/home/introduction/).
+
+Operators must trust one another. They can read each other's job logs
+and outputs. Voting hosts define the network.
 Workers have access to the commands and data of the jobs they run.
 See the [security policy](SECURITY.md) for the full trust model and
 private vulnerability reporting.
 
-Each job runs on one host. GDAC can allocate several GPUs to that job,
-but it cannot split a training run across machines. Checkpointing is
-application-specific. Test your interrupt and resume commands before
-relying on them for a long run.
+Checkpointing is application-specific. Test your interrupt and resume
+commands before relying on them for a long run.
 
 We have tested GDAC on a single NVIDIA workstation and on local networks
 with simulated GPU capacity. Multi-GPU training, rented hosts and the

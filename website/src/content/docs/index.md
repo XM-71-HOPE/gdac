@@ -1,15 +1,39 @@
 ---
 title: GDAC documentation
-description: Install GDAC, submit a GPU job on Linux and understand scheduling and recovery.
+description: Schedule GPU jobs on a Linux workstation or a small cluster. Learn how to install GDAC, submit jobs and resume interrupted work.
 ---
 
-GDAC schedules GPU and CPU-only jobs on Linux GPU hosts. You submit a
-command and its resource requirements to the queue. GDAC decides when
-and where the job can run.
+GDAC schedules GPU and CPU-only jobs on Linux workstations and small
+clusters. You submit a command and its resource requirements to a shared
+queue. GDAC decides when and where the job can run.
 
 Already connected to a network? Open the [terminal dashboard](/gdac/guides/dashboard/)
 with `gdac tui` to follow jobs, or use `gdac tui --overview` to watch
 GPU and memory usage.
+
+## Where GDAC fits
+
+We designed GDAC for people running experiments on their own workstations
+and for small groups sharing a few GPU servers. You can queue work from
+several projects, set priorities and [resume interrupted training](/gdac/book/preemption-and-recovery/).
+
+Setting up GDAC on a single workstation is fairly straightforward.
+`gdac init` generates the local configuration and credentials.
+The workstation schedules and runs jobs itself, so there's no separate
+server or database to set up.
+
+On a small cluster, all machines share one queue. Each job runs on
+[a single machine](/gdac/book/what-is-gdac/#a-note-on-other-schedulers),
+even if it uses several GPUs. The [operators](/gdac/book/trust-and-access/)
+should trust one another because they can stop each other's jobs and
+read each other's logs and outputs.
+
+For large clusters or jobs that span multiple machines, we recommend
+you check out [Slurm](https://slurm.schedmd.com/overview.html)
+for batch scheduling or [Kubernetes](https://kubernetes.io/docs/concepts/overview/)
+with [Volcano](https://volcano.sh/docs/home/introduction/) for containerized
+batch workloads. If you already use Kubernetes and need GPU quotas for
+different teams, see [Kueue](https://kueue.sigs.k8s.io/docs/concepts/cluster_queue/).
 
 ## Getting started
 

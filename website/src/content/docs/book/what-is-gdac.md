@@ -337,3 +337,26 @@ You started with two projects and a small script to help them share
 a GPU. Somewhere along the way, the script became a third project.
 
 **GDAC is that third project.**
+
+## A note on other schedulers
+
+GDAC is one of several open-source schedulers you can use to share GPUs.
+We designed it for personal workstations and small clusters where a few
+people manage the queue together. On a single workstation, the same
+daemon schedules and runs your jobs.
+
+In this chapter, Project A could run on *either* the workstation or
+the rented server. GDAC can choose between them because each run fits
+on one machine. If a run needs GPUs on *both* machines at once, GDAC
+can't schedule it.
+
+For large clusters or distributed training across machines, we recommend
+you check out [Slurm](https://slurm.schedmd.com/overview.html) or
+[Kubernetes](https://kubernetes.io/docs/concepts/overview/) with
+[Volcano](https://volcano.sh/docs/scheduler/plugins/gang/).
+
+Slurm can allocate several nodes to one job. On Kubernetes, Volcano
+can schedule the workers of a distributed training run as a group.
+[Kueue](https://kueue.sigs.k8s.io/docs/concepts/cluster_queue/) is
+another Kubernetes project that lets you set GPU quotas for different
+teams.

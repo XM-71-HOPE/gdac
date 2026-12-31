@@ -13,6 +13,23 @@ the release criteria. This page records what has actually been tested.
 | Package transfer, cleanup and isolated environments | T07 staging, T22 and T30 automatic transfers, T61 repair and T68 retention checks tested. Two-daemon TLS transfer, job input read, deduplication and protected cleanup exercised with a small local package. |
 | Terminal client and operations guide | English CLI and TUI, interactive selection, submission and controls. A separate pseudo-terminal smoke test reached a live daemon, switched views and verified terminal restoration on exit. |
 
+## Choosing a scheduler
+
+The [README](README.md#scope-and-limitations) and
+[Where GDAC fits](website/src/content/docs/index.md#where-gdac-fits)
+describe the intended scale of GDAC deployments and the single-host
+limit on each job. We checked the link to the
+[note on other schedulers](website/src/content/docs/book/what-is-gdac.md#a-note-on-other-schedulers)
+and the links to Slurm, Kubernetes, Kueue and Volcano in the generated
+site. The local 35-page build, link and download checks and all 26
+offline tests passed. We did not run the other schedulers.
+
+We also tested a local Alpha 3 build with only `gdac` and `gdacd` in
+the installation directory. The first job and worker enrollment
+exercises passed with fresh deployment directories, loopback addresses
+and virtual GPUs. The host already had Bubblewrap and the required
+kernel features.
+
 ## Five parts of the GDAC Book
 
 Before merging the documentation refresh, we checked the staged site in
