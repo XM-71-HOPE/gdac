@@ -302,6 +302,34 @@ func TestEmptyJobFilters(t *testing.T) {
 	}
 }
 
+func TestInspectorAutoTransfer(t *testing.T) {
+	for _, enabled := range []bool{false, true} {
+		d := dashboardFixture()
+		d.view.Jobs["a"].Spec.AutoTransfer = enabled
+		node := d.view.Fleet["box"]
+		node.DeclineAuto = enabled // Same stored bit, opposite meaning.
+		d.view.Fleet["box"] = node
+		d.details = true
+		check := func(tab dashboardTab, want, neighbor string) {
+			t.Helper()
+			d.switchTab(tab)
+			for _, width := range []int{24, 28, 38, 80, 120} {
+				label := "Auto-transfer"
+				if width == 24 {
+					label = "Auto-tra…"
+				}
+				frame := strings.Join(checkedRows(t, &d, width, 56), "\n")
+				aligned := fmt.Sprintf("  %-*s no", uniseg.StringWidth(label), neighbor)
+				if !strings.Contains(frame, "  "+label+" "+want) || !strings.Contains(frame, aligned) {
+					t.Fatalf("tab %d, width %d: want %s %s aligned with %s", tab, width, label, want, neighbor)
+				}
+			}
+		}
+		check(jobsTab, yes(enabled), "Started")
+		check(nodesTab, yes(!enabled), "Sharing")
+	}
+}
+
 func TestInspectorNavigation(t *testing.T) {
 	d := dashboardFixture()
 	d.frame(96, 24)

@@ -1133,6 +1133,13 @@ an existing destination.
 
 ## Additional end-to-end checks
 
+`TestInspectorAutoTransfer` checks the job's opt-in and the node's acceptance
+of automatic transfers. Both inspectors label the setting `Auto-transfer` and
+align its value with neighboring fields. A separate PTY check on an isolated
+loopback node with a virtual GPU showed `no` for the queued job and `yes` for
+the node at 24, 27, 28, 38, 80 and 120 columns. Only the two narrowest
+layouts shortened the label. No package transfer was requested.
+
 `TestDashboardTabShortcuts` cycles through all four tabs in both directions,
 checks that Jobs keeps its selection and types uppercase H and L in the
 command bar. `TestInspectorNavigation` checks the search field. The PTY test

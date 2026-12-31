@@ -34,8 +34,11 @@ func (s *detailSheet) field(label string, value any) {
 	if label == "State" || label == "Presence" || label == "Resources" {
 		style = jobStyle(text)
 	}
-	labelWidth := min(14, s.width-11)
-	s.lines = append(s.lines, s.d.paint(dim, cell("  "+label, labelWidth))+s.d.paint(style, cell(text, s.width-labelWidth)))
+	// Two cells of indent, up to 13 for the label and one for the gap.
+	// Keep at least 11 cells for the value on narrow terminals.
+	valueColumn := min(16, s.width-11)
+	key := cell("  "+label, valueColumn-1) + " "
+	s.lines = append(s.lines, s.d.paint(dim, key)+s.d.paint(style, cell(text, s.width-valueColumn)))
 }
 
 func (s *detailSheet) wrap(text string) {
@@ -122,7 +125,7 @@ func (s *detailSheet) job(j *control.Job) {
 	s.field("Queue order", j.Sequence)
 	s.field("Can preempt", yes(domain.Enabled(j.Spec.CanPreempt)))
 	s.field("Preemptible", yes(domain.Enabled(j.Spec.Preemptible) && j.Spec.Commands.Interrupt != "" && j.Spec.Commands.Resume != ""))
-	s.field("Auto-copy", yes(j.Spec.AutoTransfer))
+	s.field("Auto-transfer", yes(j.Spec.AutoTransfer))
 	s.field("Started", yes(j.Started))
 	s.field("Result", j.Result)
 	s.section("Job ID")
@@ -263,7 +266,7 @@ func (s *detailSheet) node(id string) {
 	s.section("Node settings")
 	s.field("Sharing", yes(n.Concurrent))
 	s.field("Backfill", yes(n.Backfill))
-	s.field("Auto-copy", yes(!facts.DeclineAuto))
+	s.field("Auto-transfer", yes(!facts.DeclineAuto))
 	if facts.Policy != nil {
 		s.field("CPU-only jobs", n.CPULimit())
 		s.field("Parallel prep", facts.Policy.Parallel())
