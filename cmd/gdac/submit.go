@@ -78,6 +78,7 @@ var jobFlags = map[string]jobFlag{
 	"--gpu-model":          {"requires.gpu.model", valueFlag},
 	"--gpu-labels":         {"requires.gpu.labels", listFlag},
 	"--gpu-same-model":     {"requires.gpu.same_model", switchFlag},
+	"--gpu-same-as":        {"requires.gpu.same_as", valueFlag},
 	"--prefer-gpu-vendor":  {"prefers.gpu.vendor", valueFlag},
 	"--prefer-gpu-model":   {"prefers.gpu.model", valueFlag},
 	"--prefer-gpu-labels":  {"prefers.gpu.labels", listFlag},

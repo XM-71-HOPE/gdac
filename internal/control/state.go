@@ -307,6 +307,9 @@ func (s *State) Apply(a Action) (*Job, error) {
 		if err := s.availableName(spec.Name, ""); err != nil {
 			return nil, err
 		}
+		if err := s.bindGPU(&spec); err != nil {
+			return nil, err
+		}
 		if spec.Require, err = s.bind(spec.Require); err != nil {
 			return nil, err
 		}

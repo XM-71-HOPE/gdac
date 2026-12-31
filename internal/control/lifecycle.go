@@ -59,6 +59,9 @@ func (s *State) Grant(j *Job, c *Command, live func(string) bool) error {
 		if why := s.WaitingFor(j, live); why != "" {
 			return errors.New(why)
 		}
+		if err := s.checkGPUGrant(j, a); err != nil {
+			return err
+		}
 	case "interrupt":
 		if a.Main.Phase != Running || c != a.Stop() || j.Spec.Commands.Interrupt == "" {
 			return errors.New("interrupt target not running")

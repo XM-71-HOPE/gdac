@@ -99,6 +99,11 @@ TUI 不在命令历史和结果标题中保留内联脚本。`--json submit` 的
 | `gpu.model` | `--gpu-model` | `--prefer-gpu-model` |
 | `gpu.labels` | `--gpu-labels` | `--prefer-gpu-labels` |
 | `gpu.same_model` | `--gpu-same-model` | — |
+| `gpu.same_as` | `--gpu-same-as JOB` 或 `--gpu-same-as self` | — |
+
+`submit`、`check` 和 TUI 命令栏支持[跟随首次启动的设备](SCHEDULER.md#跟随首次启动的设备)。例如 `gdac submit k.toml --name K24 --gpu-same-as self`，然后 `gdac submit f.toml --require K24:success --gpu-same-as K24`。两个文件仍须各自提供每卡显存。省略 `count` 和 `cards` 时，跨 Job 引用取整组卡，摘要用 `ref` 表示。`--gpu-same-as` 和已有的卡数或卡名条件同时生效。
+
+`check --details` 对尚未首启的上游报告 `unknown` / `gpu_start_pending`，在有在线候选且均未定时退出码为 2。上游关闭仍无首启证据时报告 `blocked` / `gpu_start_missing`。已确定位置时按每个在线节点的空载条件预检。预检不会注册 Job、准备环境或触发传输。
 
 文件或 `@模板` 须出现在第一个多值选项之前。卡名和标签按参数逐项读取，遇下一个选项、脚本分隔符或参数末尾结束，不按逗号拆分。保留 `gdac submit --name train train.toml` 和 `gdac check --details train.toml` 等旧写法。既有的 `--require` 仍声明任务依赖。
 

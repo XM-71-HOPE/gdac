@@ -260,6 +260,10 @@ func (s *State) autoTransfers(f Fleet, p scheduler.Plan) {
 			if j.Allocation != nil && !j.Suspended() || j.Started && j.Latest().Node != n.ID {
 				continue
 			}
+			set, err := s.GPUSet(j)
+			if err != nil || set != nil && n.MatchesPlacement(j.placementRequirements(), set) != nil {
+				continue
+			}
 			_, missing, err := s.Catalog.Resolve(j, n.ID, true, f)
 			if err != nil || len(missing) == 0 {
 				continue
@@ -279,7 +283,7 @@ func (s *State) autoTransfers(f Fleet, p scheduler.Plan) {
 				a.Held = false
 				probe.Allocations[id] = a
 			} else {
-				single.Queue = []scheduler.Request{{ID: id, Requires: j.Spec.Requires.Requirements}}
+				single.Queue = []scheduler.Request{{ID: id, Requires: j.placementRequirements(), GPUSet: set}}
 			}
 			single.Nodes = []scheduler.Node{probe}
 			check, err := scheduler.Schedule(single)

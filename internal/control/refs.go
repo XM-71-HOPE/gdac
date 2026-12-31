@@ -64,6 +64,36 @@ func (s *State) availableName(name, except string) error {
 	return nil
 }
 
+// Bind on the submission copy, after receipt lookup. Only an unqualified
+// self is reserved. An explicit @self always names an existing job.
+func (s *State) bindGPU(spec *domain.Spec) error {
+	g := &spec.Requires.GPU
+	ref := g.SameAs
+	if ref == "" || ref == "self" {
+		return nil
+	}
+	if ref == spec.Name {
+		// A name matching another job's ID prefix must not silently bind
+		// to either job. The caller can use self or an explicit #prefix.
+		for id := range s.Jobs {
+			if len(id) == 32 && strings.HasPrefix(id, ref) {
+				return diagnostic.Errorf("ambiguous_reference", "ambiguous same_as %q, use self or '#prefix'", ref)
+			}
+		}
+		g.SameAs = "self"
+		return nil
+	}
+	other, err := ResolveJob(s.Jobs, ref)
+	if err != nil {
+		return fmt.Errorf("same_as: %w", err)
+	}
+	if other.Spec.Requires.GPU.IsZero() {
+		return diagnostic.Errorf("invalid_spec", "same_as cannot reference CPU-only job %s", other.ID)
+	}
+	g.SameAs = other.ID
+	return nil
+}
+
 // Bind aliases on a copy. The original request remains available for receipt
 // comparison after a lost reply or a concurrent change of ownership.
 func (s *State) bind(src []string) ([]string, error) {

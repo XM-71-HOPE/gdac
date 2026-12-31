@@ -25,7 +25,7 @@ func (s *State) PreparationOrder(node string, f Fleet) []string {
 			return true
 		}
 		merged, err := scheduler.WithVendor(r.Requires, r.VendorByNode[node])
-		if err != nil || n.MatchesIdle(merged) != nil {
+		if err != nil || n.MatchesPlacement(merged, r.GPUSet) != nil {
 			return true
 		}
 		_, _, err = s.Catalog.Resolve(j, node, false, nil)

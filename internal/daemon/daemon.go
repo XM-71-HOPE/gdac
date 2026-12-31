@@ -335,7 +335,7 @@ func (s *server) tick(parent context.Context) error {
 	var publication *control.PublicationResult
 	if s.cfg.Kind().Executes() {
 		publication = s.publicationTick(parent, st.NextPublication(s.cfg.ID))
-		s.updateFacts(parent, st, f, st.PreparationOrder(s.cfg.ID, f))
+		s.updateFacts(parent, st, f, st.PreparationOrder(s.cfg.ID, f), nil)
 		info, err := json.Marshal(s.facts)
 		if err != nil {
 			return err

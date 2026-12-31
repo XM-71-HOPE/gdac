@@ -20,6 +20,7 @@ type Request struct {
 	ID           string            `json:"id"`
 	domain.Rank
 	Requires    domain.Requirements `json:"requires"`
+	GPUSet      *GPUSet             `json:"gpu_set,omitempty"`
 	Prefers     domain.Preference   `json:"prefers,omitempty"`
 	CanPreempt  bool                `json:"can_preempt"`
 	Unavailable map[string]string   `json:"unavailable,omitempty"` // node -> reason
@@ -375,7 +376,7 @@ func (w *workingNode) place(r Request) (*choice, []string, string) {
 			}
 		}
 	}
-	err := w.visitSets(r.Requires, func(cards []domain.GPU) {
+	err := w.visitSets(r.Requires, r.GPUSet, func(cards []domain.GPU) {
 		if ids == nil {
 			ids = []string{}
 		}

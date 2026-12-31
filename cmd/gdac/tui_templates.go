@@ -109,6 +109,8 @@ func describeSpec(spec domain.Spec) templateSummary {
 		count = "0"
 	} else if g.Count == domain.All {
 		count = "all"
+	} else if g.Count == 0 && len(g.Cards) == 0 && g.SameAs != "" && g.SameAs != "self" && g.SameAs != spec.Name {
+		count = "ref"
 	}
 	env := spec.Environment.Package
 	if env == "" {

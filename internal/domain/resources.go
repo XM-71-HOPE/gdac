@@ -174,6 +174,7 @@ func (e Exclusive) Valid() bool {
 
 type GPURequest struct {
 	GPUMatch
+	SameAs    string    `json:"same_as,omitempty"`
 	Count     GPUCount  `json:"count,omitempty"`
 	Cards     []string  `json:"cards,omitempty"`
 	VRAM      Bytes     `json:"vram"`
@@ -191,21 +192,30 @@ type Requirements struct {
 // Only omission means CPU-only. An explicitly empty or malformed table
 // must not silently turn a training job into a CPU job.
 func (g GPURequest) IsZero() bool {
-	return g.VRAM == 0 && g.Cards == nil && g.Count == 0 && !g.SameModel && g.Exclusive == "" && g.Model == "" && g.Vendor == "" && g.Labels == nil
+	return g.VRAM == 0 && g.Cards == nil && g.Count == 0 && g.SameAs == "" && !g.SameModel && g.Exclusive == "" && g.Model == "" && g.Vendor == "" && g.Labels == nil
 }
 
 func (g *GPURequest) UnmarshalJSON(data []byte) error {
 	type fields GPURequest
 	d := json.NewDecoder(bytes.NewReader(data))
 	d.DisallowUnknownFields()
-	var v fields
+	// Distinguish omission from an explicitly empty or null reference.
+	var v struct {
+		fields
+		Reference json.RawMessage `json:"same_as"`
+	}
 	if err := d.Decode(&v); err != nil {
 		return err
+	}
+	if v.Reference != nil {
+		if err := json.Unmarshal(v.Reference, &v.SameAs); err != nil || v.SameAs == "" {
+			return errors.New("same_as requires a job reference or self")
+		}
 	}
 	if v.VRAM <= 0 {
 		return errors.New("RAM and per-card VRAM must be positive")
 	}
-	*g = GPURequest(v)
+	*g = GPURequest(v.fields)
 	return nil
 }
 
@@ -232,6 +242,14 @@ func (r Requirements) Validate() error {
 	}
 	if g.Count < All {
 		return errors.New("invalid GPU count")
+	}
+	if ref := g.SameAs; ref != "" {
+		if ref[0] == '@' || ref[0] == '#' {
+			ref = ref[1:]
+		}
+		if !ValidJobName(ref) {
+			return errors.New("invalid same_as job reference")
+		}
 	}
 	if g.Cards != nil && (len(g.Cards) == 0 || g.Count != 0) {
 		return errors.New("cards must be nonempty and cannot be combined with count")

@@ -1665,3 +1665,35 @@ creates a CPU-only job. No Runtime permissions or mounts changed.
   passed 292 top-level tests in 15 tested packages, including 44 integration
   cases. Only the opt-in physical NVIDIA probe skipped. `go vet ./...`,
   `gofmt -l` on the changed files and `git diff --cached --check` passed.
+
+## First-start GPU placement (T90, T90a, T90b)
+
+- Added `requires.gpu.same_as` and `--gpu-same-as JOB|self` to the
+  shared submit/check path. A reference binds to a stable ID on submission.
+  The first start command with confirmed running or exit evidence supplies
+  the node and full UUID set. The control plane derives it from existing
+  durable attempts. Scheduler snapshots carry the resolved set separately
+  from the job's own hard constraints.
+- Tests cover unstarted and sealed attempts, a direct exit report,
+  reassignment, state reload, cancellation before launch, reference
+  disambiguation, rename and request replay. They also check idle placement,
+  missing or replaced devices, snapshot round trips, strict set matching,
+  preemption, preparation order, automatic transfer eligibility and Worker
+  redaction. An unconstrained job can still resume on another GPU.
+- `TestSameAsT90` uses an isolated loopback cluster, real shell commands,
+  two virtual GPUs and an enrolled Worker. It checks advance submission,
+  a read-only pending preflight, a success dependency, pause and release,
+  a busy original card, multi-GPU overlap and following a closed Worker
+  job by ID. The scenario also passed with `GDAC_RACE_DAEMONS=1` and
+  `go test -race`. Focused unit tests passed 25 times under the race detector.
+- A separate temporary Go overlay ran three voting daemons, each with
+  identical pairs of virtual UUIDs, under race detection. After a higher
+  priority follower preempted the first job, the test stopped the leader.
+  The remaining majority elected a replacement. The job resumed once and
+  its success-dependent follower ran once on the original node and GPU.
+  This additional exercise used disposable test processes only.
+- Go 1.27.5 (Linux amd64). The uncached normal and race suites each passed
+  301 top-level tests across 15 tested packages, including 45 integration
+  tests. Only the opt-in physical NVIDIA probe skipped. `go vet ./...`,
+  `gofmt -l` on all changed Go files and `git diff --cached --check` passed.
+  No live GDAC deployment, user jobs or physical GPUs were used.

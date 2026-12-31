@@ -68,13 +68,9 @@ func (s *detailSheet) job(j *control.Job) {
 	node, state, why := jobLine(d.view, j)
 	r := j.Spec.Requires
 	g := r.GPU
-	cards := fmt.Sprint(max(1, g.Count))
+	cards := describeSpec(j.Spec).count
 	if g.IsZero() {
 		cards = "0 (CPU only)"
-	} else if g.Count == domain.All {
-		cards = "all"
-	} else if len(g.Cards) > 0 {
-		cards = fmt.Sprint(len(g.Cards))
 	}
 	runtime := j.Spec.Environment.Runtime
 	if runtime == "" {
@@ -101,6 +97,9 @@ func (s *detailSheet) job(j *control.Job) {
 	}
 	s.section("Resources")
 	s.field("GPUs", cards)
+	if g.SameAs != "" {
+		s.field("Same GPUs as", g.SameAs)
+	}
 	s.field("VRAM / GPU", g.VRAM)
 	s.field("Host RAM", r.RAM)
 	s.field("Access", jobAccess(r.Scope()))

@@ -38,6 +38,7 @@ type remoteView struct {
 	Publication *control.PublicationTask        `json:",omitempty"`
 	Policy      *control.NodePolicy             `json:",omitempty"`
 	Prepare     []string                        `json:",omitempty"`
+	GPUSets     map[string]*scheduler.GPUSet    `json:",omitempty"`
 	Storage     *control.StorageOperation       `json:",omitempty"`
 	State       control.State
 	Labels      []string
@@ -234,7 +235,8 @@ func candidate(st *control.State, j *control.Job, id string, f control.Fleet) bo
 	if j.Started || j.Allocation != nil {
 		return j.Latest() != nil && j.Latest().Node == id
 	}
-	return f.Live(id) && st.WaitingFor(j, f.Live) == "" && f[id].Hardware.MatchesIdle(j.Spec.Requires.Requirements) == nil
+	set, err := st.GPUSet(j)
+	return err == nil && f.Live(id) && st.WaitingFor(j, f.Live) == "" && f[id].Hardware.MatchesPlacement(j.Spec.Requires.Requirements, set) == nil
 }
 
 // Only transfers involving this node and its own replicas can be disclosed.
@@ -332,6 +334,17 @@ func scopedView(st *control.State, v cluster.View, id string, f control.Fleet, p
 			copy.Instance = ""
 			copy.Spec.Commands = domain.Commands{Start: ":"}
 			copy.Spec.Name = "prepare"
+		}
+		// Give workers only the local physical constraint, not a reference
+		// to another job or its execution history.
+		if copy.Spec.Requires.GPU.SameAs != "" {
+			if set, err := st.GPUSet(j); err == nil && set != nil && set.Node == id {
+				if out.GPUSets == nil {
+					out.GPUSets = map[string]*scheduler.GPUSet{}
+				}
+				out.GPUSets[key] = set
+			}
+			copy.Spec.Requires.GPU.SameAs = ""
 		}
 		out.State.Jobs[key] = &copy
 	}
@@ -460,7 +473,7 @@ func (s *server) workerTick(parent, ctx context.Context) error {
 	if reply.Policy != nil {
 		reply.Policy.ApplyTo(&effective)
 	}
-	s.updateFacts(parent, st, control.Fleet{s.cfg.ID: effective}, reply.Prepare)
+	s.updateFacts(parent, st, control.Fleet{s.cfg.ID: effective}, reply.Prepare, reply.GPUSets)
 	// Diff the local executor's evidence, never send a mutated Job or Spec.
 	revisions := map[string]uint64{}
 	before := map[string]control.Command{}
