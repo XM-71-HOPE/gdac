@@ -15,6 +15,13 @@ the release criteria. This page records what has actually been tested.
 
 ## Alpha 4 Linux packages and version reports
 
+GitHub replaced `~` with `.` in the four package filenames on a draft
+release. Those names no longer matched `SHA256SUMS`. We rebuilt the same
+inputs using `0.1.0-alpha.4` in filenames and `0.1.0~alpha.4` in package
+metadata. The four packages were byte-identical to the previous build.
+Their filenames matched the installation guide. The site checks and 28
+offline examples passed.
+
 We rehearsed `make release` in a disposable tagged checkout on Fedora 45
 with Go 1.27.5, dpkg-deb 1.23.11 and RPM 6.1.0. Both Linux architectures
 produced a DEB, an RPM and a portable archive. The build extracted each

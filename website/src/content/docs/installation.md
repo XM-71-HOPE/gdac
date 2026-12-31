@@ -19,8 +19,8 @@ to choose the row for your machine.
 
 | Machine | Debian or Ubuntu | Fedora |
 | --- | --- | --- |
-| `x86_64` | `gdac_0.1.0~alpha.4-1_amd64.deb` | `gdac-0.1.0~alpha.4-1.x86_64.rpm` |
-| `aarch64` | `gdac_0.1.0~alpha.4-1_arm64.deb` | `gdac-0.1.0~alpha.4-1.aarch64.rpm` |
+| `x86_64` | `gdac_0.1.0-alpha.4-1_amd64.deb` | `gdac-0.1.0-alpha.4-1.x86_64.rpm` |
+| `aarch64` | `gdac_0.1.0-alpha.4-1_arm64.deb` | `gdac-0.1.0-alpha.4-1.aarch64.rpm` |
 
 In a fresh directory containing just those two files, run
 `sha256sum --check --ignore-missing SHA256SUMS`. Check that your package
@@ -30,17 +30,18 @@ signed packages, follow your administrator's software installation policy.
 On Debian or Ubuntu, install the local file with APT.
 
 ```sh
-sudo apt install ./gdac_0.1.0~alpha.4-1_amd64.deb
+sudo apt install ./gdac_0.1.0-alpha.4-1_amd64.deb
 ```
 
 On Fedora, use DNF.
 
 ```sh
-sudo dnf install ./gdac-0.1.0~alpha.4-1.x86_64.rpm
+sudo dnf install ./gdac-0.1.0-alpha.4-1.x86_64.rpm
 ```
 
-On ARM64, substitute the filename from the second row. Both packages
-install the programs in `/usr/bin` and the examples in
+On ARM64, substitute the filename from the second row. Your package manager
+lists the version as `0.1.0~alpha.4-1` so it sorts before the stable release.
+Both packages install the programs in `/usr/bin` and the examples in
 `/usr/share/doc/gdac/examples/`. Installation leaves your network and
 credentials alone. It doesn't start a daemon or enable a boot service.
 

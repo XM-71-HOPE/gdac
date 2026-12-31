@@ -12,11 +12,12 @@ case "$arch" in
     *) echo "Unknown Go architecture: $arch" >&2; exit 1 ;;
 esac
 tag=$(cat "$root/VERSION")
-version=${tag#v}
-# Sort an alpha before the final release in both package managers.
-version=${version/-alpha./~alpha.}
-deb="$out/gdac_${version}-1_$arch.deb"
-rpm="$out/gdac-$version-1.$rpmarch.rpm"
+# GitHub rewrites '~' in asset names, which would break SHA256SUMS.
+# Keep the tag spelling in filenames and sort alpha before stable in metadata.
+release=${tag#v}
+version=${release/-alpha./~alpha.}
+deb="$out/gdac_${release}-1_$arch.deb"
+rpm="$out/gdac-$release-1.$rpmarch.rpm"
 : "${SOURCE_DATE_EPOCH:?set the release commit timestamp}"
 work=$(mktemp -d "$(dirname "$out")/packages.XXXXXXXX")
 stage="$work/tree"
@@ -58,7 +59,7 @@ rpmbuild -bb --quiet --target "$rpmarch" \
     --define 'use_source_date_epoch_as_buildtime 1' \
     --define 'clamp_mtime_to_source_date_epoch 1' \
     packaging/gdac.spec
-mv "$work/rpmbuild/RPMS/$rpmarch/${rpm##*/}" "$rpm"
+mv "$work/rpmbuild/RPMS/$rpmarch/gdac-$version-1.$rpmarch.rpm" "$rpm"
 
 # Some RPM toolchains strip Go executables by default. Verify the actual
 # payload of each package against the two binaries in the release archive.

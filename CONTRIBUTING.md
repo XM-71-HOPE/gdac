@@ -71,3 +71,7 @@ Run the [documentation tests](website/README.md#test-the-exercises)
 against the extracted binaries on each available architecture. Record
 cross-builds separately from runtime tests. Distribute the source archive
 and checksums alongside the archives and packages.
+
+Upload the files to a draft first. Compare each remote filename and
+SHA256 digest with the local files before publishing. GitHub can rewrite
+filenames during upload, which breaks checksums even when the bytes match.
