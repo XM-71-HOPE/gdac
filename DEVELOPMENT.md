@@ -1133,6 +1133,17 @@ an existing destination.
 
 ## Additional end-to-end checks
 
+`TestInspectorFields`, `TestInspectorLongDescription` and
+`TestInspectorNodeRefresh` cover the dashboard parts of T70 and T72.
+They check Viewer navigation, open and closed jobs, empty descriptions,
+line and page movement, JSON, menu focus and GPU reordering. Simulated
+frames include 24×12 and 38-column terminals, with CJK text, emoji, blank
+lines, control characters and color disabled. The 38×32 PTY scenario in
+`integration/terminal.py` expands a queued job's VRAM reason and then
+expands and folds its description on an isolated loopback node with a
+virtual GPU. The focused Go tests, full Go and race suites, `go vet ./...`
+and the PTY script passed. No live cluster or physical GPU was used.
+
 `TestInspectorAutoTransfer` checks the job's opt-in and the node's acceptance
 of automatic transfers. Both inspectors label the setting `Auto-transfer` and
 align its value with neighboring fields. A separate PTY check on an isolated

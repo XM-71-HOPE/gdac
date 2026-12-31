@@ -896,9 +896,10 @@ local templates but cannot submit jobs.
 | ↑ / ↓ or k / j | Move the selection or scroll Overview |
 | l / → | Inspect the selected job or node. Press l again to close |
 | h / ← / Esc | Close details or return from Overview. Esc restores an expanded panel first |
-| u / d | Scroll details up or down, or page through Overview |
-| K / J | Scroll details up or down |
-| PgUp / PgDn / Home / End | Page or jump within details or Overview |
+| K / J | Select the previous or next field in job or node details. In JSON, scroll one line |
+| Space | Expand the selected field in place or fold it back to one row |
+| u / d | Scroll the expanded value, details or JSON by one line, or page through Overview |
+| PgUp / PgDn / Home / End | Page or jump within the expanded value, details, JSON or Overview |
 | : | Open the GDAC command line or return to a command running in the background |
 | v | Toggle the detail summary and JSON. The JSON can include full commands and environment settings |
 | f | In Jobs, filter by scope, state, node or time and choose the sort order. Use ↑/↓ to move, ←/→ to change, e for a custom duration on Closed in, r to reset, Enter to apply or Esc to discard |
@@ -911,6 +912,12 @@ local templates but cannot submit jobs.
 | c | Request cancellation after typing yes |
 | Esc | Dismiss a prompt |
 | q / Ctrl+C | Quit from the dashboard without stopping the daemon. In menus, q backs out and Ctrl+C quits |
+
+To read a long **Reason**, open details with `l`, select the row with
+uppercase `J` or `K` and press Space. The label stays visible while you
+scroll. For example, **3–8/12** means lines 3 through 8 of 12 are visible.
+Press Space to return to the same row. Moving to another field with `J` or
+`K` also folds the value. Lowercase `j` and `k` switch jobs or nodes.
 
 In a text field, use ← and → to move by character, Home and End to jump,
 Backspace and Delete to erase on either side, and Ctrl+U to clear the field.
@@ -1017,7 +1024,10 @@ and resume commands are available.
 
 In **Job actions**, press `d` or choose **Description** to open the local
 editor. Review the text and press `s` to save, `e` to keep editing or Esc to
-discard. Open the details pane with `l` in Jobs to read the full description.
+discard. To read the description, open details with `l`, select **Description**
+(**Desc** on narrow screens) below **Reason** and press Space. **Not set**
+indicates an empty description. Press `a` in Jobs to include closed jobs.
+Viewers can read descriptions in the same way.
 See [job descriptions](#job-descriptions) for the CLI equivalents.
 
 The menu also supports pause, resume, rename, retrying rejected preparation

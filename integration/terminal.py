@@ -311,6 +311,14 @@ start = "python -c 'import sys; assert sys.prefix != sys.base_prefix' && echo ve
                      stdin=slave, stdout=slave, stderr=slave,
                      env=dict(env, GDAC_HOME=str(work / "missing"))) as dashboard:
             expect(master, b"waiting")
+            # At 38 columns the reason exceeds both the preview and the footer.
+            os.write(master, b"lJJ ")
+            expect(master, b"largest GPU has 16 GiB")
+            os.write(master, b"J ")
+            expect(master, "▾ Description".encode())
+            os.write(master, b" ")
+            expect(master, "› Description".encode())
+            os.write(master, b"h")
             os.write(master, b':priority "waiting" 21\r')
             expect(master, b"Command")
             assert json.loads(cli("--json", "status", "waiting"))["priority"] == 21

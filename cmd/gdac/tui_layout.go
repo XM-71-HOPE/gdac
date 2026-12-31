@@ -626,7 +626,11 @@ func (d *dashboard) listRows(width, height int) []string {
 	message := d.message(width)
 	if j := d.view.Jobs[d.selected]; d.tab == jobsTab && j != nil && j.Spec.Description != "" &&
 		!d.details && d.draft == nil && strings.TrimSpace(message) == "" {
-		line(dim, "  "+cell("Notes", 10)+j.Spec.Description)
+		label := "Description"
+		if width < narrowWidth {
+			label = "Desc"
+		}
+		line(dim, "  "+label+"  "+j.Spec.Description)
 	} else {
 		line(amber, message)
 	}
@@ -669,19 +673,17 @@ func (d *dashboard) listRows(width, height int) []string {
 	if d.tab == nodesTab {
 		menu = "[Enter] Node menu"
 	}
+	if d.details && d.view.Access != cluster.None {
+		nav, keys := d.detailKeys(width, menu)
+		line(dim, nav)
+		line("", keys)
+		return lines
+	}
 	if width < narrowWidth {
 		line(dim, " jk move l info  q quit"+d.commandKey(width, 23))
 		switch {
 		case d.view.Access == cluster.None:
 			line(amber, " "+accessDenied)
-		case d.details:
-			if d.view.Access == cluster.Viewer {
-				line("", " J/K scroll  h back")
-			} else if width >= 26 {
-				line("", " "+menu+"  h back")
-			} else {
-				line("", " [Enter] Menu  h back")
-			}
 		case d.view.Access == cluster.Viewer && d.tab == jobsTab:
 			line("", " f filter / find "+switchScope)
 		case d.tab == nodesTab:
@@ -710,16 +712,6 @@ func (d *dashboard) listRows(width, height int) []string {
 	switch {
 	case d.view.Access == cluster.None:
 		line(amber, "  "+accessDenied)
-	case d.details:
-		mode := "v JSON"
-		if d.raw {
-			mode = "v summary"
-		}
-		controls := "  J/K scroll  PgUp/Dn page  " + cell(mode, 11) + "h close"
-		if len(controls)+2+len(menu) <= width && d.view.Access != cluster.Viewer {
-			controls += "  " + menu
-		}
-		line("", controls)
 	case d.view.Access == cluster.Viewer && d.tab == jobsTab:
 		line("", "  Read-only  f filters  "+cell(switchScope, 8)+"/ search")
 	case d.view.Access == cluster.Viewer:

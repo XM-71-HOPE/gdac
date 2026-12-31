@@ -184,7 +184,7 @@ func TestDashboardAnchors(t *testing.T) {
 		sameColumn(t, after[5], panel[5], "running")
 		d.input('j')
 		next := checkedRows(t, &d, width, 24)
-		for r, field := range map[int]string{4: "Job details", 5: "│", 6: "State", 7: "Progress", 8: "Node", 19: "State", 20: "Node"} {
+		for r, field := range map[int]string{4: "Job details", 5: "│", 6: "State", 7: "Reason", 8: "Description", 9: "Progress", 10: "Node", 19: "State", 20: "Node"} {
 			sameColumn(t, panel[r], next[r], field)
 		}
 	}

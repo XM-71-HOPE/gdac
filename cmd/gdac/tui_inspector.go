@@ -13,32 +13,56 @@ import (
 	"github.com/rivo/uniseg"
 )
 
-// The left-hand sheet of labels and the right-hand values have separate,
-// constant-width cells. Only the long-form appendix and JSON may wrap.
+// A field occupies one row until expanded. Headings are not selectable.
+// Keep the original value separate from the fixed-width preview.
 type detailSheet struct {
-	d     *dashboard
-	width int
-	lines []string
+	d            *dashboard
+	width        int
+	lines        []string
+	fields       []detailField
+	group, owner string
 }
 
 func (s *detailSheet) line(style, text string) {
 	s.lines = append(s.lines, s.d.paint(style, cell("  "+text, s.width)))
 }
-func (s *detailSheet) section(title string) { s.line(teal, title) }
+
+func (s *detailSheet) section(title string) {
+	s.group, s.owner = title, ""
+	s.line(teal, title)
+}
+
+func (s *detailSheet) item(style, title, text string) {
+	preview := cell("  "+text, s.width)
+	s.track(title, text, preview)
+	s.lines = append(s.lines, s.d.paint(style, preview))
+}
+
 func (s *detailSheet) field(label string, value any) {
 	text := fmt.Sprint(value)
-	if text == "" {
-		text = "—"
-	}
 	style := ""
+	preview := text
+	if text == "" {
+		preview = "—"
+		if label == "Description" {
+			preview = "Not set"
+		}
+		style = dim
+	}
 	if label == "State" || label == "Presence" || label == "Resources" {
 		style = jobStyle(text)
 	}
 	// Two cells of indent, up to 13 for the label and one for the gap.
 	// Keep at least 11 cells for the value on narrow terminals.
 	valueColumn := min(16, s.width-11)
-	key := cell("  "+label, valueColumn-1) + " "
-	s.lines = append(s.lines, s.d.paint(dim, key)+s.d.paint(style, cell(text, s.width-valueColumn)))
+	name := label
+	if label == "Description" && valueColumn < 14 {
+		name = "Desc"
+	}
+	key := cell("  "+name, valueColumn-1) + " "
+	preview = cell(strings.ReplaceAll(preview, "\n", " ↵ "), s.width-valueColumn)
+	s.track(label, text, key+preview)
+	s.lines = append(s.lines, s.d.paint(dim, key)+s.d.paint(style, preview))
 }
 
 func (s *detailSheet) wrap(text string) {
@@ -86,8 +110,10 @@ func (s *detailSheet) job(j *control.Job) {
 	if j.Spec.Environment.Package != "" {
 		runtime = j.Spec.Environment.Package
 	}
-	s.line(teal, j.Spec.Name)
+	s.item(teal, "Name", j.Spec.Name)
 	s.field("State", state)
+	s.field("Reason", why)
+	s.field("Description", j.Spec.Description)
 	if j.Result != "" {
 		s.field("Closed", closedTime(j, "2006-01-02 15:04"))
 	} else {
@@ -97,11 +123,6 @@ func (s *detailSheet) job(j *control.Job) {
 	s.field("Priority", priority(j.Priority))
 	s.field("Intent", j.Intent)
 	s.field("Attempts", len(j.Attempts))
-	s.field("Reason", why)
-	if j.Spec.Description != "" {
-		s.section("Description")
-		s.wrap(j.Spec.Description)
-	}
 	s.section("Resources")
 	s.field("GPUs", cards)
 	s.field("VRAM / GPU", g.VRAM)
@@ -114,10 +135,11 @@ func (s *detailSheet) job(j *control.Job) {
 	if len(j.Publications) > 0 {
 		s.section("Publications")
 		for _, ref := range slices.Sorted(maps.Keys(j.Publications)) {
+			s.owner = ref
 			p := j.Publications[ref]
 			s.field(ref, p.Status+" ("+p.Path+")")
 			if p.Error != "" {
-				s.wrap(p.Error)
+				s.field("Error", p.Error)
 			}
 		}
 	}
@@ -128,36 +150,37 @@ func (s *detailSheet) job(j *control.Job) {
 	s.field("Auto-transfer", yes(j.Spec.AutoTransfer))
 	s.field("Started", yes(j.Started))
 	s.field("Result", j.Result)
-	s.section("Job ID")
-	s.wrap(j.ID)
-	if why != "" {
-		s.section("Details")
-		s.wrap(why)
-	}
+	s.field("Job ID", j.ID)
 	if j.Allocation != nil {
 		s.section("Current allocation")
 		s.field("RAM", j.Allocation.RAM)
 		for _, gpu := range slices.Sorted(maps.Keys(j.Allocation.VRAM)) {
+			s.owner = gpu
 			s.field("VRAM", j.Allocation.VRAM[gpu])
-			s.wrap(gpu)
+			s.field("GPU ID", gpu)
 		}
 		for _, id := range j.Allocation.WaitsFor {
+			s.owner = id
 			s.field("Waits for", shortID(d.view.Jobs, id))
 		}
 	}
 	if len(j.Spec.Require)+len(j.Spec.When) > 0 {
 		s.section("Dependencies")
 		for _, ref := range j.Spec.Require {
-			s.wrap("require " + ref)
+			s.owner = ref
+			s.field("Require", ref)
 		}
 		for _, ref := range j.Spec.When {
-			s.wrap("when " + ref)
+			s.owner = ref
+			s.field("When", ref)
 		}
 	}
 	for _, alias := range slices.Sorted(maps.Keys(r.Packages)) {
 		p := r.Packages[alias]
-		s.section("Input · " + alias)
-		s.wrap(p.Name + "@" + p.Version)
+		s.section("Input")
+		s.owner = alias
+		s.field("Alias", alias)
+		s.field("Package", p.Name+"@"+p.Version)
 		if selected, ok := j.Inputs[alias]; ok {
 			s.field("Selected", selected.Version)
 		}
@@ -174,9 +197,11 @@ func (s *detailSheet) job(j *control.Job) {
 		s.field("Released", yes(a.Released))
 		s.field("Interrupted", a.Interrupted)
 		for _, card := range a.GPUs {
-			s.wrap(card)
+			s.owner = card
+			s.field("GPU ID", card)
 		}
 		for _, cmd := range a.Commands() {
+			s.owner = cmd.ID
 			s.field(cmd.Kind, cmd.Phase)
 			if cmd.Phase == control.Exited {
 				s.field("Exit code", cmd.Code)
@@ -185,7 +210,7 @@ func (s *detailSheet) job(j *control.Job) {
 				s.field("Reason", cmd.Reason)
 			}
 			if cmd.Detail != "" {
-				s.wrap(cmd.Detail)
+				s.field("Detail", cmd.Detail)
 			}
 		}
 	}
@@ -198,7 +223,7 @@ func (s *detailSheet) node(id string) {
 	role, _ := d.nodeStatus(id)
 	h := nodeHealth(d.view, id)
 	plan, planned := d.view.Plan.Nodes[id]
-	s.line(teal, id)
+	s.item(teal, "Node", id)
 	s.field("Presence", h.Presence)
 	if h.Readiness != "" {
 		s.field("Resources", h.Readiness)
@@ -207,7 +232,7 @@ func (s *detailSheet) node(id string) {
 		s.field("Last seen", time.UnixMilli(h.LastSeenAt).Format("15:04:05 MST"))
 	}
 	if why := d.nodeReason(id); why != "" {
-		s.wrap(why)
+		s.field("Reason", why)
 	}
 	s.field("Role", role)
 	if access := d.members[id].Access; access.Valid() {
@@ -216,17 +241,17 @@ func (s *detailSheet) node(id string) {
 	s.field("Leader", yes(id == d.view.Leader))
 	s.field("Endpoint", d.view.Endpoints[id])
 	if !registered {
-		s.line(amber, "Waiting for node registration")
+		s.item(amber, "Status", "Waiting for node registration")
 		return
 	}
 	if role == "voter" {
-		s.line("", "Voting node · no compute resources")
+		s.item("", "Status", "Voting node · no compute resources")
 		return
 	}
 	if role == "entry" {
 		s.section("Relay and packages")
-		s.line("", "Non-voting entry node")
-		s.line("", "No compute resources assigned")
+		s.item("", "Role", "Non-voting entry node")
+		s.item("", "Resources", "No compute resources assigned")
 		return
 	}
 	s.field("GPUs", len(n.GPUs))
@@ -244,6 +269,7 @@ func (s *detailSheet) node(id string) {
 
 	for i, g := range n.GPUs {
 		s.section(fmt.Sprintf("GPU %d", i))
+		s.group, s.owner = "GPU", g.UUID
 		s.field("Model", g.Model)
 		s.field("VRAM", g.VRAM)
 		peak, used := "", ""
@@ -261,7 +287,7 @@ func (s *detailSheet) node(id string) {
 		s.field("Name", g.Name)
 		s.field("Vendor", g.Vendor)
 		s.field("Labels", strings.Join(g.Labels, ", "))
-		s.wrap(g.UUID)
+		s.field("UUID", g.UUID)
 	}
 	s.section("Node settings")
 	s.field("Sharing", yes(n.Concurrent))
@@ -281,8 +307,7 @@ func (s *detailSheet) node(id string) {
 	}
 	s.field("Sample", sample)
 	if plan.Blocked != "" {
-		s.section("Blocked")
-		s.wrap(plan.Blocked)
+		s.field("Blocked", plan.Blocked)
 	}
 	s.section("Jobs with allocations")
 	count := 0
@@ -290,13 +315,14 @@ func (s *detailSheet) node(id string) {
 		j := d.view.Jobs[key]
 		if a := j.Latest(); a != nil && a.Node == id && j.Allocation != nil {
 			_, state, _ := jobLine(d.view, j)
+			s.owner = key
 			s.field(shortID(d.view.Jobs, key), j.Spec.Name)
 			s.field("State", state)
 			count++
 		}
 	}
 	if count == 0 {
-		s.line(dim, "None")
+		s.item(dim, "Jobs", "None")
 	}
 }
 
@@ -343,12 +369,21 @@ func (d *dashboard) inspector(width, rows int) []string {
 		title += " details"
 	}
 	d.scroll = max(0, min(d.scroll, len(s.lines)-rows))
-	heading := cell("  "+title, width-16) + fmt.Sprintf("%5d / %-8d", d.scroll+1, len(s.lines))
-	if width < 32 {
-		heading = cell(" "+title, width-9) + fmt.Sprintf("%4d/%-4d", d.scroll+1, len(s.lines))
+	top, pos, total := d.scroll, d.scroll+1, len(s.lines)
+	if len(s.fields) > 0 {
+		top, pos, total = s.focus(rows)
 	}
+	indent, counter := "  ", fmt.Sprintf("%d / %d", pos, total)
+	if width < 32 {
+		indent, counter = " ", fmt.Sprintf("%d/%d", pos, total)
+	}
+	if !d.raw && d.detail.expanded && total > rows-1 {
+		// The title stays pinned. Count only the lines of the value.
+		counter = fmt.Sprintf("%d–%d/%d", pos, pos+rows-2, total)
+	}
+	heading := cell(indent+title, width-uniseg.StringWidth(counter)-1) + " " + counter
 	panel := []string{d.paint(teal, cell(heading, width))}
-	panel = append(panel, s.lines[d.scroll:min(len(s.lines), d.scroll+rows)]...)
+	panel = append(panel, s.lines[top:min(len(s.lines), top+rows)]...)
 	for len(panel) < rows+1 {
 		panel = append(panel, strings.Repeat(" ", width))
 	}

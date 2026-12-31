@@ -74,6 +74,7 @@ type dashboard struct {
 	details      bool
 	raw          bool
 	scroll       int
+	detail       detailCursor
 	page         int
 	members      map[string]cluster.Participant
 	filter       string
@@ -157,12 +158,12 @@ func (d *dashboard) selectRow(ids []string, by int) {
 	if len(ids) == 0 {
 		d.selected = ""
 		d.top = 0
-		d.scroll = 0
+		d.resetDetail()
 		return
 	}
 	index := min(len(ids)-1, max(0, max(0, slices.Index(ids, d.selected))+by))
 	if d.selected != ids[index] {
-		d.scroll = 0
+		d.resetDetail()
 		d.selected = ids[index]
 	}
 	rows := max(1, d.page)
@@ -191,7 +192,7 @@ func (d *dashboard) switchTab(tab dashboardTab) {
 		d.previous = d.tab
 	}
 	d.tab = tab
-	d.scroll = 0
+	d.resetDetail()
 	if tab != overviewTab {
 		d.listCursor = d.cursors[tab]
 		if tab == templatesTab {
@@ -236,6 +237,7 @@ func (d *dashboard) failedRefresh(err error) {
 		d.members, d.history, d.menu = nil, nil, nil
 		d.prompt, d.notice, d.target = "", "", ""
 		d.details, d.raw = false, false
+		d.resetDetail()
 	}
 }
 
@@ -389,34 +391,20 @@ func (d *dashboard) input(k rune) (*control.Action, bool) {
 			break
 		}
 		d.details = !d.details
-		d.scroll = 0
+		d.resetDetail()
 		d.raw = false
 	case 'h', 27, keyLeft:
 		d.details = false
 		d.raw = false
-		d.scroll = 0
+		d.resetDetail()
 	case 'v':
 		if d.details {
 			d.raw = !d.raw
 			d.scroll = 0
 		}
-	case 'd', 'u', 'J', 'K', keyPgUp, keyPgDown, keyHome, keyEnd:
+	case ' ', 'd', 'u', 'J', 'K', keyPgUp, keyPgDown, keyHome, keyEnd:
 		if d.details {
-			switch k {
-			case 'd', 'J':
-				d.scroll++
-			case 'u', 'K':
-				d.scroll--
-			case keyPgUp:
-				d.scroll -= d.page
-			case keyPgDown:
-				d.scroll += d.page
-			case keyHome:
-				d.scroll = 0
-			case keyEnd:
-				d.scroll = 1 << 30
-			}
-			d.scroll = max(0, d.scroll)
+			d.detailInput(k)
 		}
 	case '/', 's', 'p', 'r', 'c', '+':
 		if d.tab != jobsTab || (k != '/' && (d.busy || d.offline != "")) {
