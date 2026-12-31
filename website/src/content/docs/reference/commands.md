@@ -23,6 +23,12 @@ You can also append `--help` to a command. In the dashboard, type
 See [commands added in Alpha 3](#added-in-alpha-3) for package roots, job
 outputs, node storage and environment settings.
 
+On Alpha 4, `gdacd --help` explains how to run a node in the foreground
+and how it finds its directory. `gdac --version` identifies the local
+client. `gdacd --version` identifies the local daemon executable. Neither
+command needs a running network. For scripts use `gdac --json --version`
+or `gdacd --json --version` to read `version`, `revision` and `modified`.
+
 ## Start locally
 
 | Command | Purpose |

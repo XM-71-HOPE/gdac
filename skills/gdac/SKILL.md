@@ -28,6 +28,11 @@ nested help before choosing syntax. All four alphas support the GPU example
 below. Features marked **Alpha 3** require matching builds across the
 network. Alpha 1 and Alpha 2 require a GPU for every job.
 A revision with `+modified` can cover different builds.
+When checking an Alpha 4 installation, compare the paths from
+`command -v gdac gdacd` and the two local `--version` reports. The package
+installs under `/usr/bin`. An older copy under `~/.local/bin` may win.
+These reports identify files on disk. They cannot confirm which version
+an existing daemon process runs. Never launch a daemon to get its version.
 Local help only describes the client. If a live check rejects a feature,
 report the mismatch. Preserve the requested resources and data policy.
 

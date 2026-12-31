@@ -15,8 +15,8 @@ dataset. Use `gdac help package transfer` for the arguments of one action.
 
 ## Use with tealdeer
 
-From the repository root or the directory where you extracted the archive,
-preview any one page without installing it.
+Preview a page from the repository root or the extracted directory.
+For a DEB or RPM installation, start in `/usr/share/doc/gdac`.
 
 ```sh
 tldr --render tldr/pages/linux/gdac-package.md

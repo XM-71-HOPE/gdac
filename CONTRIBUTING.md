@@ -49,16 +49,25 @@ Run `make release` in a clean Linux checkout of the exact release tag.
 To rehearse a candidate, create the tag in a disposable local clone.
 Use the same Go toolchain for both builds and record `go version`.
 The target needs Bash, GNU tar, gzip, coreutils and the Go modules.
-It never creates a tag or publishes files.
+Install `dpkg-deb`, `rpmbuild`, `rpm`, `rpm2cpio` and GNU cpio on the build
+host. These are release tools. A normal `make build` only needs Go and Make.
+The release target never creates a tag, installs a package or publishes files.
 
-Find the Linux amd64 and arm64 archives, matching source archive and
-`SHA256SUMS` in `bin/releases/<tag>/`. A second run refuses to replace
-them. Check `sha256sum -c SHA256SUMS` in that directory, extract each
+Find seven files and `SHA256SUMS` in `bin/releases/<tag>/`. Each of the
+two Linux architectures gets a DEB, an RPM and a portable archive. The
+source archive covers both. A second run refuses to replace the output.
+The package build extracts each payload and checks both executables
+against the portable build. The packages are unsigned and have no service
+or deployment setup hooks.
+
+Check `sha256sum -c SHA256SUMS` in the output directory, extract each
 binary archive separately and check its own manifest. Compare `REVISION`
 with the tagged commit and check both programs with `go version -m`.
-Repeat in a second clean checkout and compare the archive digests.
+Repeat in a second clean checkout with the same tools and compare the
+digests. Exercise package installation and removal on disposable systems.
+Check the paths, both version reports and an offline plan before removal.
 
 Run the [documentation tests](website/README.md#test-the-exercises)
 against the extracted binaries on each available architecture. Record
 cross-builds separately from runtime tests. Distribute the source archive
-and checksums alongside the two binary archives.
+and checksums alongside the archives and packages.

@@ -3,8 +3,9 @@
 The English site on `main` covers [four alpha releases](src/content/docs/installation.md#check-the-revision).
 Keep introductory exercises usable with all four. Entry storage starts
 with Alpha 2. CPU-only jobs and publication start with Alpha 3.
-Script submission and resource flags start with Alpha 4. Mark the
-first release that supports each lesson and test it with a matching CLI
+Inline shell commands, resource flags and the daemon's offline version
+report start with Alpha 4. Mark the first release that supports each
+lesson and test it with a matching CLI
 and daemon. See [commands added in Alpha 3](src/content/docs/reference/commands.md#added-in-alpha-3).
 
 ## Work locally
@@ -104,7 +105,7 @@ a clone containing the matching tag. The full revision must match the
 tagged commit. Alpha 1 and Alpha 2 accept the tag and pilot revisions
 listed in the installation guide. The two workload tests skip on Alpha 1
 and Alpha 2. Both must pass on Alpha 3 and later. The single-script
-exercise runs on Alpha 4 and later.
+exercise and the offline version comparison run on Alpha 4 and later.
 
 For a build without Git metadata, `alpha` checks the older feature set
 and `development` checks the current one. These two profiles skip the

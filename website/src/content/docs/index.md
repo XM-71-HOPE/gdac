@@ -37,10 +37,11 @@ different teams, see [Kueue](https://kueue.sigs.k8s.io/docs/concepts/cluster_que
 
 ## Getting started
 
-[Install GDAC v0.1.0-alpha.4](/gdac/installation/) from an archive or build it from source.
+[Install GDAC v0.1.0-alpha.4](/gdac/installation/) from a package, archive or source.
 If you already have GDAC, [check your revision](/gdac/installation/#check-the-revision).
 You can inspect a scheduling decision without starting the daemon or
-using a GPU.
+using a GPU. With a DEB or RPM, use `/usr/share/doc/gdac/examples/recovery.json`
+as the path below.
 
 ```sh
 gdac plan examples/recovery.json

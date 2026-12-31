@@ -6,6 +6,8 @@ GDAC 的终端面向两类使用场景。人在工作站或手机 SSH 上查看�
 
 CLI 和 TUI 命令栏共用命令目录与解析规则。参见[使用说明](../../OPERATIONS.md#updating-cli-scripts)。
 
+自 Alpha 4 起，`gdac --version` 与 `gdacd --version` 分别读取当前可执行文件中的版本与提交号。`--json --version` 保留 `revision` 和 `modified` 字段，新增 `version`。`gdacd --help` 说明前台运行、节点目录选择和后台管理入口。查询帮助和版本无需初始化节点，也不能启动服务。要确认正在运行的进程是否已切换版本，仍需核对实际启动路径和重启情况。
+
 **Job 是默认操作对象。** 提交、查询和控制任务直接用顶层命令，不要求再写一层 `job`，也不为每个动词维护两套并行语法。默认对象类型不代表默认选中某个任务。`pause JOB` 等操作仍须指定对象。`job JOB` 保留单任务查询的含义，任务名无需避开 `pause`、`cancel` 等动词。
 
 | 操作范围 | 语法示例（省略 `gdac`） |

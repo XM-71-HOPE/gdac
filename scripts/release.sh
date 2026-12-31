@@ -10,6 +10,10 @@ version=$(git describe --tags --exact-match --match 'v[0-9]*' HEAD) || fail "che
 revision=$(git rev-parse HEAD)
 epoch=$(git show -s --format=%ct HEAD)
 [[ -z $(git status --porcelain) ]] || fail "build from a clean checkout"
+for tool in dpkg-deb rpmbuild rpm rpm2cpio cpio; do
+    command -v "$tool" >/dev/null || fail "install $tool to build Linux packages"
+done
+export SOURCE_DATE_EPOCH=$epoch
 
 out="bin/releases/$version"
 [[ ! -e $out ]] || fail "$out already exists"
@@ -60,8 +64,9 @@ for arch in amd64 arm64; do
     (cd "$root" && find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS)
     tar --sort=name --mtime="@$epoch" --owner=0 --group=0 --numeric-owner --mode='u+rwX,go+rX,go-w' \
         -C "$tmp" -cf - "$name" | gzip -n > "$tmp/dist/$name.tar.gz"
+    bash scripts/linux-packages.sh "$root" "$tmp/dist" "$arch"
 done
 
-(cd "$tmp/dist" && sha256sum *.tar.gz > SHA256SUMS && sha256sum -c SHA256SUMS)
+(cd "$tmp/dist" && sha256sum *.deb *.rpm *.tar.gz > SHA256SUMS && sha256sum -c SHA256SUMS)
 mv -T "$tmp/dist" "$out"
 echo "Created $out from $revision"

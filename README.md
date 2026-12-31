@@ -13,10 +13,11 @@ training and resume it afterward using the commands you provide.
 
 ## Installation
 
-GDAC is in **alpha**. For Linux x86-64 and ARM64, look for a matching
-archive and `SHA256SUMS` on the [releases page](https://github.com/XM-71-HOPE/gdac/releases).
-[Verify and unpack the archive](website/src/content/docs/installation.md#install-from-an-archive)
-to get both programs and the examples. No Go installation is needed.
+GDAC is in **alpha**. On the [releases page](https://github.com/XM-71-HOPE/gdac/releases),
+look for [DEB or RPM packages](website/src/content/docs/installation.md#install-a-deb-or-rpm)
+or [portable archives](website/src/content/docs/installation.md#install-from-an-archive)
+for Linux x86-64 and ARM64. Each includes the client, daemon and examples.
+Download the matching file and `SHA256SUMS` to verify it before installation.
 
 To build `main` from source, use Linux, Go 1.26 or later and Make.
 
@@ -26,6 +27,7 @@ cd gdac
 make build
 export PATH="$PWD/bin:$PATH"
 gdac --version
+gdacd --version
 ```
 
 This builds the client (`gdac`) and daemon (`gdacd`) in `bin/` and puts
@@ -54,7 +56,9 @@ gdac nodes
 ```
 
 Once `gdac nodes` shows `local` as `ready`, run the
-[`hello` example](examples/hello.toml) from the checkout or extracted directory.
+[`hello` example](examples/hello.toml). The commands below use paths
+relative to the checkout or extracted directory. If you installed a DEB
+or RPM, use `/usr/share/doc/gdac/examples/` wherever you see `examples/`.
 
 ```sh
 gdac submit examples/hello.toml

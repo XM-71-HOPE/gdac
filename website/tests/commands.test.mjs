@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { resolve } from 'node:path';
+import { dirname, resolve } from 'node:path';
 import { test } from 'node:test';
 import { cli } from './parse-job.mjs';
 import { checkProfile } from './profile.mjs';
@@ -69,6 +69,31 @@ test('command tables match the CLI help index and its groups', () => {
       assert.ok(added.includes(`node roots ${action}`));
     }
   }
+});
+
+test('Alpha 4 client and daemon report the same build offline', t => {
+  const home = mkdtempSync(resolve(tmpdir(), 'gdac-docs-version-'));
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  const read = (bin, ...args) => execFileSync(bin, args, {
+    env: { HOME: home, GDAC_ROOT: home }, encoding: 'utf8', timeout: 5000,
+  });
+  if (!read(cli, 'help', 'submit').includes('--gpu-cards')) return t.skip('requires Alpha 4 or later');
+  const daemon = resolve(dirname(cli), 'gdacd');
+  const version = bin => JSON.parse(read(bin, '--json', '--version'));
+  const client = version(cli);
+  const server = version(daemon);
+  assert.equal(typeof client.version, 'string');
+  assert.equal(typeof client.revision, 'string');
+  assert.equal(typeof client.modified, 'boolean');
+  for (const key of ['version', 'revision', 'modified']) assert.equal(server[key], client[key]);
+  for (const bin of [cli, daemon]) {
+    const report = read(bin, '--version');
+    assert.ok(report.includes(client.version));
+    if (client.version.startsWith('v')) assert.ok(report.includes(client.revision));
+  }
+  const help = read(daemon, '--help');
+  for (const option of ['--dir', '--version', 'gdac start', 'gdac stop']) assert.ok(help.includes(option));
+  assert.deepEqual(readdirSync(home), []);
 });
 
 test('the resource flag table matches both check and submit', t => {

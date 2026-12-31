@@ -7,6 +7,55 @@ You type commands into **`gdac`**. The **`gdacd`** daemon runs on a
 node. Keep the two programs together so `gdac start` can find the
 matching daemon. Use the same release on all machines.
 
+If you're upgrading a network, read the [upgrade procedure](#upgrade-a-network)
+before you replace either program. For an installation without administrator
+access, use a [portable archive](#install-from-an-archive).
+
+## Install a DEB or RPM
+
+Download one package and `SHA256SUMS` from the same
+[release](https://github.com/XM-71-HOPE/gdac/releases). Use `uname -m`
+to choose the row for your machine.
+
+| Machine | Debian or Ubuntu | Fedora |
+| --- | --- | --- |
+| `x86_64` | `gdac_0.1.0~alpha.4-1_amd64.deb` | `gdac-0.1.0~alpha.4-1.x86_64.rpm` |
+| `aarch64` | `gdac_0.1.0~alpha.4-1_arm64.deb` | `gdac-0.1.0~alpha.4-1.aarch64.rpm` |
+
+In a fresh directory containing just those two files, run
+`sha256sum --check --ignore-missing SHA256SUMS`. Check that your package
+name appears with `OK`. The packages are unsigned. If your system requires
+signed packages, follow your administrator's software installation policy.
+
+On Debian or Ubuntu, install the local file with APT.
+
+```sh
+sudo apt install ./gdac_0.1.0~alpha.4-1_amd64.deb
+```
+
+On Fedora, use DNF.
+
+```sh
+sudo dnf install ./gdac-0.1.0~alpha.4-1.x86_64.rpm
+```
+
+On ARM64, substitute the filename from the second row. Both packages
+install the programs in `/usr/bin` and the examples in
+`/usr/share/doc/gdac/examples/`. Installation leaves your network and
+credentials alone. It doesn't start a daemon or enable a boot service.
+
+Check which programs your shell finds. A previous installation under
+`~/.local/bin` can take precedence over the new system package.
+
+```sh
+command -v gdac gdacd
+/usr/bin/gdac --version
+/usr/bin/gdacd --version
+```
+
+Use `sudo apt remove gdac` or `sudo dnf remove gdac` to remove the
+package after stopping the node. Your deployment directory stays in place.
+
 ## Install from an archive
 
 On the [releases page](https://github.com/XM-71-HOPE/gdac/releases),
@@ -42,9 +91,10 @@ Once every file passes, put the two programs on your path for this shell.
 export PATH="$PWD/bin:$PATH"
 cat VERSION REVISION
 gdac --version
+gdacd --version
 ```
 
-The revision printed by `gdac` should match `REVISION`. You can now
+Both revisions should match `REVISION`. You can now
 [try an offline plan](#try-an-offline-plan). Installing GDAC leaves the
 daemon stopped. Run `gdac start` after a reboot on an initialized node.
 
@@ -69,6 +119,7 @@ go version
 make build
 export PATH="$PWD/bin:$PATH"
 gdac --version
+gdacd --version
 ```
 
 The build writes both programs to `bin/`. [Check the revision](#check-the-revision)
@@ -86,16 +137,18 @@ extracted directory, then put its `bin/` on your path.
 
 ## Check the revision
 
-`gdac --version` prints the Git revision recorded when the client was
-built. In a clone with the Alpha 4 tag, compare the two revisions.
+From Alpha 4 onward, `gdac --version` and `gdacd --version` report the
+build of each local executable. For a release, both the version and the
+commit ID should match. You can check the commit in a tagged clone.
 
 ```sh
 git rev-parse --verify 'refs/tags/v0.1.0-alpha.4^{commit}'
 gdac --version
+gdacd --version
 ```
 
-The full commit ID should match. For the earlier releases, compare
-the first seven characters with the table. The original pilot builds
+On Alpha 1 through 3, use only `gdac --version`. Compare the first
+seven characters with the table. The original pilot builds
 predate a Git metadata change. Each pilot revision identifies the same
 source tree as the tag in its row.
 
@@ -106,9 +159,11 @@ source tree as the tag in its row.
 | `v0.1.0-alpha.2` | `1e646e3` | `26df1f4` | Entry nodes can also store and transfer packages. |
 | `v0.1.0-alpha.1` | `c5ff3fe` | `c6cf9ac` | GPU jobs and Entry nodes that relay requests. |
 
-Builds without Git metadata can report `devel`. A build from `main`
-can have a later revision. A `+modified` suffix means two builds at
-the same revision can differ.
+Building the Alpha 4 source archive without Git metadata gives
+`devel unknown` in the terminal. The JSON report keeps the earlier
+`"revision": "devel"` fallback. A build from `main` can have a later
+revision. A `+modified` suffix means two builds at the same revision
+can differ.
 
 For [inline shell commands](/gdac/reference/commands/#submit-a-script-alpha-4),
 look for `--ram` and `--gpu-cards` in both `gdac help check` and
@@ -134,14 +189,14 @@ Start the updated voting hosts first, followed by Workers and Entries.
 Allow a few seconds for old sessions to expire. Check `gdac nodes`
 for an `online` report before querying roots or storage. Nodes that
 run jobs should also report `ready`. Check `gdac jobs -a` before
-submitting more work. The revision printed by
-`gdac --version` identifies only the local client.
+submitting more work. Version commands inspect the files on disk.
+They cannot identify a daemon that is already running or one on another host.
 
 ## Try an offline plan
 
-Stay in the extracted directory or the source root. Both include the
-same planner examples. In a new shell, repeat the `export` from that
-directory.
+Run the example from the extracted directory or source root. If you
+installed a DEB or RPM, use `/usr/share/doc/gdac/examples/recovery.json`
+as the path.
 
 ```sh
 gdac plan examples/recovery.json

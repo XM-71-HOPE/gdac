@@ -21,9 +21,12 @@ resume commands for each workload before relying on automated preemption.
 
 ## Install
 
-For the prebuilt Linux programs, [verify and extract the archive](website/src/content/docs/installation.md#install-from-an-archive).
-Keep `gdac` and `gdacd` in the same directory. Neither installation method
-registers a startup service. Run `gdac start` after a reboot.
+[Install a DEB or RPM](website/src/content/docs/installation.md#install-a-deb-or-rpm)
+for system-wide commands under `/usr/bin` and examples under
+`/usr/share/doc/gdac/examples/`. For a private installation,
+[verify and extract the archive](website/src/content/docs/installation.md#install-from-an-archive).
+Keep `gdac` and `gdacd` together. Installation leaves the daemon stopped.
+Run `gdac start` after a reboot.
 
 On Linux with Go 1.26 or newer, run the following from the repository root.
 `make install` puts both programs under `~/.local/bin` by default. Make sure
@@ -56,8 +59,10 @@ becomes leader.
    running. Save the job and request IDs of any outstanding operations.
 3. Stop the old daemons on all hosts before starting any new ones.
    Replace both programs on each host. Keep an offline host disconnected
-   until you can update it too. Check the local client with
-   `gdac --version`. This command cannot verify a remote daemon.
+   until you can update it too. Check the paths with `command -v gdac gdacd`.
+   An older user installation can take precedence over `/usr/bin`.
+   From Alpha 4 onward, compare `gdac --version` and `gdacd --version`
+   on each host. Both report local executables on disk.
 4. Start the updated voting hosts to restore a majority, then start the
    remaining hosts. Check `gdac network list`, `gdac nodes` and
    `gdac jobs -a`. Allow time for fresh reports and reconcile pending
@@ -141,9 +146,13 @@ as each row of `gdac --json jobs`. Check `state` for current status. A lost
 Worker can leave a running phase in `attempts` while `state` is `unknown`.
 `gdac --json nodes` returns a filtered array of node summaries.
 
-Use `gdac --version` or `gdac --json --version` for the local client revision
-without a daemon. Builds without VCS metadata report `devel`. Diagnostics
-go to stderr. Request help explicitly for text usage. Use `--json` with
+Use `gdac --json --version` for the local client revision without a daemon.
+Alpha 4 adds `version` alongside `revision` and `modified`. The local daemon
+executable supports the same report with `gdacd --json --version`.
+Run `gdacd --help` to see foreground startup options and node directory
+selection. Help and version reports leave the node's state unchanged.
+
+Diagnostics go to stderr. Request help explicitly for text usage. Use `--json` with
 reports, job actions, node policy changes, membership listing, access
 changes, removal, storage operations and template lists.
 `gdac --json job export JOB NEW_DIR` returns `job_id` and `directory` after copying.

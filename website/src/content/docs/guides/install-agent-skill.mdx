@@ -22,7 +22,8 @@ You only need to install the skill where the agent uses the GDAC client.
 Save [SKILL.md](/gdac/downloads/SKILL.md) as a plain text file named
 exactly `SKILL.md`. Read it and open a terminal in the directory where
 you saved it. If you already have a checkout of `main`, you can use
-the file in `skills/gdac/` and open the terminal there instead.
+the file in `skills/gdac/`. With a DEB or RPM installation, open a
+terminal in `/usr/share/doc/gdac/skills/gdac/` to use the packaged copy.
 
 ```sh
 head -n 4 SKILL.md
@@ -35,7 +36,7 @@ You can finish this guide without starting a daemon or joining a network.
 
 Compare `gdac help node` and `gdac help submit` with the
 [Alpha 3 commands](/gdac/reference/commands/#added-in-alpha-3).
-The same skill works with all three releases. On Alpha 1 and Alpha 2,
+The same skill covers all four alphas. On Alpha 1 and Alpha 2,
 it should flag CPU-only requests as unsupported. A new skill by itself
 can't add a feature to the daemon.
 

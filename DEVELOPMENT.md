@@ -13,6 +13,32 @@ the release criteria. This page records what has actually been tested.
 | Package transfer, cleanup and isolated environments | T07 staging, T22 and T30 automatic transfers, T61 repair and T68 retention checks tested. Two-daemon TLS transfer, job input read, deduplication and protected cleanup exercised with a small local package. |
 | Terminal client and operations guide | English CLI and TUI, interactive selection, submission and controls. A separate pseudo-terminal smoke test reached a live daemon, switched views and verified terminal restoration on exit. |
 
+## Alpha 4 Linux packages and version reports
+
+We rehearsed `make release` in a disposable tagged checkout on Fedora 45
+with Go 1.27.5, dpkg-deb 1.23.11 and RPM 6.1.0. Both Linux architectures
+produced a DEB, an RPM and a portable archive. The build extracted each
+package and compared both executables byte for byte with the corresponding
+archive inputs. All seven files, including the source archive, passed the
+outer checksum check. The inner manifests passed on both architectures.
+
+We installed, queried and removed the x86-64 packages with dpkg and DNF
+in separate temporary roots and package databases inside a user namespace.
+Each installed pair reported the rehearsal tag and commit. The JSON fields
+matched. Daemon help and the installed recovery plan worked without creating
+a deployment. These checks used Fedora's dpkg tools. We did not run a
+Debian or Ubuntu host. The packages were unsigned. DNF accepted the local file under its
+default local package policy. Direct RPM installation required a signature
+on this host. ARM64 was cross-compiled and inspected only.
+
+The 35-page site, internal links, downloads and skill validation passed.
+The extracted x86-64 pair passed 28 offline tests and seven loopback
+exercises with virtual GPUs. Alpha 1 and 2 each passed 25 applicable
+offline tests and Alpha 3 passed 26. A rebuild of the source archive
+passed all 28 offline tests without Git metadata, including the older
+JSON revision fallback. No system packages, boot services or active
+GDAC deployments were changed.
+
 ## Alpha 4 command examples and compatibility
 
 The 35-page site built with valid internal links. The download, page

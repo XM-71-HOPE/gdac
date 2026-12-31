@@ -18,8 +18,9 @@ export function checkProfile(hasWorkloads, hasScripts, version) {
   const guide = readFileSync(new URL('../src/content/docs/installation.md', import.meta.url), 'utf8');
   const row = guide.split('\n').find(line => line.startsWith('| `v0.1.0-' + profile + '` |'));
   assert.ok(row, 'Missing installation guide entry for ' + profile);
-  const { revision, modified } = version();
+  const { version: release, revision, modified } = version();
   assert.equal(modified, false, 'Expected a clean release build');
+  if (profile === 'alpha.4') assert.equal(release, 'v0.1.0-alpha.4');
   // A release cannot include its own commit ID in its installation guide.
   if (profile === 'alpha.3' || profile === 'alpha.4') {
     const tag = 'refs/tags/v0.1.0-' + profile;
