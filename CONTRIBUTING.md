@@ -42,3 +42,23 @@ from `main`. Pull requests only run the checks.
 See the [documentation guide](website/README.md) to preview the English
 site, add a page and test the examples. Keep runnable inputs in
 [examples](examples/) so the book and the tests use the same files.
+
+## Prepare a release
+
+Run `make release` in a clean Linux checkout of the exact release tag.
+To rehearse a candidate, create the tag in a disposable local clone.
+Use the same Go toolchain for both builds and record `go version`.
+The target needs Bash, GNU tar, gzip, coreutils and the Go modules.
+It never creates a tag or publishes files.
+
+Find the Linux amd64 and arm64 archives, matching source archive and
+`SHA256SUMS` in `bin/releases/<tag>/`. A second run refuses to replace
+them. Check `sha256sum -c SHA256SUMS` in that directory, extract each
+binary archive separately and check its own manifest. Compare `REVISION`
+with the tagged commit and check both programs with `go version -m`.
+Repeat in a second clean checkout and compare the archive digests.
+
+Run the [documentation tests](website/README.md#test-the-exercises)
+against the extracted binaries on each available architecture. Record
+cross-builds separately from runtime tests. Distribute the source archive
+and checksums alongside the two binary archives.

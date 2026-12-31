@@ -13,6 +13,16 @@ the release criteria. This page records what has actually been tested.
 | Package transfer, cleanup and isolated environments | T07 staging, T22 and T30 automatic transfers, T61 repair and T68 retention checks tested. Two-daemon TLS transfer, job input read, deduplication and protected cleanup exercised with a small local package. |
 | Terminal client and operations guide | English CLI and TUI, interactive selection, submission and controls. A separate pseudo-terminal smoke test reached a live daemon, switched views and verified terminal restoration on exit. |
 
+## Alpha 4 archive rehearsal
+
+We ran `make release` with Go 1.27.5 in a disposable Linux checkout
+with a local rehearsal tag. The command produced a source archive, a
+checksum manifest and static Linux amd64 and arm64 builds of both
+programs. We checked the outer and inner checksums, architecture, module
+version, revision and clean build state. The target rejected an untagged
+revision, a dirty checkout and an existing output directory. It made no
+change to the project's tags. ARM64 was cross-compiled only.
+
 ## Shell quoting for the proposed submission syntax
 
 We checked the [script example](docs/design/TERMINAL.md#任务参数与脚本提交)

@@ -1,7 +1,7 @@
 PREFIX ?= $(HOME)/.local
 BINDIR ?= $(PREFIX)/bin
 
-.PHONY: build install test
+.PHONY: build install test release
 
 build:
 	CGO_ENABLED=0 go build -trimpath -o bin/ ./cmd/...
@@ -12,3 +12,6 @@ install: build
 
 test:
 	go test ./...
+
+release:
+	bash scripts/release.sh
