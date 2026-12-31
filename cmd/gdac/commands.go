@@ -29,7 +29,7 @@ func (o *commonOptions) parseCommand(args []string) ([]string, error) {
 	var via string
 	f.Func("via", "API endpoint", oneOption(&via))
 	f.Func("node", "retired endpoint flag", oneOption(&legacy))
-	f.BoolVar(&o.showVersion, "version", false, "show client revision")
+	f.BoolVar(&o.showVersion, "version", false, "show client version and revision")
 	f.BoolVar(&o.json, "json", false, "print JSON")
 	f.Func("request-id", "idempotency key", oneOption(&o.request))
 	err := f.Parse(args)

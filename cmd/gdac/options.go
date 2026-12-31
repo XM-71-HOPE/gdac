@@ -2,9 +2,6 @@ package main
 
 import (
 	"errors"
-	"fmt"
-	"io"
-	"runtime/debug"
 	"strings"
 
 	"gdac/internal/diagnostic"
@@ -45,29 +42,6 @@ func (o commonOptions) validateOptions(args []string) error {
 		return nil
 	}
 	return diagnostic.Errorf("unsupported_format", "%s does not support --json", publicName(args[0]))
-}
-
-func version(out io.Writer, asJSON bool) error {
-	revision := "devel"
-	dirty := false
-	if info, ok := debug.ReadBuildInfo(); ok {
-		for _, s := range info.Settings {
-			switch s.Key {
-			case "vcs.revision":
-				revision = s.Value
-			case "vcs.modified":
-				dirty = s.Value == "true"
-			}
-		}
-	}
-	if asJSON {
-		return printJSON(out, map[string]any{"revision": revision, "modified": dirty})
-	}
-	if dirty {
-		revision += "+modified"
-	}
-	_, err := fmt.Fprintln(out, "gdac", revision)
-	return err
 }
 
 func oneOption(dst *string) func(string) error {

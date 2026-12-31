@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	"gdac/internal/api"
+	"gdac/internal/buildinfo"
 	"gdac/internal/config"
 	"gdac/internal/scheduler"
 )
@@ -59,7 +60,7 @@ func (o *commonOptions) run(ctx context.Context, args []string, in io.Reader, ou
 		return err
 	}
 	if o.showVersion {
-		return version(out, o.json)
+		return buildinfo.Write(out, "gdac", o.json)
 	}
 	if args[0] == "help" {
 		return showHelp(out, args[1:])

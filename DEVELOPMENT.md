@@ -1606,3 +1606,29 @@ creates a CPU-only job. No Runtime permissions or mounts changed.
   top-level tests across 13 tested packages, including 44 integration
   cases. Only the opt-in physical NVIDIA probe was skipped. `go vet ./...`,
   `gofmt -l` on the changed Go files and `git diff --cached --check` passed.
+
+## Alpha 4 local version reporting and daemon help
+
+- `gdac` and `gdacd` share the same embedded build information. Text output
+  contains the program name, the Go module version and the full revision.
+  It retains Go's pseudo-version for development builds, including any
+  `+dirty` suffix, and appends `+modified` to a modified revision.
+  `--json --version` returns `version` and `revision` as strings and
+  `modified` as a boolean. With no version or VCS stamps, the text ends in
+  `devel unknown` and both JSON strings fall back to `devel`.
+- Unit tests covered synthetic tagged, modified and missing metadata.
+  Executables built with `-trimpath` and both settings of `-buildvcs` matched
+  `go version -m`. A separate smoke test put a FIFO with no writer at
+  `GDAC_ROOT/local.json`. Help and version queries exited successfully
+  without waiting on the selector or writing node files. The daemon sent
+  help to stdout for both `-h` and `--help` and rejected invalid argument
+  combinations with exit code 2 and diagnostics on stderr.
+- The daemon still checks Runtime helpers first. Foreground selection tests
+  covered explicit directories, `GDAC_NODE_DIR` and the default local node.
+  The full integration suite used isolated loopback deployments and virtual
+  GPUs, including the manual start and stop test and real shell jobs.
+  No tag, release package, live node or physical GPU was used.
+- On Go 1.27.5 (Linux amd64), the uncached normal and race runs each
+  passed 292 top-level tests in 15 tested packages, including 44 integration
+  cases. Only the opt-in physical NVIDIA probe skipped. `go vet ./...`,
+  `gofmt -l` on the changed files and `git diff --cached --check` passed.

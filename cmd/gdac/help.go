@@ -224,7 +224,7 @@ func showHelp(out io.Writer, args []string) error {
 	r.heading("GDAC Dispatches All Compute")
 	r.line(0, "", "Usage: gdac [client options] <command> [options]")
 	r.line(0, "2", "Client options: --dir CLIENT_DIR, --via NODE, --json")
-	r.line(0, "2", "Use gdac --version for the local client revision.")
+	r.line(0, "2", "Use gdac --version for the local client version and revision.")
 	r.line(0, "2", "Retry job or node policy changes with --request-id ID before the command.")
 	for _, group := range helpGroups {
 		fmt.Fprintln(r)
