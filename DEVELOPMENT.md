@@ -2044,3 +2044,45 @@ tests each. Only the opt-in physical `TestNVIDIAProbe` was skipped.
 The dual-tag race runs passed for runtime, executor and daemon. The
 three focused launch and policy tests passed five consecutive race
 runs. Default and dual-tag `go vet ./...` passed.
+
+### Python subprocesses in real Unix Worker sessions
+
+The optional `TestUnixPythonWorkerLab` uses the same disposable lab and
+prebuilt CPU binaries as `TestUnixWorkerLab`. The guest needs system
+CPython and uv. Run inside that guest only.
+
+```sh
+GDAC_UNIX_LAB=1 GDAC_UNIX_PYTHON_LAB=1 ./lltest -test.v \
+  -test.run '^TestUnixPythonWorkerLab$' -test.timeout 3m
+```
+
+Two real CLI submissions in an isolated QEMU guest used a virtual Worker,
+Native and a read-only venv. Each ran its own Python 3.15.3 script under
+the Job UID in its private scratch directory and released one Attempt.
+The final embedded fixture passed in 21.77 s. A pass includes the expected
+denials below.
+
+- Threads, subprocesses, and explicit `fork` and `spawn` with a simple
+  `Process` wrote their own result markers. CPU commands and children
+  could not read their own maps or status.
+- Both the default context and explicit `forkserver` failed to start a
+  process. The socket path built from the real 103–104 byte scratch
+  paths exceeded the Unix socket length limit. Binding a short relative
+  name inside the same writable directory failed with EACCES. Shortening
+  TMPDIR alone cannot fix this. See the [Python start method
+  changes](https://docs.python.org/3/library/multiprocessing.html#contexts-and-start-methods)
+  and [Landlock socket creation](https://man7.org/linux/man-pages/man7/landlock.7.html).
+
+Additional temporary VM probes used the same Worker setup. With a
+guest-only tmpfs at `/dev/shm`, a spawn-context `SimpleQueue` and a
+one-worker `Pool` both failed on lock creation with EACCES in both
+environments. A separate synthetic NVIDIA fixture exercised Native via
+the GPU launcher without a driver or actual hardware. Only the main
+Python process and its thread could read their own maps. Subprocess,
+fork and spawn children could not. A diagnostic replacing just the
+forkserver address with a short relative name reproduced EACCES at
+bind. These temporary variations are not shipped.
+
+No socket or semaphore permissions, path mappings, default Python
+start methods or Runtime selection rules changed. Multiprocess training,
+framework data loaders and multi-GPU isolation remain unverified.
