@@ -173,6 +173,42 @@ func TestDashboardCommandHistory(t *testing.T) {
 	}
 }
 
+func TestDashboardRuntimeCommandsT92(t *testing.T) {
+	for _, line := range []string{"runtime check --all", "runtime setup native", "node allow-unsandboxed on"} {
+		d := dashboardFixture()
+		typeKeys(&d, ":"+line+"\r")
+		if b := d.command; b.running || b.pending != nil || b.confirm != "" || len(d.historyLines) != 0 || !strings.Contains(b.hint, "outside the TUI") {
+			t.Errorf("queued or recorded %q, hint %q", line, b.hint)
+		}
+	}
+	for input, want := range map[string]string{
+		"runt":                        "runt",
+		"runtime ch":                  "runtime ch",
+		"gdac runtime check na":       "gdac runtime check na",
+		"runtime setup ve":            "runtime setup ve",
+		"node allow-uns":              "node allow-uns",
+		"node insp":                   "node inspect ",
+		"help runt":                   "help runtime ",
+		"help runtime ch":             "help runtime check ",
+		"help runtime setup na":       "help runtime setup native ",
+		"gdac help runtime check --a": "gdac help runtime check --all ",
+		"help node allow-uns":         "help node allow-unsandboxed ",
+	} {
+		var b commandBar
+		b.setText(input)
+		b.complete()
+		if got := string(b.text); got != want || b.hint != "" {
+			t.Errorf("completed %q as %q with hint %q, want %q", input, got, b.hint, want)
+		}
+	}
+	for _, topic := range []string{"runtime check --all", "runtime setup native", "node allow-unsandboxed"} {
+		reply := dashboardCommand(t.Context(), t.TempDir(), "", strings.Fields("help "+topic), 80)
+		if reply.failed || !strings.Contains(reply.output, "Usage: gdac ") {
+			t.Errorf("missing dashboard help for %q: %s", topic, reply.output)
+		}
+	}
+}
+
 func TestRevocationStaysOutOfDashboard(t *testing.T) {
 	for _, input := range []string{"--dir other network revoke box", "network revoke --dir other box", "network revoke box"} {
 		d := dashboardFixture()

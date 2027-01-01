@@ -48,9 +48,15 @@ func run(args []string, in io.Reader, out io.Writer) error {
 }
 
 // The dashboard can be connected to a different network than GDAC_ROOT.
-// Keep signing-host operations outside its command bar.
+// Reject local-only operations before recording them in command history.
 func standaloneOnly(args []string) error {
-	if len(args) > 0 && args[0] == "revoke" && !(len(args) == 2 && helpFlag(args[1])) {
+	if len(args) == 0 || len(args) == 2 && helpFlag(args[1]) {
+		return nil
+	}
+	switch args[0] {
+	case "runtime-setup", "runtime-check", "allow-unsandboxed":
+		return errLocalRuntime
+	case "revoke":
 		return errors.New("use gdac network revoke --dir ROOT NODE on the signing host outside the TUI")
 	}
 	return nil

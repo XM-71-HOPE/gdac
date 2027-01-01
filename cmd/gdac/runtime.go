@@ -19,11 +19,13 @@ import (
 	"golang.org/x/sys/unix"
 )
 
+var errLocalRuntime = errors.New("run locally outside the TUI, with --dir NODE_DIR after the operation")
+
 func (o commonOptions) localRuntime(ctx context.Context, args []string, out io.Writer) error {
 	op := args[0]
 	edit := op == "allow-unsandboxed"
 	if o.fromTUI || o.explicitDir || o.via != "" {
-		return errors.New("run locally outside the TUI, with --dir NODE_DIR after the operation")
+		return errLocalRuntime
 	}
 	if len(args) < 2 {
 		return fmt.Errorf("missing argument for gdac %s", publicName(op))

@@ -493,8 +493,14 @@ func (b *commandBar) complete() {
 		}
 		parts = parts[n:]
 	}
-	if len(parts) > 0 && parts[0] == "help" {
+	help := len(parts) > 0 && parts[0] == "help"
+	if help {
 		parts = parts[1:]
+	}
+	// Keep local runtime operations discoverable through help only.
+	b.hint = ""
+	if !help && len(parts) > 0 && parts[0] == "runtime" {
+		return
 	}
 	var names []string
 	switch {
@@ -521,11 +527,14 @@ func (b *commandBar) complete() {
 	}
 	var matches []string
 	for _, name := range names {
+		if !help && (len(parts) == 0 && name == "runtime" ||
+			len(parts) == 1 && parts[0] == "node" && name == "allow-unsandboxed") {
+			continue
+		}
 		if strings.HasPrefix(name, prefix) {
 			matches = append(matches, name)
 		}
 	}
-	b.hint = ""
 	if len(matches) == 1 {
 		b.setText(line[:cut] + matches[0] + " ")
 	} else {

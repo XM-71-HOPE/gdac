@@ -42,7 +42,8 @@ The package must allow them too.
 In Beta 1, open node details and look under **Runtimes** for the last
 check of Native, venv and Docker. If someone just installed uv, run
 `gdac runtime check venv` in a shell on that node. The dashboard
-will pick up the next node report.
+will pick up the next node report. You can look up the command
+with `:help runtime check` without leaving the dashboard.
 
 Use Shift+Tab for the previous tab and Tab for the next. Alpha 3
 also accepts uppercase `H` and `L`, respectively. From Jobs, press
