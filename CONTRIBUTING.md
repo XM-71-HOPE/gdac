@@ -64,8 +64,10 @@ Find seven files and `SHA256SUMS` in `bin/releases/<tag>/`. Each of the
 two Linux architectures gets a DEB, an RPM and a portable archive. The
 source archive covers both. A second run refuses to replace the output.
 The package build extracts each payload and checks both executables
-against the portable build. The packages are unsigned and have no service
-or deployment setup hooks.
+against the portable build. Both package formats also include the
+[release notes](RELEASE_NOTES.md) in `/usr/share/doc/gdac/`. Update the
+notes for the candidate before tagging. The packages are unsigned and
+have no service or deployment setup hooks.
 
 Check `sha256sum -c SHA256SUMS` in the output directory, extract each
 binary archive separately and check its own manifest. Compare `REVISION`
@@ -78,6 +80,15 @@ Run the [documentation tests](website/README.md#test-the-exercises)
 against the extracted binaries on each available architecture. Record
 cross-builds separately from runtime tests. Distribute the source archive
 and checksums alongside the archives and packages.
+
+For the Unix CPU backend, rerun the [disposable VM tests](DEVELOPMENT.md#cpu-verification-and-replay)
+with the verified x86-64 archive. Set `GDAC_REPLAY_BIN` to the absolute path
+of its `bin/` directory so the guests use the packaged client and daemon.
+Run the script from the matching source tree.
+
+```sh
+GDAC_REPLAY_BIN=/path/to/extracted/bin bash integration/testdata/unix_lab/replay.sh
+```
 
 Upload the files to a draft first. Compare each remote filename and
 SHA256 digest with the local files before publishing. GitHub can rewrite

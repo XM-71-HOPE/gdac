@@ -13,13 +13,161 @@ the release criteria. This page records what has actually been tested.
 | Package transfer, cleanup and isolated environments | T07 staging, T22 and T30 automatic transfers, T61 repair and T68 retention checks tested. Two-daemon TLS transfer, job input read, deduplication and protected cleanup exercised with a small local package. |
 | Terminal client and operations guide | English CLI and TUI, interactive selection, submission and controls. A separate pseudo-terminal smoke test reached a live daemon, switched views and verified terminal restoration on exit. |
 
+## Beta 1 candidate checks
+
+The [Unix GPU review](docs/design/BETA_1_REVIEW.md#unix-gpu-接入评估)
+tracks what remains after the single-card trial. The backend reviewer
+ran seven focused tests at `e02f1bf` in each of three build configurations
+(ordinary, lab only and both lab tags). All 21 passed. These are local
+tests. Only the [separate rental trial](#autodl-retest-with-local-setup-and-one-gpu)
+used a physical GPU. Release builds exclude both lab tags.
+
+With the updated CLI help, template and Python handoff test, both
+`go test -count=1 -timeout=25m ./...` and its `-race` run passed 327
+top-level tests each, including 46 integration tests. Both skipped only
+`TestNVIDIAProbe`. The integration tests used temporary deployments,
+loopback networking and simulated GPU budgets. The Native and venv
+cases in T91d ran real Python processes under Bubblewrap. Go formatting
+checks and `go vet ./...` passed with Go 1.27.5 on Linux x86-64.
+
+The updated examples passed against each Alpha release on Linux x86-64.
+The offline suite passed 28, 28, 29 and 31 applicable checks, respectively.
+On loopback, 5, 5, 7 and 8 exercises passed. We also ran all 31 offline
+checks against the Alpha 4 ARM64 archive under QEMU user emulation.
+The site build checked 36 pages, internal links and the downloadable
+Skill, host policy, license and 16 tldr pages.
+
+The [release procedure](CONTRIBUTING.md#prepare-a-release) uses an
+isolated tag for rehearsal. The candidate's local `VERIFICATION.md`
+records the exact revision and package checks separately from the
+[earlier rehearsal](#beta-1-rehearsal). Set `GDAC_REPLAY_BIN` to test
+the extracted executables in the CPU guests. We verified that a missing
+executable stops the replay before the first guest boots.
+
+## Local runtime setup for Beta 1 (T91d–T91g)
+
+We exercised the [setup guide](website/src/content/docs/guides/runtime-setup.md)
+with the development CLI and daemon together in a temporary checkout.
+We used synthetic data and loopback networks. These checks didn't use a
+rental, physical GPUs, a production deployment or any real credentials.
+
+- **Default backend.** After joining a Worker with client access `none`,
+  we ran `gdac --json runtime setup native` twice, once with an explicit
+  node directory. Both reported `bubblewrap` with `unix_allowed` and
+  `changed` false. The daemon was still stopped. The command rejected
+  `--via` and left no Unix policy. After startup we checked that the
+  example didn't enter the queue until submission and that its exported
+  file identified the Worker. See [the two-node test](website/tests/network.mjs).
+- **Restricted backend.** We booted a disposable VM with no external
+  network, no Bubblewrap and Landlock ABI 11. One run unexpectedly had
+  a private mount, so we excluded it from the restricted results. We
+  pinned the VM launcher to its OS thread and checked in the child
+  that `CAP_SYS_ADMIN` was absent from both `CapEff` and `CapBnd`.
+  The local check rejected missing authorization. Opt-in failed on a
+  private parent directory and left the policy file absent. With search
+  permission on the fixture directories, setup selected `unix-landlock`
+  and `private-sockets`. The first opt-in reported a change. Repeating
+  it, checking with and without `--dir`, and trying to replace the pool
+  left the policy bytes intact. The last operation returned an error.
+- **Execution.** A simulated Compute node in that VM ran a real CPU
+  command as UID 45101. It couldn't read the synthetic SSH marker or
+  the VM's shared memory marker and didn't inherit `SSH_AUTH_SOCK`.
+  We waited for release and compared the exported ID and greeting.
+  Separate local Native and venv tests on Bubblewrap checked that
+  declared inputs were readable while a dummy home and agent socket
+  stayed outside the job.
+- **Independent VM replay.** We ran all three profiles of
+  [the replay script](integration/testdata/unix_lab/replay.sh) on the
+  combined sources. All three guests
+  passed. The restricted guest had neither capability bit set. The other
+  two had both set. The first two verified distinct UIDs, private socket
+  boundaries, an acknowledged interrupt and a fresh attempt. Both could
+  use loopback TCP. Only the private mount supported Python queues and
+  pools. The lifecycle guest retained the allocation after watcher loss.
+  The [replay instructions](docs/design/RUNTIME_IPC.md#复验与接入条件)
+  describe the fixture and its prerequisites.
+- **Python workloads.** With offline uv and race-instrumented daemons,
+  both T91d cases passed. In a separate network namespace we ran the
+  T91f PyTorch CPU comparison with Bubblewrap. Two jobs overlapped with
+  six processes. After a forced stop the other three processes continued.
+  We paused and resumed that job and compared all 32 samples and the
+  final parameter with the uninterrupted control. Finalization ran once.
+- **Documentation.** The offline suites passed 28, 28, 29 and 31
+  applicable tests on Alpha 1 through Alpha 4, respectively. The
+  development build passed 31 offline and nine loopback tests.
+  The PTY suite passed with a temporary deployment and offline uv.
+  We built 36 site pages, validated links and the sitemap, compared
+  downloads with the Skill, host policy, license and 16 tldr pages,
+  and checked the Skill's front matter.
+- **Integration.** The earlier combined snapshot passed full regular
+  and race suites with offline dependencies. We passed
+  `GOFLAGS=-buildvcs=false` to the nested builds because this snapshot
+  had no Git metadata. After the ID mapping changes, we repeated the
+  focused race tests, VM checks and documentation exercises. The
+  [backend results](#consolidated-replay-and-local-checks) cover the
+  final backend revision separately. After fast-forwarding the local
+  Beta branch to `e02f1bf`, we ran vet and rebuilt the untagged client
+  and daemon and the tagged integration test binary. All three matched
+  the independently tested guest executables byte for byte.
+
+## AutoDL retest with local setup and one GPU
+
+On January 1, 2027 we ran two separate loopback networks on one rented
+x86-64 container with an idle RTX 4080 SUPER. Both used a temporary voter,
+a Worker and synthetic inputs. Linux 7.0.0-48 reported Landlock ABI 8.
+The test process lacked `CAP_SYS_ADMIN` in both its effective and bounding
+sets. We verified the uploaded files against their SHA-256 manifests.
+
+**Regular development build, CPU only (T91g and lifecycle checks).**
+We used the untagged client and daemon from the local verification above.
+The first setup probe failed before submission because UID 45101 couldn't
+traverse the private directory holding the executables. We granted search
+permission on the two temporary binary directories only. Setup then
+selected `unix-landlock` and `private-sockets`. Repeating setup left the
+configuration unchanged.
+
+The [Native lab](integration/unix_lab_test.go) passed in 31.66 s with
+`GDAC_UNIX_NATIVE_EXTENDED=1` and `GDAC_UNIX_LAB_IPC=private-sockets`.
+The GPU budget was virtual. Job `248f3335337d78eeea7a85af87e79acb` ran
+once as UID 45101, finalized and released its allocation. The exported
+bytes and linked input digest matched. Additional jobs verified the
+following behavior.
+
+- Two distinct UIDs could read their respective declared inputs. Neither
+  could append to its group-writable file or read the other file. An
+  inaccessible directory and a GPU request both failed before dispatch.
+- A job survived a Worker restart, paused and resumed under the same UID
+  with fresh scratch. The failure hook ran under its job's UID. Forced
+  termination reaped a detached child before release.
+- After losing its watcher, a job remained unknown across Worker restart.
+  Its allocation stayed in place and the command ran only once.
+
+**Experimental build, physical GPU (part of T91b).** The three Go
+executables and C source matched an independent rebuild and source
+comparison from `e02f1bf` with both [lab tags](#physical-gpu-acceptance-candidate).
+We compiled the [CUDA fixture](integration/testdata/unix_cuda.c) against
+the guest's glibc 2.35 before submission. The physical lab uses its own
+test policy. The regular build's `--allow-unix` cannot enable this path.
+
+[TestUnixPhysicalWorkerLab](integration/unix_gpu_lab_test.go) passed in
+5.83 s. Job `f1361448a1df6402f996381c82c837fe` ran once as UID 45101.
+The assigned UUID, CUDA UUID and kernel mapping agreed on `/dev/nvidia1`.
+The export contained 42 and the finalization marker. The input digest
+was unchanged. The attempt released and its allocation cleared. GDAC's
+external VRAM samples were 480 MiB before and after. `nvidia-smi` reported
+1 MiB used both times and no remaining compute process. We removed both
+uploads and verified that no test process or deployment remained.
+
+The image lacked `/usr/bin/python3`, so the Python IPC and venv tests
+remain local results. This run didn't cover a second physical card,
+CUDA children, training, cross-host communication or a production network.
+
 ## Beta 1 rehearsal
 
-The [Beta 1 review](docs/design/BETA_1_REVIEW.md) separates the candidate
-from the independent isolation experiments. The integration branch combines
+This earlier rehearsal preceded the local runtime setup work. The
+integration branch combined
 first-start GPU placement (T90–T90b), container memory accounting (T06a,
-T06b) and expandable terminal details. No alternate execution path ships
-with this candidate.
+T06b) and expandable terminal details. It used the default execution path.
 
 - The integrated Go sources passed `go vet ./...`, the formatting check,
   and uncached regular and race runs with a 25-minute package timeout.
@@ -54,21 +202,24 @@ cross-compiled and inspected only. No package was installed.
 
 ## AutoDL isolation experiments
 
-These were stand-alone probes on rented Linux containers. They used synthetic
-files and temporary numeric identities. No GDAC daemon or network was involved.
-Native and venv still require Bubblewrap.
+The first probes on rented Linux containers used synthetic files and temporary
+numeric identities without a daemon or network. The subsequent
+[Native CPU job](#native-cpu-job-on-autodl) used an experimental build.
+The Alpha releases still require Bubblewrap for Native and venv.
 
 - A 5.15 kernel returned `ENOSYS` when queried for the Landlock ABI. A second
   host running 7.0 reported ABI 8 both with and without a GPU. Both hosts
   rejected the Bubblewrap namespace probe. On the second host, an unprivileged
   process allocated and freed 1 MiB on a physical GPU **without** a Landlock
-  policy. CUDA under the proposed policy remains untested.
+  policy. A [later trial](#single-gpu-trial-with-exec-on-autodl)
+  exercised CUDA under the experimental policy.
 - In CPU-only mode on the second host, two real shell jobs with distinct UIDs
   read one shared input. A simulated interrupt used a file in the first job's
   temporary directory. A fresh shell recovered its saved state and private
   environment marker with a new temporary directory. A subreaper waited for
   a detached child after the foreground shell exited and collected its exit
-  status of 23. Forced termination and crash recovery remain untested.
+  status of 23. The [later Worker tests](#autodl-retest-with-local-setup-and-one-gpu)
+  covered forced termination and watcher loss.
 - With Landlock signal scoping enabled, a signal permission check (`kill(pid, 0)`)
   failed across two independently created domains with the same UID. It passed
   in a shared domain. No signal was sent.
@@ -94,6 +245,350 @@ Native and venv still require Bubblewrap.
   The observer reaped it with status 23 only after closing a test pipe.
   Temporary files were removed. No production grant, real input, driver
   under confinement or recovery after loss of the observer was tested.
+
+## Local Landlock path and dispatch experiments
+
+On January 1, 2027, a non-root Linux process on the development machine
+tested four temporary directory layouts under Landlock ABI 11. Each ran
+five times with synthetic files. The parent changed the search permission
+on a disposable ancestor after the child entered the working directory.
+This simulated a permission boundary under one UID. No host account,
+external dataset or real node directory was changed.
+
+- Without search permission, relative reads and writes from the working
+  directory worked. Python 3.15.3 tried to open a relative script by its
+  absolute path and failed. After changing directories, the absolute GDAC
+  paths also failed in the test process and its child shell.
+- With a searchable ancestor, the same script and absolute paths worked.
+  A sibling readable by the unrestricted observer was denied to the job.
+  An accessible session outside the private tree could read a same-mount
+  hard link but could not follow a symlink through the private ancestor.
+  A separate cross-mount hard-link check returned `EXDEV`. A fully
+  accessible fixture worked with either kind of link. All four layouts
+  denied writes through the input hard link.
+- A separate, disposable build of `ddacc7d` used the policy from `969eb1b`
+  adapted to one fixed CPU script. A local voter enrolled a virtual Worker
+  over loopback. The Worker linked a synthetic package with an expected
+  digest. Three runs passed after fixing a newline in the test data.
+  Each checked that `check` left the queue empty, submitted one job, saw
+  one successful attempt and release, verified the original input digest
+  and checked the exported result. The script changed directories, ran a
+  child shell and checked that input writes and sibling reads failed.
+
+These were local runs with one Unix identity, real CLI and daemon processes,
+and virtual hardware. The Worker name `rented` was a test label. AutoDL,
+cross-host networking, separate job identities, GPU access, general command
+execution and forced termination were outside this test. The shipping
+Runtime still uses Bubblewrap. See the [layout review](docs/design/BETA_1_REVIEW.md#工作目录与输入路径).
+
+## Native Worker in a disposable VM
+
+The backend's `feature/native-unix-landlock` experiment used source tree
+`23d8679cb7dacc3972375d6ea2fff4ffd9cce13d` based on `ddacc7d`.
+In a local QEMU guest, `TestUnixWorkerLab` ran a voter and Worker over
+loopback with virtual hardware. A Native CPU job ran as UID/GID 45101.
+It read a linked input, failed to append to it, and could not read an
+undeclared sibling even though the read group had access. A child
+shell wrote the result after a directory change. The test checked
+`finalize`, the exported bytes and the original package digest.
+
+The first run exposed a timing assumption in the test. An attempt's
+release can precede removal of its allocation. The passing run waited
+for both. This covers a single attempt and one job identity.
+
+A separate build from the frozen tree produced three static Linux amd64
+programs (`gdac`, `gdacd` and the integration test binary) using the
+`gdac_landlock_lab` build tag. The archive and its contents passed checksum
+checks. Without explicit lab opt-in the test skipped as intended. The
+fixture needs a disposable environment, a controller able to switch
+identities, dedicated UID/GID pairs 45101–45116, read group 45120 and
+Landlock ABI 8 or newer. This build excludes GPU jobs and venv preparation
+on the Unix path.
+
+## Native CPU job on AutoDL
+
+On January 1, 2027 we ran the same frozen tree (`23d8679c`) in a rented
+x86-64 container without a GPU. Linux 7.0 reported Landlock ABI 8 and a
+2 GiB cgroup memory limit. We checked the test identities for conflicts
+and verified both the archive and its extracted files. A privileged test
+controller launched a temporary voter and Worker on loopback. Only the
+hardware budget was simulated.
+
+`TestUnixWorkerLab` passed in 5.18 seconds. The test linked synthetic
+input on the Worker with an expected digest. Preflight reported the
+catalog match, left file and environment access unverified and queued
+nothing. Job `c2b4d97deacea5e84d1a5f67fc0f1761` ran once as UID/GID
+45101. The job read the declared file and failed to append to it. A
+known sibling path passed `test -f`, but neither the job nor its child
+could read that file. After a directory change the child copied the
+expected data from scratch to the output directory.
+
+The job succeeded, the attempt was released and the allocation cleared.
+`job export` returned exactly `linked\nw\nfinalized\n`. The linked
+package still matched its digest. We found no remaining test processes
+or fixture directories and removed the uploaded archive and binaries.
+No software was installed. This CPU run did not cover cross-host connectivity,
+CUDA, venv preparation on the rental or production enrollment.
+
+## Preparing the physical GPU check
+
+We built a separate test archive from source tree
+`9b9551c8e06df16b961bc21a5c30208165fba746` with both
+`gdac_landlock_lab` and `gdac_landlock_gpu`. The physical gate and
+NVIDIA mapping unit tests passed on synthetic inputs. The CUDA Driver
+API helper compiled locally. The archive includes its C source for
+compilation against the rental's libc. The physical integration test
+skipped without the two explicit lab settings. No GPU ran this build
+during these checks.
+
+The fixture requests one GPU. It checks direct device opens independently
+of `CUDA_VISIBLE_DEVICES`, compares the device UUID reported by CUDA with
+the assignment, and expects a kernel result of 42. It also checks the
+export, input digest, release and a fresh VRAM sample. A single exposed
+device leaves denial of access to other cards untested.
+
+## First physical GPU attempts on AutoDL
+
+We tested source tree `9b9551c8` (the code in `d04b4f6`) on January 1,
+2027, with an idle RTX 4080 SUPER, driver 620.85.02 and Landlock ABI 8.
+The container exposed one GPU. Its visible index was 0 and its character
+device was `/dev/nvidia2`. The UUID in the approved attempt matched the
+driver's mapping for minor 2. The voter and Worker ran on loopback.
+
+- The original test reached the driver after opening the device, then
+  failed at `cuInit(0)` with error 2. The attempt closed and released.
+  Samples before and after the test both showed 1 MiB in use.
+- A second job logged denied file opens in the synthetic CUDA program.
+  A temporary diagnostic build allowed read access to three additional
+  system files (`/proc/sys/vm/mmap_min_addr`, `/proc/devices` and
+  `/sys/devices/system/memory/block_size_bytes`). A third job still
+  failed at initialization. Reads of the process's own `maps`, `status`
+  and a thread's `comm` returned EACCES. These observations alone do
+  not establish which reads the driver requires.
+
+All three tests used a fresh private deployment, a linked synthetic
+package and a single submission each. None ran the CUDA kernel.
+
+## Single GPU trial with exec on AutoDL
+
+On January 1, 2027, experimental source tree `d285457c` ran
+`TestUnixPhysicalWorkerLab` twice on the same RTX 4080 SUPER. The launcher
+allowed the command to open its own memory map and kept the same PID
+through the shell and the program's `exec`. A separate process tracked
+exit. The three extra system files from the diagnostic build were no
+longer on the allowlist.
+
+| Synthetic job | CUDA fixture | Elapsed |
+| --- | --- | --- |
+| `05d86f1bbfa0d472ae2aa8879b776c45` | Updated test program | 5.21 s |
+| `99fb0c4b2add98a5ce65b47a18dcdb94` | Original program rebuilt without diagnostics | 5.09 s |
+
+Each job ran once as UID/GID 45101. CUDA reported the assigned UUID
+and the device matched minor 2. A PTX kernel added 20 and 22. We verified
+42 and the finalization marker in the export, checked the linked input
+digest and waited for both release and removal of the allocation.
+The before and after samples matched for each tool, 480 MiB of external
+usage in GDAC and 1 MiB of used memory in `nvidia-smi`. These counters
+measure different things. The test processes and temporary files were
+gone after cleanup.
+
+This covers one Native command on a single visible GPU with a voter
+and Worker on loopback (part of T91b). It does not cover a second GPU,
+CUDA in child processes, a venv on the rental or communication between
+hosts. The [subsequent hardware run](#autodl-retest-with-local-setup-and-one-gpu)
+included the launch framing change (T91a). No experimental build joined
+a production network.
+
+## Python process checks
+
+A disposable test based on `TestUnixCommandProcScope` in source tree
+`580fa65a` ran Python 3.15.3 with `-ISB` under Landlock ABI 11. It used
+a read-only script directory, writable scratch and output directories,
+and the launcher's per-process rule for `maps`. No GPU, driver, identity
+switch or daemon participated in this local test.
+
+- Across ten repetitions the interpreter and a thread could open the
+  interpreter's own `maps`. A subprocess, a `fork` child and a `spawn`
+  child could each open the script and write a result after a directory
+  change. Each was denied access to its own `maps`. Both multiprocessing
+  children sent a result over a pipe. Withheld authorization did not
+  start the script.
+- On this interpreter the default method was `forkserver`. The first
+  attempt hit the Unix socket path length limit. With a shorter path,
+  the listener failed at `bind` with EACCES. Five repeats confirmed
+  the default launch failure. Direct socket creation and construction
+  of a `spawn` context's `Queue` were also denied. Without the experimental
+  policy, all three start methods exchanged a value over a queue.
+
+Passing a pipe test alone leaves the application's pool, queue and GPU
+initialization unverified. See the [acceptance plan](docs/design/BETA_1_REVIEW.md#分阶段验收).
+
+The backend reproduced both restrictions in real Native and venv
+sessions in a disposable VM. The Worker used virtual hardware. Python
+built a socket name longer than the limit under a 103–104 byte scratch
+path. Binding a short name there still returned EACCES. In separate
+checks, `spawn` with `Pool` or `SimpleQueue` failed at lock creation.
+The Worker fixture in `1773a57` checks the start methods and socket
+denials. The lock checks used a separate temporary fixture. Both
+commits in this series remain on `feature/native-unix-landlock`.
+
+## Beta 1 regression coverage (T91–T91c)
+
+The Unix launch fix in `aa4782c` separates each command from its
+authorization byte. With the old encoding, a command of exactly 512
+bytes left a newline in front of that byte. The backend tested short
+reads, coalesced writes, invalid lengths and truncated commands. In a
+VM, three jobs with simulated GPU devices returned 0, 127 and 37.
+Text resembling a start or exit receipt did not change the recorded
+outcome. A detached child finished before release. The backend reported
+320 passing tests in each of the regular and race suites, including 45
+integration tests. The physical NVIDIA probe was skipped.
+
+For a cross-check, a temporary tree combined the code in `aa4782c`
+with the new CLI help and job template. `go vet ./...` passed. Regular
+and race tests passed for `./cmd/...` and `./internal/...`. The Unix
+runtime tests passed 20 repetitions with both lab tags enabled. Eight
+integration cases passed with local daemons and virtual devices. They
+covered pause and finalize, leader loss, preemption, independent dispatch
+during handoff, first-start GPU binding, restart and resume, an offline
+hook and Worker publication. This run used the ordinary Bubblewrap
+path for the integration cases.
+
+The documentation harness now checks the last attempt for release and
+uncertainty and the job for a remaining allocation before export. Two
+offline tests exercise intermediate reports. A loopback job propagates
+exit 23 from a child, runs `on_failure` once and exports the diagnostic
+without running `finalize`. The Worker guide also runs a one-process
+Python pool on Alpha 4 and later and checks the exported process IDs.
+
+| Local build | Offline checks passed / applicable | Loopback exercises passed / applicable |
+| --- | --- | --- |
+| Alpha 1 | 28/28 | 5/5 |
+| Alpha 2 | 28/28 | 5/5 |
+| Alpha 3 | 29/29 | 7/7 |
+| Alpha 4 | 31/31 | 8/8 |
+| Development based on `ddacc7d` | 31/31 | 9/9 |
+| Temporary combination with `aa4782c` | 31/31 | 9/9 |
+
+The website built 35 pages. Internal links, the sitemap, the
+downloadable Skill and all 16 tldr pages passed their checks. The
+Skill also passed structural validation. These runs used disposable
+local directories. They did not access a rental or a live network.
+
+## Python IPC and pause (T91d)
+
+On January 1, 2027, [the Python handoff test](integration/python_handoff_test.go)
+ran on the regular Bubblewrap path with local daemons, synthetic linked
+code and a virtual node. Native and venv each ran a CPU job. The first
+attempt checked a `forkserver` queue and pool. The interrupt command
+connected to the main command's Unix socket under `GDAC_TMP` and received
+an acknowledgement after the checkpoint was written. The second attempt
+found neither the old socket nor the scratch marker, read 17 from the
+checkpoint and tested a `spawn` queue and pool. The export contained 18
+and one finalization marker.
+
+Both environments passed one regular run and two race runs with
+`GDAC_RACE_DAEMONS=1`. The initial test draft used a string in place of
+a package requirement table. Submission failed before execution. The
+corrected fixture uses a name and version and creates a fresh deployment
+per runtime. `go vet ./...` passed. The updated website built all 35 pages.
+The link, download, Skill and 31 offline checks passed after copying
+`examples/` into the temporary build used by the planner tests.
+
+### Restricted worker controls (T91e)
+
+The [IPC review](docs/design/RUNTIME_IPC.md) separates these experiments
+from the regular runtime tests. A disposable local harness applied
+Landlock inside fresh Bubblewrap mounts with no host shared memory or
+network. Five runs of 25 configurations produced the same results on
+Linux 7.3.9, ABI 11 and CPython 3.15.3. Enabling socket creation in the
+short scratch directory let a `forkserver` child reply over a pipe.
+The pool also needed named semaphores. With a private tmpfs, file
+creation, removal, read and write sufficed for the tested locks and
+queues. The separate SharedMemory check required truncation too.
+
+The backend recorded the guest experiments in `dbea556`. We verified
+the associated replay archive and ran its combined script from a fresh
+archive of `1773a57`. QEMU used no network adapter, physical GPU or host
+shares. All three Python cases and all three cross-job cases passed,
+including the expected denials. The original guest shared memory marker
+remained in place in every case. The second job could not connect to
+the first. An interrupt in a separate filesystem domain needed socket
+lookup permission under that attempt's scratch directory.
+
+The guest used one ABI 11 kernel for the ABI 8 and 9 rights-mask
+comparison. Only the ABI 8 mask allowed connections to a public test
+socket. Neither this comparison nor the private mount test ran on the
+rental. The production runtime, access policy and deployment are unchanged.
+
+### PyTorch worker controls (T91f)
+
+On January 1, 2027, we ran three complementary experiments. The
+[acceptance notes](docs/design/RUNTIME_IPC.md) explain which capabilities
+still need to work together on a restricted Worker.
+
+- We checked the two-root archive from the backend research commit
+  `46ea1cd` and rebuilt it in a disposable QEMU guest with no network or
+  host shares. Two independent UIDs concurrently ran CPython 3.15.3
+  processes, queues and pools with both forkserver and spawn. Each had
+  an ordinary directory at `/dev/shm`. There were no mount or namespace
+  setup calls. The trusted launcher needed SYS_CHROOT, SETUID and SETGID.
+  Removing SYS_CHROOT gave EPERM. The public socket was reachable before
+  changing root and absent afterwards. Landlock denied an in-root test
+  file. The guest used an ABI 8 rights mask on an ABI 11 kernel. It did
+  not run GDAC, PyTorch or GPU code.
+- A separate local Bubblewrap fixture supplied the filesystem view.
+  Under Landlock, CPython 3.13.17 and PyTorch 2.11.0+cu130 ran on CPU
+  without procfs. Two DataLoader workers returned all 16 synthetic
+  samples in order, with a sum of squares of 1240. All 18 combinations
+  and repetitions passed (Btrfs and tmpfs, three start methods, three
+  runs each). Denying shared storage prevented SemLock creation. Allowing
+  ordinary file operations without truncation failed on tensor storage
+  resizing. We removed ten empty files left in three private test
+  directories by that negative control. Without device files, the import
+  failed on `/dev/urandom`. With only this device readable, all three
+  start methods and a checkpoint comparison passed. PyTorch logged a CPU
+  information error without `/proc/cpuinfo`. No host shared memory was
+  exposed to any workload.
+- A fresh build of the working tree on `ddacc7d` ran real GDAC commands
+  and daemons in private loopback deployments with virtual hardware.
+  Native used its regular Bubblewrap path. The outer fixture provided
+  cached dependencies read-only under `/usr/local`. We linked the
+  [synthetic training script](integration/testdata/torch_handoff/train.py)
+  and checked that preflight left the job count unchanged. Five pairs of
+  uninterrupted and paused runs produced identical exported sample
+  counts and parameter values (`32 0x1.59195e0000000p+0`). A pause saved
+  the first 16 indices. Resume loaded them in fresh scratch space. Each
+  successful job released its allocation and finalized exactly once.
+
+Two separate forced stops and two more during overlap passed. In both
+overlap trials we enabled sharing and two CPU-only slots, observed six
+live training processes, then stopped one job at the checkpoint request
+socket. Its three processes exited, its scratch disappeared, its
+allocation cleared and the cancelled job exported an empty directory.
+The three surviving PIDs stayed unchanged until the pause request.
+The survivor resumed on its second attempt and matched the reference.
+These checks use the default Python start method of this interpreter.
+They do not validate crash recovery or forced stops under the experimental
+two-root policy. No rental, production deployment or physical GPU was used.
+
+## Working directory examples across builds
+
+The job file reference now shows how to read a dataset after `cd` and
+write to `"$GDAC_OUTPUTS"`. The loopback exercise ran both the relative
+path and the absolute variable examples. Both exports contained the
+original validation split even after the import source changed. The
+script exercise still checks the exact `/job` path on tagged Alpha 4.
+
+- A clean build of `v0.1.0-alpha.4` passed all 29 offline checks and
+  seven applicable loopback exercises. The Beta 1 binding exercise skipped.
+- The development tree based on `ddacc7d` passed `go test ./cmd/gdac`,
+  all 29 offline checks and all eight loopback exercises. The static build
+  checked 35 pages, internal links, downloads and the quick reference.
+- Both builds used Bubblewrap, temporary deployments, real shell commands
+  and virtual GPUs. These results cover documentation compatibility.
+  [Rented-host acceptance](docs/design/BETA_1_REVIEW.md#分阶段验收)
+  uses a separate experimental build.
 
 ## Container RAM after Alpha 4 (T06, T06a, T06b, T38)
 
@@ -2355,11 +2850,10 @@ Only the double-tagged loopback experiment described under
 can use the Unix NVIDIA path. Rebuild all three binaries with both tags,
 compile the C fixture for the guest libc, and keep the physical experiment
 in a separate directory. The lab uses its own `runtime-unix.json`.
-`--allow-unix` never grants Unix GPU access. Both builds and the local C
-fixture compiled. No GPU was accessed. No remote, CUDA, multi-GPU,
-provider ABI 8, Docker, training or live cluster result is claimed for
-this revision. The virtual GPU rejection test cannot stand in for a
-physical acceptance run.
+`--allow-unix` never grants Unix GPU access. The local checks compiled
+both builds and the C fixture without accessing a GPU. The later
+[AutoDL retest](#autodl-retest-with-local-setup-and-one-gpu) records
+the physical result separately from the virtual GPU rejection test.
 
 ### Consolidated replay and local checks
 

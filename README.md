@@ -13,7 +13,10 @@ training and resume it afterward using the commands you provide.
 
 ## Installation
 
-**Beta 1 is in development.** The installation examples use Alpha 4.
+The download examples use Alpha 4. See the [Beta 1 release notes](RELEASE_NOTES.md)
+for the changes under test, including the CPU-only option for workers
+without Bubblewrap.
+
 On the [releases page](https://github.com/XM-71-HOPE/gdac/releases),
 look for [DEB or RPM packages](website/src/content/docs/installation.md#install-a-deb-or-rpm)
 or [portable archives](website/src/content/docs/installation.md#install-from-an-archive)
@@ -44,6 +47,8 @@ before `make build`. Use the same version on every machine.
 
 This setup uses an NVIDIA GPU visible to `nvidia-smi` and
 [Bubblewrap with unprivileged user namespaces](website/src/content/docs/installation.md#prepare-to-run-jobs).
+If you're renting a container, [check the runtime](website/src/content/docs/guides/runtime-setup.md)
+before moving your data.
 On a single workstation, `gdac init` creates a local queue and generates
 the configuration and credentials in `~/.gdac`.
 

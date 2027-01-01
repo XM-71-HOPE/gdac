@@ -33,7 +33,7 @@ for arch in amd64 arm64; do
     name="gdac-$version-linux-$arch"
     root="$tmp/$name"
     mkdir -p "$root/bin"
-    git archive "$revision" LICENSE README.md SECURITY.md OPERATIONS.md CONTRIBUTING.md DEVELOPMENT.md \
+    git archive "$revision" LICENSE README.md RELEASE_NOTES.md SECURITY.md OPERATIONS.md CONTRIBUTING.md DEVELOPMENT.md \
         examples skills tldr docs/design website/README.md website/src/content/docs | tar -xf - -C "$root"
     echo "$version" > "$root/VERSION"
     echo "$revision" > "$root/REVISION"
@@ -45,7 +45,8 @@ for arch in amd64 arm64; do
             $2 == "vcs.revision=" rev {correct=1}
             $2 == "vcs.modified=false" {clean=1}
             $2 == "GOARCH=" arch {target=1}
-            END {exit !(tagged && correct && clean && target)}
+            $2 ~ /^-tags=/ && /gdac_landlock_(lab|gpu)/ {lab=1}
+            END {exit !(tagged && correct && clean && target && !lab)}
         ' "$tmp/buildinfo" || fail "unexpected build metadata for $name/$cmd"
     done
     {

@@ -25,7 +25,7 @@ doc="$stage/usr/share/doc/gdac"
 
 install -Dm755 -t "$stage/usr/bin" "$root/bin/gdac" "$root/bin/gdacd"
 mkdir -p "$doc"
-for path in VERSION REVISION README.md OPERATIONS.md SECURITY.md CONTRIBUTING.md \
+for path in VERSION REVISION README.md RELEASE_NOTES.md OPERATIONS.md SECURITY.md CONTRIBUTING.md \
     DEVELOPMENT.md examples tldr skills docs website; do
     cp -R "$root/$path" "$doc/"
 done
@@ -70,6 +70,7 @@ dpkg-deb -x "$deb" "$work/deb"
 mkdir "$work/rpm"
 (cd "$work/rpm" && rpm2cpio "$rpm" | cpio --quiet -id --no-absolute-filenames)
 for format in deb rpm; do
+    cmp "$root/RELEASE_NOTES.md" "$work/$format/usr/share/doc/gdac/RELEASE_NOTES.md"
     for cmd in gdac gdacd; do
         installed="$work/$format/usr/bin/$cmd"
         test -x "$installed"
