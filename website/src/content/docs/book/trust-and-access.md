@@ -77,7 +77,9 @@ doesn't limit the client's permissions to that job.
 Now consider the administrator of the rental. They can [check the local
 runtime](/gdac/guides/runtime-setup/) on a Beta 1 worker even when its
 client has no access to the queue. Your Admin client on the workstation
-can invite that worker, but it can't choose Unix accounts on the rental.
+can invite that worker, but it can't choose Unix accounts on the rental
+or authorize a GPU for those accounts. Both decisions belong to the
+administrator of the machine.
 
 ## Who asked for the copy?
 

@@ -31,12 +31,18 @@ After enrolling the worker, run `gdac runtime setup native` on that
 machine before starting its daemon. It checks the local execution
 environment without queuing a job or changing the configuration.
 
-**GPU jobs using Native or venv still need Bubblewrap.** On trusted
-Linux hosts where Bubblewrap can't run, an administrator can opt in to
-an experimental CPU-only backend using dedicated Unix identities and
-Landlock. Check the [setup guide](website/src/content/docs/guides/runtime-setup.md)
-before reserving IDs. If the report says `private-sockets`, Python pools
-and queues that need POSIX semaphores won't work.
+Native and venv prefer Bubblewrap. Where it can't run, the local
+administrator can enable dedicated Unix identities and Landlock for
+CPU jobs. If the report says `private-sockets`, Python pools and queues
+that need POSIX semaphores won't work.
+
+**Experimental single-GPU option.** On a physical Worker with one
+dedicated NVIDIA GPU, the administrator can separately authorize its
+UUID. Use Native, exclusive access and `exec` for one CUDA process.
+GPU jobs using venv still need Bubblewrap. Follow the
+[setup guide](website/src/content/docs/guides/runtime-setup.md)
+and test a small calculation first. Setup checks device access without
+running your training environment.
 
 When running in a container, GDAC now accounts for visible cgroup memory
 limits and usage. A job that used to fit on paper may now wait for RAM.

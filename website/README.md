@@ -92,10 +92,13 @@ The npm scripts build the local binaries. Neither suite needs a physical
 GPU or access to a personal network.
 
 On builds with `gdac runtime setup native`, the worker exercise checks
-the default backend twice before starting the worker. It uses the local
-node directory and never enables Unix identities. The [restricted
-node exercise](src/content/docs/guides/runtime-setup.md) needs a separate
-test machine with reserved IDs. Keep it out of the default test run.
+the default backend before starting the worker. It verifies that a
+virtual Worker refuses a physical GPU grant and leaves both policy
+files absent. The offline suite parses the CUDA job file without
+executing it. Use the [restricted node guide](src/content/docs/guides/runtime-setup.md)
+and the [training fixture](../integration/testdata/torch_gpu/README.md)
+on a dedicated test machine with reserved IDs for physical acceptance.
+Keep that test out of the default run.
 
 The Alpha 4 script prints `/job`. Keep that check for the tagged release.
 For portable examples, use `inputs/`, `outputs/` and `tmp/` in the initial

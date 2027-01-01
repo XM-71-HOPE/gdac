@@ -14,9 +14,11 @@ The examples below use **Beta 1**. Check
 `gdac help runtime setup` on the execution node. Alpha releases
 require Bubblewrap for Native and venv. They don't have this command.
 
-If you're renting a GPU, check the result carefully. **The experimental
-Unix backend in the ordinary build accepts CPU jobs only.** If you need
-Native or venv on a GPU, choose a host where Bubblewrap works.
+If you need a GPU, start with a host where Bubblewrap works. On a
+rented container that can't run Bubblewrap, the Beta 1 development
+build has a narrower option for [one dedicated NVIDIA GPU](#one-dedicated-nvidia-gpu).
+Check that `gdac help runtime setup` lists `--allow-unix-gpu`. Earlier
+builds with only `--allow-unix` support CPU jobs on that backend.
 
 ## Check the machine that will run the command
 
@@ -119,6 +121,95 @@ An input may still be on a writable filesystem. The job's permissions
 prevent it from writing to the input. Applications that insist on a
 read-only mount flag may reject it.
 
+## One dedicated NVIDIA GPU
+
+This experimental path is for a **physical Worker** with exactly one
+visible, full NVIDIA GPU. Use Native and one CUDA process. GPU jobs
+using venv, shared cards, MIG and multiple GPUs fall outside this path.
+See [the tests on rented containers](/gdac/transparency/#testing-on-rented-containers)
+for what has run on actual hardware.
+
+Enable the Unix backend first. Confirm that the report selects
+`unix-landlock` and that the card is idle. On the worker itself, run
+
+```sh
+nvidia-smi --query-gpu=uuid,name,memory.used --format=csv
+nvidia-smi --query-compute-apps=gpu_uuid,pid --format=csv
+```
+
+The first command should show one card with at most 64 MiB in use.
+The second should show no compute processes. Keep other workloads off
+this GPU. The local root administrator can now authorize the card.
+Replace `GPU-UUID` with the full value from the first command, including
+the `GPU-` prefix.
+
+```sh
+gdac runtime setup native --allow-unix-gpu GPU-UUID
+gdac --json runtime setup native
+```
+
+Check `unix_gpu` against the card and read `unix_gpu_idle_mib`. GDAC
+records that idle reading on the worker. It checks the device mapping,
+compute processes and memory again before starting training and before
+handing the card back. A missing reading or memory still above that
+baseline can delay the next job. If the provider replaces the card,
+GDAC won't transfer permission to the new UUID. Restart a running
+daemon after changing the configuration.
+
+Setup doesn't run CUDA. Try a small job before sending a dataset.
+Here's a job file for a worker called `lab` with a working system
+`python3` and a CUDA build of PyTorch.
+
+```toml
+name = "check-cuda"
+
+[requires]
+ram = "2 GiB"
+
+[requires.node]
+id = "lab"
+
+[requires.gpu]
+count = 1
+vram = "2 GiB"
+exclusive = "gpu"
+
+[commands]
+start = """
+exec python3 -c 'import torch
+x = torch.tensor(7, device="cuda")
+print((x * 6).item())'
+"""
+```
+
+Save this as `check-cuda.toml`. Use `gdac check check-cuda.toml`, then
+`gdac submit check-cuda.toml`. The actual job should print `42` in
+`gdac logs JOB_ID`. A successful check alone can't tell you whether
+PyTorch can initialize the driver.
+
+Use `exec` in both `start` and `resume`. The shell then becomes the
+Python process and keeps the PID that can read its own memory map.
+Launching Python as a child gives it a different PID. Start with
+`num_workers=0` for a PyTorch data loader.
+
+If Python lives in the administrator's home directory, leave that
+directory private. You can declare a self-contained Python distribution
+as a [read-only input](/gdac/book/working-with-packages/) and use
+`exec inputs/python/bin/python3 inputs/code/train.py`. Include the
+libraries it needs. A venv with links back to the original interpreter
+won't work as a portable tree.
+
+Some PyTorch versions look up a username when creating the compiler
+cache, even when you only construct an SGD optimizer. A numeric job
+identity may have no username. If you see `No username set in the environment`,
+put this line before `exec` in each training command.
+
+```sh
+export TORCHINDUCTOR_CACHE_DIR="$GDAC_TMP/torchinductor"
+```
+
+## Python and input files
+
 ### Will a Python lockfile be enough?
 
 The Unix backend builds a venv with `uv` in offline mode and a private
@@ -171,7 +262,7 @@ access. See [Add a worker](/gdac/guides/add-a-worker/).
 - For a data loader, try the application's Python version and worker
   count. Check that a batch reaches the parent. Starting a child process
   alone won't exercise every queue or shared memory operation.
-- For GPU work on Bubblewrap, run a small calculation and verify the device and
+- For GPU work, run a small calculation and verify the device and
   result. A CPU check can't tell you whether a driver will initialize.
 - For a service, keep the server in the foreground and test its
   listener on the execution node. A running job may still be loading

@@ -133,6 +133,10 @@ queue and preemption rules apply. See the [preprocessing example](/gdac/book/fro
 | `same_as` (Beta 1) | Unset | Follow the first confirmed placement of another GPU job, or keep this job's first placement with `"self"`. |
 | `exclusive` | `"none"` | `"gpu"` reserves the selected cards exclusively. `"node"` reserves the node exclusively. |
 
+For the experimental [Unix GPU backend](/gdac/guides/runtime-setup/#one-dedicated-nvidia-gpu),
+request one card with `exclusive = "gpu"` or `exclusive = "node"`.
+Use Native and start the CUDA process with `exec`.
+
 Names and labels match exactly. Vendor and model comparisons ignore
 case, trim whitespace and collapse repeated whitespace. A request
 for `"all"` applies the filters to the entire set. One mismatch

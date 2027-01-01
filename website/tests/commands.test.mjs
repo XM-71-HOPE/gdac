@@ -70,7 +70,7 @@ test('command tables match the CLI help index and its groups', () => {
   if (setup) {
     const usage = execFileSync(cli, ['help', 'runtime', 'setup'], { encoding: 'utf8' });
     const guide = readFileSync(new URL('../src/content/docs/guides/runtime-setup.md', import.meta.url), 'utf8');
-    for (const flag of ['--dir', '--allow-unix', '--uid-range', '--read-gid']) {
+    for (const flag of ['--dir', '--allow-unix', '--uid-range', '--read-gid', '--allow-unix-gpu']) {
       for (const source of [usage, betaDocs, guide]) assert.ok(source.includes(flag), flag);
     }
     assert.ok(guide.includes('gdac --json runtime setup native'));
@@ -153,6 +153,11 @@ test('retired global --node becomes --via and the package filter stays --node', 
 test('the skill can distinguish the available job, input and storage operations', () => {
   const help = (...path) => execFileSync(cli, ['help', ...path], { encoding: 'utf8' });
   const skill = readFileSync(new URL('../../skills/gdac/SKILL.md', import.meta.url), 'utf8');
+  if (/^  runtime\s/m.test(help())) {
+    for (const token of ['--allow-unix-gpu', 'unix_gpu', 'num_workers=0']) {
+      assert.ok(skill.includes(token), token);
+    }
+  }
   const hasWorkloads = help('job').includes('retry-publish');
   for (const [path, token] of [
     ['node', 'max-cpu-only-jobs'], ['node', 'roots'], ['node', 'storage-limit'],

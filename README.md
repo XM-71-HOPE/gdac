@@ -14,8 +14,8 @@ training and resume it afterward using the commands you provide.
 ## Installation
 
 The download examples use Alpha 4. See the [Beta 1 release notes](RELEASE_NOTES.md)
-for the changes under test, including the CPU-only option for workers
-without Bubblewrap.
+for the changes under test, including an experimental option for
+workers with one dedicated NVIDIA GPU and no Bubblewrap.
 
 On the [releases page](https://github.com/XM-71-HOPE/gdac/releases),
 look for [DEB or RPM packages](website/src/content/docs/installation.md#install-a-deb-or-rpm)

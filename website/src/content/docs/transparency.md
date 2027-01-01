@@ -116,8 +116,13 @@ and resumed it under the same UID.
 That build rejected a GPU request before dispatch. We ran the CUDA
 calculation again in a separate test network with an experimental
 build that enables GPU access. It returned 42 on the assigned card.
-Enabling Unix identities with `--allow-unix` alone doesn't give jobs
-GPU access.
+
+The development build now has a separate [local GPU
+permission](/gdac/guides/runtime-setup/#one-dedicated-nvidia-gpu).
+We tested its handoff rules in a VM with simulated driver readings.
+The worker kept the allocation when a compute process remained,
+memory use exceeded the idle reading or the driver query failed.
+We still need to run this build on a physical GPU in the rental.
 
 In two VM tests with different mount permissions, two jobs with
 different UIDs couldn't read each other's outputs or connect to each

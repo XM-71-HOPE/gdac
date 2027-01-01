@@ -54,11 +54,16 @@ An `entry` or `worker` can store packages, and a `worker` can run assigned
 jobs. Trust each host with the data it receives. Neither role grants
 control-store credentials or client permission to submit jobs.
 
-In Beta 1, the [optional CPU-only Unix backend](website/src/content/docs/guides/runtime-setup.md)
+In Beta 1, the [optional Unix backend](website/src/content/docs/guides/runtime-setup.md)
 uses dedicated job identities. Use it only on a trusted host. Jobs can
 reach local network services. Keep credentials out of inputs and
 directories shared with jobs. Please report unexpected access to private
 files, another job's private outputs or the daemon's credentials.
+
+CPU authorization alone must never grant Unix jobs GPU access. The
+experimental GPU option requires a separate local administrator grant
+for a dedicated physical Worker. Report access to an unapproved device
+or a grant that silently follows a replacement card.
 
 For example, when you [publish a dataset from a job](OPERATIONS.md#publish-a-directory),
 GDAC checks the Worker's manifest and records its digest. You still rely

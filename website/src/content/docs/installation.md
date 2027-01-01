@@ -254,9 +254,10 @@ The **Beta 1 development build** adds [a local runtime check](/gdac/guides/runti
 After creating or joining a network, run `gdac runtime setup native`
 on the execution node before starting its daemon. If Bubblewrap can't
 run there, the administrator can check whether the node can use the
-experimental Unix and Landlock backend for **CPU jobs only**.
-GPU jobs with Native or venv still require Bubblewrap. Alpha packages
-lack the setup command.
+experimental Unix and Landlock backend for CPU jobs. On a physical
+Worker, a separate local grant can enable [one dedicated NVIDIA GPU](/gdac/guides/runtime-setup/#one-dedicated-nvidia-gpu)
+for Native. GPU jobs using venv still require Bubblewrap.
+Alpha packages lack the setup command.
 
 ## Optional user installation
 

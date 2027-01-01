@@ -183,7 +183,9 @@ take work from a live queue.
   invitation after enrollment.
 - On **Beta 1**, [check the runtime](/gdac/guides/runtime-setup/)
   on the worker with `gdac runtime setup native`. Use the same node
-  directory and account the daemon will use.
+  directory and account the daemon will use. If you need GPU work
+  without Bubblewrap, check the [dedicated GPU requirements](/gdac/guides/runtime-setup/#one-dedicated-nvidia-gpu)
+  before copying any data.
 - Run `gdac start` on the worker when you're ready for it to take jobs.
 
 The default API and transfer port is TCP 9870. Restrict control

@@ -113,15 +113,22 @@ start = "python inputs/code/train.py --data inputs/books --out outputs/"
   backend or diagnostic. A local check doesn't grant access to the queue.
 - Only use `--allow-unix` with explicit host administrator authorization
   and reserved IDs supplied for this node. Each job retains its ID pair.
-  The Unix path is CPU-only. For GPU work in Native or venv, use a node
-  with working Bubblewrap. Never substitute a GPU test build or change a
-  GPU job to CPU without permission. If `unix_ipc` is `private-sockets`, report
+  This grants CPU access only. If `unix_ipc` is `private-sockets`, report
   the lack of POSIX semaphores before trying Python pools or queues.
   Coordinate a daemon restart after opt-in. Never guess IDs, relax home
   permissions, expose credentials or run an unconfined command to get
   around a failed check. Check that the job identity can reach the GDAC
-  binaries and traverse the parent directories of any linked inputs.
-  It also needs read access to the input files.
+  binaries, traverse the parent directories of any linked inputs and
+  read the files.
+- On `unix-landlock`, check for `--allow-unix-gpu` in local help and an
+  existing `unix_gpu` in the setup report before scheduling GPU work.
+  Only a local root administrator with separate, explicit authorization
+  may grant the full UUID of one dedicated idle NVIDIA GPU on a physical
+  Worker. Use Native, one GPU, `exclusive = "gpu"` or `"node"`, and
+  `exec` for one CUDA process in both start and resume. For PyTorch,
+  start with `num_workers=0`. Verify a small calculation and resource
+  release. On failure, report the blocker. Never silently switch to CPU,
+  use a lab build or relax isolation. GPU venv jobs need Bubblewrap.
 - Verify the actual launcher, pool or queue and GPU initialization with
   a small scheduled job before staging a large dataset. A single child
   can work while a pool fails to create locks. A CPU pass proves nothing

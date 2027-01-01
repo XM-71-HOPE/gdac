@@ -8,6 +8,18 @@ const page = readFileSync(new URL('../src/content/docs/reference/job-file.md', i
 const examples = [...page.matchAll(/^```toml\n([\s\S]*?)^```$/gm)].map(m => m[1]);
 const [where, comparison, project] = examples;
 
+test('the dedicated GPU example requests one exclusive GPU and starts CUDA directly', t => {
+  const setup = readFileSync(new URL('../src/content/docs/guides/runtime-setup.md', import.meta.url), 'utf8');
+  const toml = setup.match(/^```toml\n(name = "check-cuda"\n[\s\S]*?)^```/m)?.[1];
+  assert.ok(toml, 'Missing CUDA check');
+  const result = copyTemplate(t, toml);
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(toml, /^count = 1$/m);
+  assert.match(toml, /^exclusive = "gpu"$/m);
+  assert.match(toml, /^exec python3 /m);
+  assert.match(toml, /device="cuda"/);
+});
+
 test('the job file reference shows complete, valid TOML examples', t => {
   assert.equal(examples.length, 3);
   for (const toml of [where, project]) {

@@ -30,9 +30,14 @@ test('check and run a job on a worker, then transfer a linked dataset once', asy
     assert.equal(first.runtime, 'native');
     assert.equal(first.backend, 'bubblewrap');
     assert.equal(first.unix_allowed, false);
+    assert.equal(first.unix_gpu, undefined);
     assert.equal(first.changed, false);
+    const rejected = run('lab', ['runtime', 'setup', 'native', '--allow-unix-gpu',
+      'GPU-00000000-0000-0000-0000-000000000001'], 1);
+    assert.match(rejected.stderr, /physical Worker/);
     assert.deepEqual(checkNative('--dir', nodeDir), first);
     assert.equal(existsSync(join(nodeDir, 'runtime-native.json')), false);
+    assert.equal(existsSync(join(nodeDir, 'runtime-native-gpu.json')), false);
   }
   await start('lab');
   const report = run('lab', ['--json', 'jobs'], 1);

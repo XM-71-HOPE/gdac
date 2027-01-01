@@ -1311,6 +1311,16 @@ node directory. Network Admin access alone doesn't grant permission
 to configure Unix identities on a host. See the [runtime setup guide](website/src/content/docs/guides/runtime-setup.md)
 for the optional Unix backend and tests to run before moving data.
 
+On a physical Worker with no usable Bubblewrap, `--allow-unix` enables
+CPU work. One dedicated, idle NVIDIA card can be authorized separately
+with `gdac runtime setup native --allow-unix-gpu GPU-UUID`. Check the
+full UUID on the Worker before opting in. This experimental path needs
+Native, an exclusive GPU or node request and one CUDA process. The
+administrator should keep other applications off that card. If a handoff
+stalls, check the UUID, compute processes and memory usage against
+`unix_gpu_idle_mib` in the local setup report. Keep an uncertain job's
+reservation until its state can be reconciled.
+
 Once you're ready for the worker to accept jobs, run `gdac start`.
 
 Use `gdac init --join --my-host rental.lab.example` to preconfigure an

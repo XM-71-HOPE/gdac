@@ -38,6 +38,15 @@ skipped finalization. The test checked release and removal of the
 allocation before accepting the result. This does not establish
 physical GPU access, CUDA loading, driver cleanup or cross-host routing.
 
+We checked the setup guide, command reference and Skill against the
+same Go sources. All 32 offline checks and nine loopback exercises
+passed. The virtual Worker refused a dedicated GPU grant and created
+neither policy file. The CUDA TOML example was parsed only. Two initial
+workload examples failed during daemon startup. Two full reruns using
+`GDAC_TEST_PORT=42670` passed. The first run did not preserve the daemon
+log, so its cause remains unconfirmed. The site built 36 pages. Internal
+links, sitemap, downloads and the Skill format passed validation.
+
 ## Beta 1 candidate checks
 
 The [Unix GPU review](docs/design/BETA_1_REVIEW.md#unix-gpu-接入评估)

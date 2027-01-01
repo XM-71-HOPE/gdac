@@ -427,9 +427,15 @@ setup through `--via`. Use `gdac --json runtime setup native` to see the
 selected `backend`, whether `unix_allowed` is set and whether the
 configuration `changed`.
 
-To allow the experimental CPU-only Unix backend, the local root administrator
+To allow CPU jobs on the experimental Unix backend, the local root administrator
 supplies `--allow-unix`, `--uid-range FIRST-LAST` and `--read-gid GID`
 together. Read [the setup guide](/gdac/guides/runtime-setup/) before
 choosing IDs. Restart a running daemon after first enabling this option.
 Check `unix_ipc` and `diagnostics` for limits on shared memory.
-Ordinary jobs need no new flags or TOML fields.
+
+After CPU setup, `gdac runtime setup native --allow-unix-gpu GPU-UUID`
+can authorize [one dedicated NVIDIA GPU](/gdac/guides/runtime-setup/#one-dedicated-nvidia-gpu)
+on a physical Worker. Use its full UUID. The local report includes
+`unix_gpu` and the initial idle reading `unix_gpu_idle_mib` when
+authorized. This option requires Native, exclusive access and a single
+CUDA process. Restart the daemon after changing setup.
