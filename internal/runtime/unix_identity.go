@@ -9,7 +9,6 @@ import (
 	"net"
 	"net/url"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -22,9 +21,8 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// The experimental build accepts an administrator-provisioned, exclusive
-// numeric pool on a disposable loopback Worker only. No account creation,
-// automatic ID reuse, or remote selection of local credentials.
+// The administrator reserves these local IDs exclusively for one node.
+// No account creation, automatic reuse or remote credential selection.
 type uidPool struct {
 	First uint32 `json:"first_uid"`
 	Last  uint32 `json:"last_uid"`
@@ -61,6 +59,19 @@ func (p uidPool) validate() error {
 
 func (b Backend) pool() (uidPool, error) {
 	var p uidPool
+	if b.native {
+		record, ok, err := b.nativePolicy()
+		if err != nil {
+			return p, err
+		}
+		if !ok {
+			return p, errors.New("missing native Unix authorization")
+		}
+		if err := record.Pool.checkAccounts("/etc"); err != nil {
+			return p, err
+		}
+		return record.Pool, nil
+	}
 	if !unixCandidate || !b.localLab || os.Geteuid() != 0 {
 		return p, errors.New("Unix isolation needs the dedicated local test Worker and a privileged controller")
 	}
@@ -76,6 +87,17 @@ func (b Backend) pool() (uidPool, error) {
 		return p, err
 	}
 	return p, p.validate()
+}
+
+// ConfigureNative is called only by the local daemon, once per startup.
+// A corrupt or inaccessible policy is never interpreted as permission.
+func (b *Backend) ConfigureNative() {
+	_, err := os.Lstat(b.policyPath())
+	b.native = !errors.Is(err, os.ErrNotExist)
+	if b.native {
+		b.localLab = false
+		b.localGPU = false
+	}
 }
 
 var leaseMu sync.Mutex
@@ -221,7 +243,7 @@ func grantDirectory(path string, gid uint32, mode uint32) error {
 }
 
 func (b Backend) chooseIsolation(ctx context.Context, i *Instance, dir string) error {
-	if !b.localLab {
+	if !b.localLab && !b.native {
 		return nil
 	}
 	var old Instance
@@ -244,25 +266,12 @@ func (b Backend) chooseIsolation(ctx context.Context, i *Instance, dir string) e
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
-	// Run only a trusted capability check, never a user hook or installer.
-	// A local spawn error (resource pressure, I/O failure, etc.) is not
-	// evidence of a missing isolation capability.
-	if _, err := exec.LookPath("bwrap"); err == nil {
-		bw := exec.CommandContext(ctx, "bwrap", append(baseArgs(), "/bin/true")...)
-		bw.Env = []string{"PATH=/usr/bin:/bin"}
-		err = bw.Run()
-		if err == nil {
-			return nil
-		}
-		var exit *exec.ExitError
-		if !errors.As(err, &exit) || exit.ExitCode() != 1 {
-			return fmt.Errorf("Bubblewrap preflight failed: %w", err)
-		}
-	} else if !errors.Is(err, exec.ErrNotFound) {
+	available, err := bubblewrapAvailable(ctx)
+	if err != nil {
 		return err
 	}
-	if err := ctx.Err(); err != nil {
-		return err
+	if available {
+		return nil
 	}
 	if i.NeedsGPU && (!b.localGPU || i.Env.Runtime != "native" && i.Env.Runtime != "") {
 		return errors.New("Unix isolation candidate has no GPU approval")
@@ -344,6 +353,23 @@ func (b Backend) mapSession(s Session) error {
 	return local.Write(filepath.Join(s.Work, ".control", "binding"), sha256.Sum256(buf))
 }
 
+// PrepareObject grants read access to new GDAC data before it enters
+// the object store. Never retag an existing replica at Job startup.
+func (b Backend) PrepareObject(stage string) error {
+	if !b.native {
+		return nil
+	}
+	store := filepath.Join(filepath.Dir(b.Root), "packages")
+	if !packages.DigestOK(filepath.Base(stage)) || filepath.Dir(stage) != filepath.Join(store, "staging") {
+		return errors.New("unexpected package staging path")
+	}
+	pool, err := b.pool()
+	if err != nil {
+		return err
+	}
+	return readGroupTree(stage, pool.Read, false)
+}
+
 // Only the content-addressed store is owned by GDAC. Do not chown links,
 // in-place publications, arbitrary node paths or host ancestors.
 func (b Backend) exposeObjects(i Instance) error {
@@ -360,6 +386,9 @@ func (b Backend) exposeObjects(i Instance) error {
 		if err := grantDirectory(parent, i.Unix.Read, 0710); err != nil {
 			return err
 		}
+	}
+	if b.native {
+		return nil
 	}
 	for _, digest := range i.Managed {
 		if err := readGroupTree(store.Path(digest), i.Unix.Read, false); err != nil {

@@ -2,6 +2,7 @@ package runtime
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -116,7 +117,11 @@ func (s Session) applyPolicy(check bool, uv string) error {
 	if err != nil {
 		return err
 	}
-	return confine(filePolicy(abi), func(fd int) error {
+	policy := filePolicy(abi)
+	if s.IPC != "" {
+		policy.Net = 0
+	}
+	return confine(policy, func(fd int) error {
 		for _, path := range []string{"/bin", "/usr/bin", "/lib", "/lib64", "/usr/lib", "/usr/lib64"} {
 			if err := allowPath(fd, path, llRO, true); err != nil && !errors.Is(err, os.ErrNotExist) {
 				return err
@@ -140,6 +145,21 @@ func (s Session) applyPolicy(check bool, uv string) error {
 		}
 		if check {
 			return nil
+		}
+		if s.IPC != "" {
+			if err := s.permitIPC(fd, abi); err != nil {
+				return err
+			}
+			for _, path := range []string{"/etc/hosts", "/etc/resolv.conf", "/etc/nsswitch.conf", "/etc/passwd", "/etc/group", "/proc/cpuinfo", "/proc/meminfo", "/proc/stat", "/proc/uptime"} {
+				if err := allowPath(fd, path, llRead, true); err != nil && !errors.Is(err, os.ErrNotExist) {
+					return err
+				}
+			}
+			for _, path := range []string{"/etc/ssl/certs", "/etc/pki/tls/certs"} {
+				if err := allowPath(fd, path, llList|llRead, true); err != nil && !errors.Is(err, os.ErrNotExist) {
+					return err
+				}
+			}
 		}
 		if len(s.GPUs) > 0 {
 			if !s.physicalCandidate() {
@@ -176,18 +196,21 @@ func (s Session) applyPolicy(check bool, uv string) error {
 }
 
 func restrictedCommand(s Session, mode string) (*exec.Cmd, error) {
-	if !unixCandidate || os.Geteuid() != 0 || s.Unix == nil || s.Unix.UID == 0 || len(s.GPUs) != 0 && (mode != "execute" || !s.physicalCandidate()) {
+	return restrictedCommandContext(context.Background(), s, mode)
+}
+func restrictedCommandContext(ctx context.Context, s Session, mode string) (*exec.Cmd, error) {
+	if os.Geteuid() != 0 || s.Unix == nil || s.Unix.UID == 0 || len(s.GPUs) != 0 && (mode != "execute" || !s.physicalCandidate()) {
 		return nil, errors.New("invalid Unix isolation request")
 	}
 	exe, err := os.Executable()
 	if err != nil {
 		return nil, err
 	}
-	cmd := exec.Command(exe, "__gdac-isolate", mode)
+	cmd := exec.CommandContext(ctx, exe, "__gdac-isolate", mode)
 	cmd.Dir = s.Work
 	cmd.Env = []string{"PATH=/usr/bin:/bin", "LANG=C.UTF-8"}
 	cmd.SysProcAttr = &syscall.SysProcAttr{Credential: &syscall.Credential{Uid: s.Unix.UID, Gid: s.Unix.UID, Groups: []uint32{s.Unix.Read}}}
-	if mode == "check" {
+	if mode == "check" || mode == "probe" {
 		payload, err := json.Marshal(Command{Session: s})
 		if err != nil {
 			return nil, err
@@ -244,6 +267,18 @@ func isolatedHelper(mode string) error {
 	s := c.Session
 	if err := checkCredentials(s.Unix); err != nil {
 		return err
+	}
+	if mode == "probe" {
+		if err := unix.Access(s.Work, unix.X_OK); err != nil {
+			return fmt.Errorf("cannot traverse node directory: %w", err)
+		}
+		if err := confine(llPolicy{Scope: llScope}, nil); err != nil {
+			return err
+		}
+		if err := s.applyPolicy(true, ""); err != nil {
+			return err
+		}
+		return unix.Exec("/bin/true", []string{"true"}, []string{"PATH=/usr/bin:/bin"})
 	}
 	if mode == "execute" && len(s.GPUs) > 0 {
 		return gpuReaper(c)
@@ -308,6 +343,9 @@ func isolatedHelper(mode string) error {
 		}
 		if val == "/job" || strings.HasPrefix(val, "/job/") {
 			val = s.Work + val[len("/job"):]
+		}
+		if k == "TMPDIR" && s.IPC != "" {
+			val = s.tmpAlias()
 		}
 		if err := os.Setenv(k, val); err != nil {
 			return err

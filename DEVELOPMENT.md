@@ -2219,3 +2219,166 @@ filesystem mutation, lifecycle recovery, quota enforcement, CUDA,
 framework workloads or actual restricted provider policy was tested.
 Do not use [chroot alone](https://man7.org/linux/man-pages/man2/chroot.2.html)
 as a security boundary.
+
+## Local Native setup and CPU-only Unix execution
+
+This supersedes the CPU build instructions in the earlier Unix lab
+record. The ordinary Linux binaries now include an opt-in CPU path for
+Native and venv. Docker continues to use its own engine. This mode is
+for mutually trusted operators on a dedicated host. It does not attempt
+to isolate hostile code or protect a host from its administrator.
+
+### Local administrator contract
+
+`gdac runtime setup native [--dir NODE_DIR] [--json]` performs probes
+without enabling anything. Use the normal node directory selection
+(including `GDAC_NODE_DIR`) or put `--dir` after `native`. The command
+runs locally on a Compute or Worker. The TUI and `--via` cannot enable it.
+The example IDs below are reserved for a **disposable fixture only**.
+
+```sh
+gdac runtime setup native --dir "$NODE_DIR" --allow-unix \
+  --uid-range 45101-45116 --read-gid 45120 --json
+gdac runtime setup native --dir "$NODE_DIR" --json
+```
+
+- A root administrator reserves 1–4096 mapped UID/GID pairs and a
+  separate supplementary read GID, all in 10000–65533. The same numbers
+  must be unavailable to other local accounts, services and deployments.
+  Local passwd/group records and kernel maps are checked. The operator
+  remains responsible for external identity providers. No OS account is
+  created. A lease is taken during preparation and stays with the Job,
+  even if a later mapping check fails. There is no automatic recycling.
+- Use a dedicated root-owned node directory with trusted ancestors and
+  executable binaries accessible to the pool. The read group must be
+  able to traverse the path and read declared external inputs. The CLI
+  does not retag arbitrary paths. The Runtime sets access on its own
+  managed directories, new object staging trees and fresh environments.
+  Existing object contents, external links and in-place publications
+  are not recursively retagged. An inaccessible input blocks preparation
+  without declaring the replica corrupt.
+- The first successful authorization creates a private local
+  `runtime-native.json` with no replacement. Restart the root-run daemon
+  manually after first enabling. Repeating setup with the same range
+  rechecks it and reports `changed=false`. A conflicting range fails.
+  JSON reports `runtime`, `node`, `backend`, `unix_allowed`, `changed`,
+  `diagnostics` and, when configured, `uid_range`, `read_gid`,
+  `landlock_abi` and `unix_ipc`.
+- A successful Bubblewrap preflight takes precedence. Only absence or a
+  recognized namespace capability failure can select Unix. Installation
+  failures and command failures are never retried on another backend.
+  An existing Unix instance needs its original identity and binding.
+  A missing lease, lost session or incomplete evidence does not
+  authorize replay. The Linux helper needs Landlock ABI 8 or newer,
+  credential changes, process supervision and root access to its managed
+  files. The Unix venv builder uses offline uv and a private cache.
+- Job commands can use TCP, including loopback. The short `TMPDIR` alias
+  points to the Attempt scratch directory. `GDAC_TMP` retains its full
+  path. A fresh Attempt gets a new alias. ABI 8 relies on Unix permissions
+  for external pathname sockets. On ABI 9 and later only private scratch
+  gets pathname socket resolution. Do not expose sensitive services on
+  accessible local ports or writable public sockets.
+- `private-shm` creates a 64 MiB tmpfs in a private mount namespace per
+  Attempt. `private-sockets` never grants access to host shared memory.
+  Without a private mount, Python multiprocessing primitives that need
+  named POSIX semaphores remain unsupported. A failed configured mount
+  cannot fall back to shared host storage. This is separate from GPU
+  approval and does not grant access to physical devices.
+
+### CPU verification and replay
+
+Build untagged clients and daemons. Only the integration test binary
+needs the lab tag. In an isolated disposable guest with the fixture IDs
+reserved, a working root controller, no usable Bubblewrap, accessible
+binaries and no existing GDAC installation, run the three binaries side
+by side. Do not use a personal or production node.
+
+```sh
+export CGO_ENABLED=0 GOARCH=amd64
+go build -trimpath -o bin/ ./cmd/gdac ./cmd/gdacd
+go test -trimpath -c -tags gdac_landlock_lab -o bin/lltest ./integration
+# Inside the disposable CPU guest, in the directory with all three binaries
+GDAC_UNIX_LAB=1 ./lltest -test.v -test.run '^TestUnixWorkerLab$' -test.timeout 4m
+```
+
+Use `GDAC_UNIX_NATIVE_EXTENDED=1` for Native lifecycle coverage or
+`GDAC_UNIX_EXTENDED=1` for the longer variant with system Python and uv.
+For Python IPC coverage use `GDAC_UNIX_LAB=1 GDAC_UNIX_PYTHON_LAB=1` and
+`-test.run '^TestUnix(PythonWorker|IPC)Lab$'`. This fixture expects
+`/usr/bin/python3`. These are opt-in tests with synthetic data and
+ephemeral loopback nodes. No physical GPU is used.
+
+The [offline replay](integration/testdata/unix_lab/replay.sh) assembles a
+minimal QEMU image with system binaries and a private loopback interface.
+Run it as a regular user from the repository root on Fedora x86-64 with
+a readable boot kernel, QEMU TCG, cpio, CPython 3.15, uv and cached Go
+modules. The script prints the private temporary directory containing
+the guest image and logs. Select individual profiles or omit the arguments
+for all three.
+
+```sh
+bash integration/testdata/unix_lab/replay.sh limited private lifecycle
+```
+
+An early fixture dropped a capability on an unpinned Go thread.
+A separate replay unexpectedly obtained a private mount. Discard that
+fixture as evidence of the restricted case. The updated guest locks
+the OS thread before dropping `CAP_SYS_ADMIN` and starting the child.
+With `GDAC_UNIX_LAB_IPC` set by the fixture, the test child reads
+`/proc/self/status` and asserts both `CapBnd` and `CapEff`, then checks
+the actual setup report. The variable cannot select a backend.
+
+- Three limited guest runs verified `CapBnd=CapEff=000001ffffdfffff`
+  with the bit clear and `private-sockets`. The privileged control
+  verified `000001ffffffffff` with the bit set and `private-shm`.
+  All used Landlock ABI 11 and CPython 3.15.3. Native and venv both ran
+  threads, subprocess, default forkserver, fork, spawn and TCP loopback.
+  Forkserver and spawn SimpleQueue and Pool passed in private shared
+  memory. Without it the semaphore attempts failed with `EACCES`.
+- Jobs with UIDs 45101 and 45102 ran concurrently. The
+  second Job could not open the first Job's socket or output, a synthetic
+  key, node configuration or a world-writable external socket. The
+  interrupt command reached its own Job's socket. Resume saw fresh
+  scratch and no prior IPC state.
+- The two-node virtual Worker lab used the CLI for check, link, import,
+  submission and export. It verified read-only inputs, child paths,
+  finalize, failure hooks, shared and writable venv cases, Worker restart,
+  pause and resume, detached-child termination before release, mapping
+  failure and GPU denial before dispatch. A deliberately lost watcher
+  retained unknown execution and the allocation after restart. This
+  covers portions of T05, T07, T80, T81 and T89.
+
+### Separate GPU experiment
+
+Only the double-tagged loopback experiment described under
+[Physical GPU acceptance candidate](#physical-gpu-acceptance-candidate)
+can use the Unix NVIDIA path. Rebuild all three binaries with both tags,
+compile the C fixture for the guest libc, and keep the physical experiment
+in a separate directory. The lab uses its own `runtime-unix.json`.
+`--allow-unix` never grants Unix GPU access. Both builds and the local C
+fixture compiled. No GPU was accessed. No remote, CUDA, multi-GPU,
+provider ABI 8, Docker, training or live cluster result is claimed for
+this revision. The virtual GPU rejection test cannot stand in for a
+physical acceptance run.
+
+### Consolidated replay and local checks
+
+The committed script ran all three profiles with the ordinary client
+and daemon. The limited replay passed the concurrent IPC and Python
+tests in 13.77 s and 27.59 s. The private mount profile passed the same
+tests in 12.66 s and 30.84 s. The extended lifecycle test passed in
+51.01 s. These are guest test durations under emulation. The test
+programs were rebuilt with -trimpath and -buildvcs=false. Disk images
+were disposable.
+
+Both ordinary and dual-tagged `go vet ./...` passed, as did vet of the
+guest init. The race detector passed on the dual-tagged Runtime, daemon,
+executor and CLI packages. Ten repeated race runs of focused setup,
+preflight, alias and identity tests passed. The sandbox initially
+denied loopback sockets. Full suites used local loopback, temporary
+storage, offline dependencies and virtual resources.
+
+`go test ./...` and `go test -race ./...` each passed 326 top-level
+tests in 15 packages, including 45 integration tests. The only skip
+in each suite was the opt-in physical `TestNVIDIAProbe`. The explicit
+guest profiles above run separately from those totals.

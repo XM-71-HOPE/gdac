@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"strconv"
 	"strings"
 	"syscall"
@@ -61,6 +62,17 @@ func scopeBroker(work string) error {
 	if err := confine(llPolicy{Scope: llScope}, nil); err != nil {
 		return err
 	}
+	var session Session
+	if err := local.Read(filepath.Join(work, "session"), &session); err != nil {
+		return err
+	}
+	if session.Work != work || session.Unix == nil {
+		return errors.New("missing isolated session")
+	}
+	setupErr := session.startIPC()
+	if setupErr == nil {
+		defer session.removeAlias()
+	}
 	root := filepath.Dir(filepath.Dir(work))
 	exe, err := os.Executable()
 	if err != nil {
@@ -85,11 +97,17 @@ func scopeBroker(work string) error {
 			if err := local.Read(filepath.Join(dir, "request"), &c); err != nil {
 				return err
 			}
-			if c.ID != id || c.Session.Work != work || c.Session.Unix == nil {
+			if c.ID != id || !reflect.DeepEqual(c.Session, session) {
 				return errors.New("command does not belong to this scope")
 			}
 			if err := os.Remove(filepath.Join(control, name)); err != nil {
 				return err
+			}
+			if setupErr != nil {
+				if err := local.Write(filepath.Join(dir, "status"), Status{ID: id, Attempt: c.Session.Attempt, Done: true, Detail: setupErr.Error()}); err != nil {
+					return err
+				}
+				continue
 			}
 			log, err := os.OpenFile(filepath.Join(dir, "log"), os.O_WRONLY|os.O_APPEND, 0600)
 			if err != nil {

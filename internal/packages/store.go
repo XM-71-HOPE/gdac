@@ -17,7 +17,10 @@ import (
 )
 
 type Store struct {
-	Root string
+	// Optional, local-only finalization of newly received content. Never
+	// applies to registered links, published outputs or intact objects.
+	PrepareObject func(staging string) error
+	Root          string
 
 	// Called under the same lock as repair and installation. Never cache
 	// the limit or a usage snapshot across concurrent import/transfer calls.
@@ -174,6 +177,11 @@ func (s *Store) ReceiveContext(ctx context.Context, m Manifest, digest string, f
 	}
 	if err := Verify(staging, digest); err != nil {
 		return err
+	}
+	if s.PrepareObject != nil {
+		if err := s.PrepareObject(staging); err != nil {
+			return err
+		}
 	}
 	if _, err := os.Lstat(dst); err == nil {
 		// Keep the damaged copy until an operator can inspect it.

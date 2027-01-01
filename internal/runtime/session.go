@@ -26,7 +26,7 @@ func (b Backend) OpenSession(job, attempt, instance, kind string, inputs map[str
 	s := Session{Job: job, Attempt: attempt, Node: b.Node, Inputs: inputs, GPUs: gpus, Runtime: kind,
 		Instance: filepath.Join(b.Root, "instances", instance), Work: filepath.Join(b.Root, "sessions", attempt),
 		Outputs: filepath.Join(b.Root, "outputs", job)}
-	if kind == "venv" || b.localLab {
+	if kind == "venv" || b.localLab || b.native && kind != "docker" {
 		inst, err := b.CheckInstance(instance, job)
 		if err != nil {
 			return Session{}, err
@@ -35,6 +35,16 @@ func (b Backend) OpenSession(job, attempt, instance, kind string, inputs map[str
 			return Session{}, errors.New("instance runtime changed")
 		}
 		s.Unix = inst.Unix
+		if s.Unix != nil && b.native {
+			policy, ok, err := b.nativePolicy()
+			if err != nil {
+				return Session{}, err
+			}
+			if !ok {
+				return Session{}, errors.New("lost native Unix authorization")
+			}
+			s.IPC = policy.IPC
+		}
 		if inst.Base != "" {
 			s.ReadOnly = true
 			s.Instance = filepath.Join(b.Root, "bases", inst.Base)

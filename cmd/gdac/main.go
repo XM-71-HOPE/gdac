@@ -15,10 +15,14 @@ import (
 	"gdac/internal/api"
 	"gdac/internal/buildinfo"
 	"gdac/internal/config"
+	"gdac/internal/runtime"
 	"gdac/internal/scheduler"
 )
 
 func main() {
+	if len(os.Args) == 3 && os.Args[1] == "__gdac-isolate" && (os.Args[2] == "probe" || os.Args[2] == "probe-shm") {
+		runtime.HandleHelper()
+	}
 	os.Exit(execute(os.Args[1:], os.Stdin, os.Stdout, os.Stderr))
 }
 
@@ -84,6 +88,8 @@ func (o *commonOptions) run(ctx context.Context, args []string, in io.Reader, ou
 		o.request = config.ID()
 	}
 	switch args[0] {
+	case "runtime-setup":
+		return o.setupNative(ctx, args[1:], out)
 	case "node-storage":
 		return o.storageUsage(ctx, args[1], out)
 	case "roots":

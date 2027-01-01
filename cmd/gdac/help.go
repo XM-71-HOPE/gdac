@@ -53,6 +53,7 @@ var helpGroups = []struct {
 	topics []helpTopic
 }{
 	{"Local setup", []helpTopic{
+		{"runtime COMMAND", "Check or configure a local execution environment", "Use gdac runtime setup native on an execution node."},
 		{"init [--dir ROOT] [--id NODE] [--my-host HOST] [--port PORT]", "Create a private network", "Choose a reachable hostname or IP with --my-host for a network (default 127.0.0.1).\nUse --role compute (default) or voter. Use --virtual 16GiB for a simulated GPU,\n--topology FILE for multiple nodes, or --join to prepare for enrollment only."},
 		{"start [--dir NODE_DIR]", "Start the local gdacd in the background", nodeDir + "\nThe log is written to daemon.log in that directory.\nFor foreground use, run gdacd --dir NODE_DIR."},
 		{"stop [--dir NODE_DIR]", "Stop the local gdacd without cancelling jobs", nodeDir},
@@ -94,6 +95,9 @@ var helpGroups = []struct {
 }
 
 var subcommands = map[string][]helpTopic{
+	"runtime": {
+		{"setup native [--dir NODE_DIR] [--allow-unix --uid-range FIRST-LAST --read-gid GID] [--json]", "Check or enable local Native and venv isolation", nodeDir + "\nRun locally outside the TUI. Bubblewrap is preferred and needs no configuration.\nOnly a local root administrator may enable the CPU-only Unix fallback.\nReserve unused UID/GID pairs and a separate read group (10000..65533).\nEnsure group traversal of the node path and read access to declared inputs.\nGDAC does not create system accounts. Each Job keeps its numeric identity.\nRepeat to verify. Restart gdacd after first enabling. Docker is unchanged.\nExample: gdac runtime setup native --allow-unix --uid-range 45101-45116 --read-gid 45120"},
+	},
 	"node": {
 		{"inspect NODE", "Inspect devices, jobs and settings", ""},
 		{"sharing NODE on|off", "Allow concurrent jobs", ""},
@@ -187,6 +191,9 @@ func lookupTopic(name string) (helpTopic, bool) {
 }
 
 func showHelp(out io.Writer, args []string) error {
+	if len(args) == 3 && args[0] == "runtime" && args[1] == "setup" && args[2] == "native" {
+		args = args[:2]
+	}
 	if len(args) == 3 && args[0] == "node" && args[1] == "roots" && (args[2] == "list" || args[2] == "add" || args[2] == "remove") {
 		args = args[:2]
 	}

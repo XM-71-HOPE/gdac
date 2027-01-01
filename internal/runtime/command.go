@@ -18,12 +18,14 @@ import (
 
 type Backend struct {
 	Root     string
+	native   bool
 	localLab bool
 	localGPU bool
 	Node     string
 }
 
 type Session struct {
+	IPC       string       `json:",omitempty"`
 	Unix      *jobIdentity `json:",omitempty"`
 	ReadOnly  bool         `json:",omitempty"`
 	Job       string
@@ -201,10 +203,10 @@ func HandleHelper() {
 	var err error
 	switch os.Args[1] {
 	case "__gdac-scope", "__gdac-isolate":
-		if !unixCandidate {
-			err = errors.New("Unix isolation experiment disabled")
-		} else if os.Args[1] == "__gdac-scope" {
+		if os.Args[1] == "__gdac-scope" {
 			err = scopeBroker(os.Args[2])
+		} else if os.Args[2] == "probe-shm" {
+			err = mountPrivateShm(0)
 		} else {
 			err = isolatedHelper(os.Args[2])
 		}

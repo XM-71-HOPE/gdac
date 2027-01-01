@@ -261,6 +261,9 @@ func (b Backend) CleanScratch(ctx context.Context, o ScratchOwner) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
+	if err := s.removeAlias(); err != nil {
+		return err
+	}
 	if err := detachScratch(root, work, path, record.Directory); err != nil {
 		return err
 	}

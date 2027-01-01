@@ -11,7 +11,7 @@ import (
 func (o commonOptions) validateOptions(args []string) error {
 	if o.explicitVia {
 		switch args[0] {
-		case "init", "join", "leave", "revoke", "start", "stop", "recover":
+		case "runtime-setup", "init", "join", "leave", "revoke", "start", "stop", "recover":
 			return diagnostic.Errorf("unsupported_operation", "%s does not support --via", publicName(args[0]))
 		}
 	}

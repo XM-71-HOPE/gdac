@@ -512,6 +512,8 @@ func (b *commandBar) complete() {
 		names = commandNames("")
 	case len(parts) == 1:
 		names = commandNames(parts[0])
+	case len(parts) == 2 && parts[0] == "runtime" && parts[1] == "setup":
+		names = []string{"native"}
 	default:
 		return
 	}

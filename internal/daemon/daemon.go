@@ -382,9 +382,12 @@ func newServer(dir string, cfg config.Node, boot string) *server {
 	if cfg.Kind() == cluster.Worker {
 		ex.Backend.AllowLocalExperiment(cfg.Host, cfg.Endpoints, cfg.Virtual)
 	}
+	if cfg.Kind().Executes() {
+		ex.Backend.ConfigureNative()
+	}
 	s := &server{boot: boot, cfg: cfg, dir: dir, executor: ex, preparing: map[string]control.Preparation{}, completed: make(chan prepared, 64)}
 	s.executor.Session = config.ID()
-	s.storage = &packages.Store{Root: filepath.Join(dir, "packages"), Admit: s.admitStorage}
+	s.storage = &packages.Store{Root: filepath.Join(dir, "packages"), Admit: s.admitStorage, PrepareObject: ex.Backend.PrepareObject}
 	s.copies = make(chan copyResult, 1)
 	s.checks = map[string]chan error{}
 	s.executor.Inputs = s.paths

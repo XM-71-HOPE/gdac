@@ -4,6 +4,7 @@ package integration
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -395,10 +396,44 @@ start="exit 67"
 	t.Log("watcher loss retained unknown and the allocation after Worker restart")
 }
 
+// The guest init may drop capabilities on just one OS thread. Verify the
+// child that will start the controller, not the parent's intent. This flag
+// only asserts fixture conditions and cannot choose a runtime backend.
+func assertLabCapabilities(t *testing.T, want string) {
+	t.Helper()
+	if want != "private-sockets" && want != "private-shm" {
+		t.Fatal("invalid expected IPC policy", want)
+	}
+	raw, err := os.ReadFile("/proc/self/status")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"CapBnd", "CapEff"} {
+		_, line, ok := strings.Cut(string(raw), "\n"+name+":")
+		if !ok {
+			t.Fatal("missing", name)
+		}
+		line, _, _ = strings.Cut(line, "\n")
+		bits, err := strconv.ParseUint(strings.TrimSpace(line), 16, 64)
+		if err != nil {
+			t.Fatal(err)
+		}
+		admin := bits&(1<<unix.CAP_SYS_ADMIN) != 0
+		t.Logf("test child %s=%016x CAP_SYS_ADMIN=%t", name, bits, admin)
+		if admin != (want == "private-shm") {
+			t.Fatalf("unexpected %s for %s", name, want)
+		}
+	}
+}
+
 func unixRig(t *testing.T, physical bool) (*rig, string) {
 	t.Helper()
 	if os.Geteuid() != 0 {
 		t.Fatal("test controller requires provisioned credentials")
+	}
+	expected := os.Getenv("GDAC_UNIX_LAB_IPC")
+	if !physical && expected != "" {
+		assertLabCapabilities(t, expected)
 	}
 	exe, err := os.Executable()
 	must := func(err error) {
@@ -432,7 +467,7 @@ func unixRig(t *testing.T, physical bool) (*rig, string) {
 	nodes := []config.Machine{
 		{ID: "v", Role: "voter", Host: "127.0.0.1", Port: p[0]},
 		{ID: "w", Role: "worker", Host: "127.0.0.1", Port: p[1], Virtual: true, Hardware: scheduler.Node{
-			RAM: domain.GiB, Concurrent: true, GPUs: []domain.GPU{{UUID: "virtual-0", Name: "none", VRAM: domain.GiB}},
+			RAM: domain.GiB, Concurrent: true, MaxCPUOnlyJobs: new(2), GPUs: []domain.GPU{{UUID: "virtual-0", Name: "none", VRAM: domain.GiB}},
 		}},
 	}
 	if physical {
@@ -459,8 +494,35 @@ func unixRig(t *testing.T, physical bool) (*rig, string) {
 		must(os.Chown(f, -1, 45120))
 		must(os.Chmod(f, 0640))
 	}
-	must(os.WriteFile(node+"/runtime-unix.json", []byte(`{"first_uid":45101,"last_uid":45116,"read_gid":45120}`), 0600))
+	if physical {
+		must(os.WriteFile(node+"/runtime-unix.json", []byte(`{"first_uid":45101,"last_uid":45116,"read_gid":45120}`), 0600))
+	} else {
+		r.cliExit(1, "--json", "runtime", "setup", "native", "--dir", node)
+		if _, err := os.Lstat(node + "/runtime-native.json"); !errors.Is(err, os.ErrNotExist) {
+			t.Fatal("check wrote configuration", err)
+		}
+		args := []string{"runtime", "setup", "native", "--dir", node, "--allow-unix", "--uid-range", "45101-45116", "--read-gid", "45120", "--json"}
+		for _, want := range []bool{true, false} {
+			var report runtime.NativeReport
+			must(json.Unmarshal([]byte(r.cli(args...)), &report))
+			if report.Backend != "unix-landlock" || !report.UnixAllowed || report.Changed != want || report.Node != "w" {
+				t.Fatalf("unexpected runtime setup report %+v", report)
+			}
+		}
+		r.cliExit(1, "--json", "runtime", "setup", "native", "--dir", node, "--allow-unix", "--uid-range", "45101-45118", "--read-gid", "45120")
+		t.Setenv("GDAC_NODE_DIR", node)
+		var current runtime.NativeReport
+		must(json.Unmarshal([]byte(r.cli("--json", "runtime", "setup", "native")), &current))
+		if current.Changed || current.UIDRange != "45101-45116" || current.ReadGID != 45120 || current.LandlockABI < 8 {
+			t.Fatal("bad current runtime", current)
+		}
+		if expected != "" && current.IPC != expected {
+			t.Fatalf("setup selected %s, want %s", current.IPC, expected)
+		}
+		t.Log("local setup and idempotent recheck", current)
+	}
 	t.Setenv("GDAC_CONTROLLER_SENTINEL", "fixture")
+	t.Setenv("SSH_AUTH_SOCK", root+"/synthetic-agent.sock")
 	r.start("v")
 	r.start("w")
 	r.wait("v", func(s api.Status) bool { return s.Health["w"].Readiness == "ready" && s.Fleet["w"].StorageOps })

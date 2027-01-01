@@ -129,10 +129,8 @@ func TestUnixBindingCannotDowngrade(t *testing.T) {
 	if err := b.validateSession(s); err == nil {
 		t.Fatal("forged work path accepted")
 	}
-	if !unixCandidate {
-		if _, err := restrictedCommand(s, "execute"); err == nil {
-			t.Fatal("non-experimental helper was enabled")
-		}
+	if _, err := b.pool(); err == nil {
+		t.Fatal("Unix identity without a local opt-in")
 	}
 }
 
