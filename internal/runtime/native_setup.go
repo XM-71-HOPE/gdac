@@ -110,18 +110,40 @@ func (b Backend) probeUnix(ctx context.Context, uv string) error {
 		if err != nil {
 			return errors.New("cannot create Unix execution helper")
 		}
+		var diagnostic limitedDiagnostic
+		cmd.Stderr = &diagnostic
 		if err := cmd.Run(); err != nil {
 			var pathErr *os.PathError
 			if errors.As(err, &pathErr) && errors.Is(err, os.ErrPermission) {
 				return errors.New("Job UID cannot traverse node parent or executable path. Keep both outside private home directories")
 			}
-			return errors.New("Unix identity cannot start the runtime or traverse the node parent")
+			return unixProbeError(diagnostic.String())
 		}
 		if p.First == p.Last {
 			break
 		}
 	}
 	return nil
+}
+
+// Only relay fixed descriptions. The helper's raw stderr can contain paths
+// and other local details that must not appear in the fleet inventory.
+func unixProbeError(detail string) error {
+	switch {
+	case strings.HasPrefix(detail, "close_range:"):
+		if strings.Contains(detail, "descriptor fallback:") {
+			return errors.New("Unix close_range unavailable and /proc/self/fd or fcntl could not verify FD_CLOEXEC")
+		}
+		return errors.New("Unix close_range failed to set FD_CLOEXEC")
+	case strings.HasPrefix(detail, "PR_SET_NO_NEW_PRIVS:"):
+		return errors.New("Unix prctl(PR_SET_NO_NEW_PRIVS) failed")
+	case strings.HasPrefix(detail, "PR_SET_DUMPABLE:"):
+		return errors.New("Unix prctl(PR_SET_DUMPABLE) failed")
+	case strings.HasPrefix(detail, "Unix credentials:"):
+		return errors.New("Unix identity, group or capability verification failed")
+	default:
+		return errors.New("Unix identity cannot start the runtime or traverse the node parent")
+	}
 }
 
 // Only a missing executable or a capability denial during this fixed

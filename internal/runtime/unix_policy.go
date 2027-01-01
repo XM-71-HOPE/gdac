@@ -74,12 +74,12 @@ func isolatedHelper(mode string) error {
 	// through the end of this single-purpose helper.
 	goruntime.LockOSThread()
 	if err := unix.Prctl(unix.PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0); err != nil {
-		return err
+		return fmt.Errorf("PR_SET_NO_NEW_PRIVS: %w", err)
 	}
 	if err := unix.Prctl(unix.PR_SET_DUMPABLE, 0, 0, 0, 0); err != nil {
-		return err
+		return fmt.Errorf("PR_SET_DUMPABLE: %w", err)
 	}
-	if err := unix.CloseRange(3, 0xffffffff, unix.CLOSE_RANGE_CLOEXEC); err != nil {
+	if err := markExecDescriptors(); err != nil {
 		return err
 	}
 	unix.Umask(0077)
@@ -97,7 +97,7 @@ func isolatedHelper(mode string) error {
 	c := data.Command
 	s := c.Session
 	if err := checkCredentials(s.Unix); err != nil {
-		return err
+		return fmt.Errorf("Unix credentials: %w", err)
 	}
 	if mode == "probe" {
 		if err := unix.Access(s.Work, unix.X_OK); err != nil {
