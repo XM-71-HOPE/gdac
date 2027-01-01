@@ -142,7 +142,12 @@ gdac runtime check --all --dir /srv/gdac/nodes/lab
 ```
 
 Check for `available (unix)` or `available (bubblewrap)` on the runtime
-you need. Start the worker only when you're ready for queued jobs.
+you need. Some hosts block the `close_range` system call. The Unix
+backend can still start if it can list the open descriptors in
+`/proc/self/fd` and verify that each one above standard error will
+close on execution. If both methods fail, the runtime stays unavailable.
+
+Start the worker only when you're ready for queued jobs.
 
 ```sh
 gdac start --dir /srv/gdac/nodes/lab

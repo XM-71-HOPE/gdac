@@ -13,6 +13,31 @@ the release criteria. This page records what has actually been tested.
 | Package transfer, cleanup and isolated environments | T07 staging, T22 and T30 automatic transfers, T61 repair and T68 retention checks tested. Two-daemon TLS transfer, job input read, deduplication and protected cleanup exercised with a small local package. |
 | Terminal client and operations guide | English CLI and TUI, interactive selection, submission and controls. A separate pseudo-terminal smoke test reached a live daemon, switched views and verified terminal restoration on exit. |
 
+## Beta 1 follow-up on descriptor handling and job memory (T06b, T91h, T92)
+
+January 2, 2027. Local commits `3212e7d` and `2f67116` address the two
+observations in the [second rental test](#autodl-retest-with-a-separate-compatibility-build-t91h-t92).
+The backend ran the normal and race suites and `go vet ./...`. The two
+integration runs used loopback nodes and took 520.7 and 518.8 seconds.
+The final changes to the parser and its tests were also checked in the
+command and internal packages, with and without the race detector.
+
+On Linux, five isolated executions with `close_range` denied by a
+system call filter confirmed that the child did not inherit the extra
+descriptors. Separate tests covered a descriptor above the new soft
+limit and rejection of an unverifiable enumeration. Three local runs
+with a readable parent and an unreadable child reported a partial PSS.
+Replaying the three-job observations retained each 9 GiB reservation
+and kept the GPU measurements independent.
+
+An isolated upgrade rehearsal paused a job with the installed Alpha 4
+CLI and daemon, started a test build with the same state and resumed
+the original job. The exported history recorded one start, one resume
+and one finalizer. A separate local transport fixture exercised a
+Worker join, package transfer, job and output export. Both rehearsals
+used virtual GPU budgets and temporary state. The private forwarding
+adapter used for deployment is outside the release tree.
+
 ## Beta 1 runtime checks and opt-in Unix execution (T91–T92)
 
 January 1, 2027. The [runtime contract](docs/design/RUNTIME.md#受限-linux-节点的目标行为)
@@ -143,6 +168,61 @@ No production network participated. This verifies one physical GPU
 and a single CUDA process per job. Cross-host networking, multiple
 physical GPUs and a live Docker engine remain unverified by this run.
 The rental observations below describe earlier builds.
+
+### AutoDL retest with a separate compatibility build (T91h, T92)
+
+January 2, 2027. The unchanged candidate at `d7f6001` failed the Native
+probe on a second container after local Unix opt-in. Both ends of the
+reserved UID range could traverse the deployment and run the binary.
+On Linux 5.15.0-25 the low-privilege helper's
+`close_range(CLOSE_RANGE_CLOEXEC)` returned `EPERM`. The runtime report
+didn't distinguish this failure from a directory access problem.
+
+Only the disposable Worker ran an experimental build. It set
+`FD_CLOEXEC` on individual descriptors via procfs and `fcntl` when the
+bulk operation was unavailable. The test checked standard streams, an
+inherited descriptor and one above a lowered soft limit five times on
+each machine. This path is still under review. The Voter used the
+unchanged candidate. The nodes communicated over SSH loopback forwards
+using fresh credentials. A linked CUDA training example transferred
+automatically and ran under a separate Unix identity. Exported results
+passed the example's CPU reference checks. Requesting a second copy of
+the same training prefix completed without another transfer.
+
+The Worker reported one RTX 4080 SUPER with 32,760 MiB and driver
+620.73.04. A separate short harness used a 111,164,928-parameter CQA
+model, a real training prefix, BF16, fused AdamW and `torch.compile`.
+The first compile failed because the temporary Python copy lacked
+`Python.h`. Adding the matching headers from the image fixed it.
+The test used Python 3.12 and PyTorch 2.12.1+cu130. It did not validate
+the experiment's full input set, pinned interpreter or mount checks.
+
+The sharing trial requested 10 GiB VRAM per job. Each job warmed up
+for eight steps. All three matched the independent reference weights
+and optimizer at step eight. Each window followed two more settling
+steps and measured 24 updates per job at 32,768 prediction targets per
+update. Aggregate throughput uses the earliest start and latest finish
+on the Worker, with CUDA synchronization at both boundaries.
+
+| Concurrent jobs | Total targets/s | Peak sampled device memory |
+| ---: | ---: | ---: |
+| 1 | 89,311 | 5,962 MiB |
+| 2 | 83,099 | 11,919 MiB |
+| 3 | 82,928 | 17,876 MiB |
+
+These were single short windows on one card. During the three-job
+window, per-job VRAM matched the driver. Each attempt reported zero
+measured RAM even though the processes had resident pages. Reading
+their `smaps_rollup` returned permission denied. The node still
+reported cgroup memory usage.
+
+A separate eight-step job paused after step four and confirmed a
+1,334,090,635-byte checkpoint before releasing the GPU. It resumed
+on the same card and instance, restored the checkpoint and completed
+steps five through eight. All losses and gradient norms matched the
+uninterrupted run exactly, as did the final parameter and AdamW hashes.
+All attempts released. Both temporary daemons were stopped, the rental
+test directory was removed and the GPU returned to 1 MiB idle.
 
 ## Single-GPU training rehearsal (T91h)
 

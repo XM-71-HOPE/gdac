@@ -1,14 +1,16 @@
 # GDAC v0.1.0-beta.1
 
-This prerelease adds a way to repeat an experiment on the same GPUs,
-accounts for container memory limits and lets you read long job details
-in the terminal. You can also check a worker's runtime before sending it
-any data.
+With `--gpu-same-as`, you can now restrict a job to the exact set of
+physical GPUs assigned to another job at its first confirmed start.
+
+GDAC also accounts for container memory limits and lets you read long
+job details in the terminal. You can check a worker's runtime before
+sending it any data.
 
 ## Run a comparison on the same cards
 
 Suppose you have two versions of a training script. You'd like to run
-them on the same hardware, but you don't yet know which cards will be
+them on the same GPUs, but you don't yet know which cards will be
 free. Submit the baseline and use its job ID in the comparison.
 
 ```sh
@@ -17,8 +19,9 @@ gdac submit comparison.toml --gpu-same-as JOB_ID --require JOB_ID:success
 ```
 
 Replace both occurrences of `JOB_ID` with the ID from the first command.
-`--gpu-same-as` follows the node and **all** the physical GPUs used at
-the first confirmed start. The comparison has its own memory requirements.
+If the baseline starts on cards 1 and 2 and later resumes on cards 3 and 4,
+the comparison still requires cards 1 and 2 on the original node.
+The comparison has its own memory requirements.
 Omit `--require JOB_ID:success` if the jobs may run together.
 
 To return a job to its own original GPUs after a manual pause, submit it
@@ -46,6 +49,14 @@ is temporarily unavailable, GDAC waits. After repairing it, run
 When running in a container, GDAC now accounts for visible cgroup memory
 limits and usage. A job that used to fit on paper may now wait for RAM.
 Check the node's budget with `gdac node inspect NODE`.
+
+Some containers let GDAC read the node's memory usage but hide individual
+processes. In that case `gdac job JOB` shows a lower bound or `unknown`
+for RAM. Scripts should check `measured.ram_status` before using a job's
+RAM sample. See [memory reporting](OPERATIONS.md#host-ram-inside-containers).
+
+The Unix backend can now start jobs on hosts that block `close_range`
+if it can verify each file descriptor individually.
 
 ## Read long fields in the dashboard
 

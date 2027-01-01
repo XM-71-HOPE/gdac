@@ -106,6 +106,10 @@ start = "python inputs/code/train.py --data inputs/books --out outputs/"
 
 - RAM is per job, VRAM per GPU. For multiple GPUs set `count` in
   `[requires.gpu]`. All must fit on one node.
+- On Beta 1, check `measured.ram_status` on a live job. Use `ram` for
+  `complete` and `ram_lower_bound` for `partial`. Treat missing and
+  `unknown` readings as unavailable. Never size a job from a partial
+  sample or assume an unreadable process uses zero RAM.
 - Before staging data, check the execution node. Alphas require Bubblewrap
   for Native and venv. On Beta 1, look for `gdac help runtime check`.
   On the Compute or Worker, run `gdac --json runtime check --all` or

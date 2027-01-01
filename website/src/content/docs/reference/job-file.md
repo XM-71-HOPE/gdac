@@ -106,6 +106,13 @@ readings. Hidden parents and tighter limits in a runtime can still
 reduce the memory a program gets. Virtual nodes use their configured
 budgets. Inspect the node with `gdac node inspect NODE`.
 
+To see how much RAM a running job uses, run `gdac job JOB`. A reading
+such as `>= 256 MiB (partial)` means GDAC could read only some of its
+processes. If you use JSON, check `measured.ram_status`. A complete
+sample includes `ram`, a partial sample includes `ram_lower_bound`, and
+an unknown sample includes neither. Both values are in bytes. The
+reservation in `requires.ram` still applies.
+
 ### CPU-only jobs (Alpha 3)
 
 Omit `[requires.gpu]` entirely. An empty table, a count of zero, GPU

@@ -437,6 +437,25 @@ controller files. The next sample retries automatically. Hidden ancestors
 and limits imposed separately inside a Runtime can still reduce available
 memory. See the [accounting rules](docs/design/SCHEDULER.md#容器内的可用内存).
 
+`gdac job JOB` reports the current attempt's proportional set size (PSS).
+Each shared page contributes only the process's share. The figure can
+differ from the node's **Used RAM**, which also includes unrelated work
+and memory charged to the container.
+
+For `gdac --json job JOB` and the rows in `gdac --json jobs`, read
+`measured.ram_status` before interpreting the byte count.
+
+| Status | Reported value |
+| --- | --- |
+| `complete` | `ram` is the observed PSS, which can be zero. |
+| `partial` | `ram_lower_bound` counts only the processes GDAC could measure. |
+| `unknown` | Neither RAM field is available. |
+
+A job without a live attempt can omit `measured`. A container may deny
+access to `/proc/PID/smaps_rollup` while still reporting GPU memory.
+Keep missing values distinct from zero. The scheduler retains the job's
+reservation and leaves unaccounted usage in the node total.
+
 ## Edit a compute node
 
 Use **Nodes → Enter** in the dashboard or run the following commands with
