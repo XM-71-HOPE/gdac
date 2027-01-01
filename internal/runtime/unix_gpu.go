@@ -141,10 +141,19 @@ func allowNVIDIA(fd int, uuid string) error {
 			return err
 		}
 	}
+	// Attach only this command's maps inode. Never allow /proc, a PID
+	// directory, or another task's mappings. exec keeps this PID.
+	if err := allowCommandMaps(fd); err != nil {
+		return err
+	}
 	for _, path := range []string{"/proc/driver/nvidia/params", "/proc/driver/nvidia/version", "/proc/cpuinfo", "/proc/meminfo"} {
 		if err := allowPath(fd, path, llRead, false); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return err
 		}
 	}
 	return nil
+}
+
+func allowCommandMaps(fd int) error {
+	return allowPath(fd, fmt.Sprintf("/proc/%d/maps", os.Getpid()), llRead, false)
 }

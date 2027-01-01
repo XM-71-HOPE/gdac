@@ -1980,3 +1980,67 @@ with 317 top-level passes in 15 packages, including 45 integration cases
 in each run. The opt-in `TestNVIDIAProbe` was the only skipped test in
 these ordinary builds. The lab entry points require separate build tags.
 Formatting checks and `git diff --cached --check` passed.
+
+### GPU command identity during exec
+
+The first physical run reported by the coordinator opened the selected
+device but failed at `cuInit(0)` with CUDA error 2. That code alone does
+not establish VRAM exhaustion. Trace data showed repeated failures opening
+`/proc/self/maps`, among other paths. Allowing that name in the old reaper
+would grant the wrong inode.
+
+The dual-tag GPU trial now starts an unprivileged setup process below the
+existing reaper, applies Landlock there and uses exec for the command shell.
+Only the command PID's maps file receives a new read rule. Neither the
+procfs tree nor a PID directory is allowed. No new device is granted.
+The reaper still owns launch authorization, child reaping and exit
+evidence. The shell reports its own start on a one-byte pipe and closes it
+before running the script. A lost handshake does not establish success.
+
+The GPU fixture uses `exec` on its last line to keep that PID for the
+CUDA process. It checks the first byte of maps without logging addresses,
+and enables `CUDA_LOG_FILE=stderr` for driver diagnostics. The initial
+diagnostic snapshot was `d285457c`. The coordinator's two single-card
+passes apply to that snapshot. The subsequent framing change was tested
+locally without a physical GPU.
+
+The old JSON encoder and decoder left a newline ahead of the grant for
+a 512-byte command in a local reproducer. The 511- and 513-byte controls
+read `G`. Both private launch pipes now use an eight-byte length followed
+by exactly one JSON command. The decoder cannot consume the separate
+grant. Check and build requests do not carry a grant and are unchanged.
+
+- `TestUnixCommandProcScope` exercised an isolated subprocess, multiple execs,
+  denial of maps for a newly forked shell, closure of the handshake descriptor
+  and refusal to run without the grant. An invalid exec argument yielded
+  rejection without a start. It used no physical devices.
+- `TestUnixLaunchFraming` checked seven command sizes from 511 to 65536
+  bytes, including one-byte reads and a grant in the same buffer.
+  `TestUnixRejectBadFrames` rejected short writes, inconsistent lengths,
+  truncated data and invalid JSON.
+- `TestUnixWorkerLab` passed in a disposable QEMU guest in 50.47 s.
+  This included pause and resume, descendant supervision, and retaining
+  the allocation after watcher loss and Worker restart.
+- The isolated VM with synthetic character devices reached the C fixture
+  with readable self maps. The unassigned node still returned EACCES. The
+  approved but unbacked node returned ENXIO as expected. This negative
+  run of `TestUnixPhysicalWorkerLab` failed as expected with a recorded
+  start and exit 1. This cannot establish actual CUDA initialization.
+- A temporary VM-only fixture ran three synthetic GPU Jobs through the
+  loopback Worker. Same-PID replacement exited 0 and finalized. A missing
+  executable after shell start exited 127 despite fake receipts printed
+  to stdout. A foreground shell exited 37 and a detached child completed
+  before release. Both failures ran `on_failure`. Each Job had one Attempt
+  and released its allocation. The synthetic driver and fixture are not
+  shipped.
+- The rule follows one inode. A forked process does not gain its own maps.
+  A descendant may retain access to the original command's maps if normal
+  Unix permissions permit it. This experiment does not provide general
+  multiprocess CUDA support or write access to thread names.
+
+Both `go test -timeout=25m ./...` and `go test -race -timeout=25m ./...`
+passed 320 top-level tests across 15 packages, including 45 integration
+tests each. Only the opt-in physical `TestNVIDIAProbe` was skipped.
+The dual-tag race runs passed for runtime, executor and daemon. The
+three focused launch and policy tests passed five consecutive race
+runs. Default and dual-tag `go vet ./...` passed.

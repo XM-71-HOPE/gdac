@@ -233,7 +233,11 @@ func isolatedHelper(mode string) error {
 		Command
 		Build *venvBuild
 	}
-	if err := json.NewDecoder(os.Stdin).Decode(&data); err != nil {
+	if mode == "execute" || mode == "gpu-shell" {
+		if err := readLaunch(os.Stdin, &data.Command); err != nil {
+			return err
+		}
+	} else if err := json.NewDecoder(os.Stdin).Decode(&data); err != nil {
 		return err
 	}
 	c := data.Command
@@ -241,7 +245,13 @@ func isolatedHelper(mode string) error {
 	if err := checkCredentials(s.Unix); err != nil {
 		return err
 	}
-	if mode != "check" && mode != "build" && mode != "execute" {
+	if mode == "execute" && len(s.GPUs) > 0 {
+		return gpuReaper(c)
+	}
+	if mode == "gpu-shell" && !s.physicalCandidate() {
+		return errors.New("invalid GPU shell")
+	}
+	if mode != "check" && mode != "build" && mode != "execute" && mode != "gpu-shell" {
 		return errors.New("invalid isolation helper mode")
 	}
 	var uv string
@@ -251,7 +261,7 @@ func isolatedHelper(mode string) error {
 		}
 		uv = data.Build.UV
 	}
-	if mode != "execute" {
+	if mode == "check" || mode == "build" {
 		if err := confine(llPolicy{Scope: llScope}, nil); err != nil {
 			return err
 		}
@@ -302,6 +312,9 @@ func isolatedHelper(mode string) error {
 		if err := os.Setenv(k, val); err != nil {
 			return err
 		}
+	}
+	if mode == "gpu-shell" {
+		return gpuShell(c.Script)
 	}
 	return inner(c.Script)
 }

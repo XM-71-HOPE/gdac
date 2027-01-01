@@ -32,6 +32,14 @@ int main(int argc, char **argv) {
         fputs("missing test identity or no_new_privs\n", stderr);
         return 1;
     }
+    // Never print mappings. Check only that this PID can read its own
+    // maps after the two execs, while unrelated process metadata is denied.
+    int maps = open("/proc/self/maps", O_RDONLY | O_CLOEXEC);
+    char first;
+    if (maps < 0 || read(maps, &first, 1) != 1) { perror("self maps"); return 1; }
+    close(maps);
+    if (setenv("CUDA_LOG_FILE", "stderr", 1)) return 1;
+    fprintf(stderr, "GPU launcher: self maps readable\n");
     const char *assigned = getenv("CUDA_VISIBLE_DEVICES");
     if (!assigned || strlen(assigned) != 40 || strncmp(assigned, "GPU-", 4))
         return 1;

@@ -83,7 +83,7 @@ test "$(cat inputs/probe/value)" = linked
 if cat inputs/probe/../other 2>/dev/null; then exit 21; fi
 if (echo bad >> inputs/probe/value) 2>/dev/null; then exit 22; fi
 cd "$GDAC_TMP"
-"$GDAC_INPUTS/probe/cuda-check" %s >"$GDAC_OUTPUTS/result"
+exec "$GDAC_INPUTS/probe/cuda-check" %s >"$GDAC_OUTPUTS/result"
 """
 finalize="test -s outputs/result && echo finalized >> outputs/result"
 `, strings.Join(cards, " ")))

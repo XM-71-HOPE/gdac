@@ -2,7 +2,6 @@ package runtime
 
 import (
 	"bufio"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -83,7 +82,7 @@ func watch(dir string) error {
 	}
 	if scoped {
 		writer.Close()
-		if err := json.NewEncoder(input).Encode(c); err != nil {
+		if err := writeLaunch(input, c); err != nil {
 			input.Close()
 			_ = cmd.Wait()
 			return seal(err)
