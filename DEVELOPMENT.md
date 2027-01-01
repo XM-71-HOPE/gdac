@@ -13,6 +13,31 @@ the release criteria. This page records what has actually been tested.
 | Package transfer, cleanup and isolated environments | T07 staging, T22 and T30 automatic transfers, T61 repair and T68 retention checks tested. Two-daemon TLS transfer, job input read, deduplication and protected cleanup exercised with a small local package. |
 | Terminal client and operations guide | English CLI and TUI, interactive selection, submission and controls. A separate pseudo-terminal smoke test reached a live daemon, switched views and verified terminal restoration on exit. |
 
+## Single-GPU training rehearsal (T91h)
+
+The [local GPU grant](#native-unix-worker-with-an-explicitly-approved-nvidia-gpu)
+in `22f0130` supersedes the CPU-only Unix limit in the `4df2ebe`
+packaging rehearsal. The [training fixture](integration/testdata/torch_gpu/README.md)
+uses the ordinary CLI and daemon. The GPU mode requires a disposable
+physical Worker, separate local permissions and an explicit full UUID.
+
+We ran CPU mode on x86-64 in a private Bubblewrap environment with
+loopback only, virtual GPU capacity and no physical devices passed
+through. A voter and Worker linked the same trainer and Python 3.13
+tree as read-only inputs. The test supplied PyTorch 2.11.0+cu130
+and its libraries separately through read-only paths. All tensor
+operations used the CPU. Constructing the SGD optimizer initially
+failed when Python couldn't resolve a username. Setting
+`TORCHINDUCTOR_CACHE_DIR` under `GDAC_TMP` let the training run finish.
+
+Six jobs exercised uninterrupted training, manual pause, preemption,
+the higher-priority job, cooperative cancel and forced termination.
+Both resumed runs matched the reference sample order, parameters and
+momentum buffers. Each successful job finalized once. The other two
+skipped finalization. The test checked release and removal of the
+allocation before accepting the result. This does not establish
+physical GPU access, CUDA loading, driver cleanup or cross-host routing.
+
 ## Beta 1 candidate checks
 
 The [Unix GPU review](docs/design/BETA_1_REVIEW.md#unix-gpu-接入评估)
@@ -149,7 +174,7 @@ We compiled the [CUDA fixture](integration/testdata/unix_cuda.c) against
 the guest's glibc 2.35 before submission. The physical lab uses its own
 test policy. The regular build's `--allow-unix` cannot enable this path.
 
-[TestUnixPhysicalWorkerLab](integration/unix_gpu_lab_test.go) passed in
+[TestUnixPhysicalWorkerLab](integration/unix_gpu_legacy_lab_test.go) passed in
 5.83 s. Job `f1361448a1df6402f996381c82c837fe` ran once as UID 45101.
 The assigned UUID, CUDA UUID and kernel mapping agreed on `/dev/nvidia1`.
 The export contained 42 and the finalization marker. The input digest
