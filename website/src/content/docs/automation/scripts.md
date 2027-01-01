@@ -71,7 +71,7 @@ An `unknown` result doesn't prevent exit 0 if a different node fits.
 | `ready` | `local` |
 | `transferable` | `transfer` |
 | `blocked` | `node_id`, `node_label`, `ram`, `vram`, `no_gpu`, `gpu_match`, `gpu_set`, `hardware`, `missing_inputs`, `cpu_disabled` (Alpha 3) |
-| `blocked` (Beta 1) | `gpu_start_missing`, `gpu_reference`, `gpu_node`, `gpu_missing` |
+| `blocked` (Beta 1) | `gpu_start_missing`, `gpu_reference`, `gpu_node`, `gpu_missing`, `runtime_unavailable` |
 | `unknown` | `resource_unavailable`, `gpu_unverified`, `gpu_start_pending` (Beta 1) |
 
 When [following another job](/gdac/reference/job-file/#following-a-job),
@@ -82,6 +82,14 @@ example because the target was cancelled before it started. Retrying
 that check won't give it one. Check the saved ID for `gpu_reference`.
 `gpu_node` points to the wrong node and `gpu_missing` to a missing
 physical GPU on the right node.
+
+For `runtime_unavailable`, read the reason and inspect the node.
+If you've repaired the runtime, [refresh the report](/gdac/guides/runtime-setup/)
+on the execution node. The two checks answer different questions.
+`gdac check` evaluates the job against the last report.
+`gdac --json runtime check native` updates Native's result on a
+running node and exits 0 even when `runtimes.native.status` is
+`unavailable`.
 
 The code `cpu_disabled` means the node accepts no CPU-only jobs.
 A `missing_inputs` result can include a matching

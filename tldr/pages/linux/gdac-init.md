@@ -25,7 +25,7 @@
 
 - Check the local execution backend after creating or joining a network (Beta 1):
 
-`gdac runtime setup native`
+`gdac runtime check --all`
 
 - Start the local daemon after creating or joining a network:
 

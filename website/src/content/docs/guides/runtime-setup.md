@@ -1,238 +1,157 @@
 ---
 title: Check a node before running jobs
-description: Check Native and venv on an execution node, choose when to enable Unix identities and test a small workload before copying data.
+description: Check local runtimes, decide whether a rented host can run trusted jobs under Unix accounts and test a small workload before moving data.
 prev: false
 next: false
 ---
 
-The time to find out whether a rented machine can run your job is
-before you send it the dataset. A shell in the provider's terminal
-may run Python perfectly well and still lack permission to start the
-same interpreter inside Bubblewrap.
+A rented machine can give you a perfectly good Python prompt and
+still refuse to start Python inside Bubblewrap. It's worth finding
+out which kind of machine you rented before sending it a dataset.
 
-The examples below use **Beta 1**. Check
-`gdac help runtime setup` on the execution node. Alpha releases
-require Bubblewrap for Native and venv. They don't have this command.
-
-If you need a GPU, start with a host where Bubblewrap works. On a
-rented container that can't run Bubblewrap, the Beta 1 development
-build has a narrower option for [one dedicated NVIDIA GPU](#one-dedicated-nvidia-gpu).
-Check that `gdac help runtime setup` lists `--allow-unix-gpu`. Earlier
-builds with only `--allow-unix` support CPU jobs on that backend.
+The commands here require **Beta 1**. Alpha releases require
+Bubblewrap for Native and venv.
 
 ## Check the machine that will run the command
 
-Run setup **locally on the Compute or Worker**, using the account and
-node directory you intend to use for `gdacd`. For a new network, run
-it after `gdac init`. For a disposable CPU test on a machine with no
-GPU, `gdac init --virtual 16GiB` gives the scheduler a simulated card.
-The shell commands still run. For an invited worker, run setup after
-[`gdac network join`](/gdac/guides/add-a-worker/#using-two-physical-machines).
-In either case, check the node before `gdac start`. A worker can take
-queued jobs as soon as it comes online.
+After `gdac init` or [joining a network](/gdac/guides/add-a-worker/),
+run this on the Compute or Worker.
 
 ```sh
-gdac runtime setup native
+gdac runtime check --all
 ```
 
-This checks the local execution path. It doesn't submit a job or
-authorize a new way to run one. If you keep multiple deployments,
-put `--dir NODE_DIR` after `native`, or set `GDAC_NODE_DIR`. Use the
-**node directory** containing `config.json`. Run the command in a
-local shell. The TUI and remote routing with `--via` are unavailable
-for setup.
+For example, a workstation with Bubblewrap and uv might report
 
-If the report says `bubblewrap`, you can [try a job](#test-the-workload)
-without changing the configuration. Runtime selection happens before
-user code runs. An error in a build script or a training command
-won't cause GDAC to try the command again under a different backend.
+```text
+Runtimes on desk
+  native      available (bubblewrap)
+  venv        available (bubblewrap)
+  docker      unavailable  Docker CLI or engine unavailable
+```
 
-Native and venv share the node's isolation settings. A venv also
-needs [uv and a compatible interpreter](/gdac/book/setting-up-an-environment/).
-Docker has its own engine and image requirements.
+You can submit a Native job on this machine. If you want Docker,
+start the engine and run `gdac runtime check docker`. That refreshes
+Docker's result alone. Native and venv have separate results even
+when they use the same backend.
 
-## If Bubblewrap is unavailable
+All three runtimes come configured. **You can go straight from
+`gdac init` to `gdac start`.** The daemon checks them at startup.
+A running daemon performs subsequent checks itself and publishes
+the results with its next node report. From another machine, use
+`gdac node inspect desk` to read that report.
 
-Check the diagnostic before making any changes. A missing executable
-and a host policy that prevents namespace creation need different fixes.
-If your host permits Bubblewrap, check its installation first.
+On a stopped node the check uses the caller's account and environment.
+Use the account that will run `gdacd`. The result is a preview and
+doesn't change the next startup. To select a different node directory,
+put `--dir NODE_DIR` after the runtime name or `--all`. Checks are
+local. You can't trigger them with `--via` or from the dashboard.
 
-The administrator can allow GDAC to run each job under a separate
-low-privilege Unix identity with Landlock restrictions. Use this option
-only with trusted hosts, operators and code. Jobs share the node's
-network. On [Landlock ABI 8](https://docs.kernel.org/userspace-api/landlock.html),
-access to other services' filesystem sockets also depends on Unix
-permissions.
+For scripts, run `gdac --json runtime check native` and read
+`runtimes.native.status`. A completed check exits successfully even
+when it reports `unavailable`. The scheduler skips that node for new
+jobs known to need the unavailable runtime. Running jobs continue.
+If a job names an environment package, the node may first need to
+obtain the definition to find out which runtime it uses.
 
-### Prepare the node
+A check doesn't run your training command, install dependencies,
+reserve a GPU or copy data. A specific interpreter, input directory
+or CUDA operation can still fail when you try the job.
 
-1. Check that the provider allows a root-owned daemon to change user
-   and group IDs. Setup and `gdacd` must run as root for this backend.
-   The kernel must provide Landlock ABI 8 or later.
-2. Reserve 1 to 4,096 consecutive user IDs and the matching group IDs,
-   plus one separate group for reading inputs. Use numbers from 10000
-   through 65533. Check for conflicts with logins, services, directory
-   services and other deployments. Setup doesn't create accounts.
-3. Use a dedicated, root-owned node path with no symlinks or untrusted
-   writers. Give the read group search permission on the directories
-   leading to the node and on the node directory itself. For example,
-   if the node lives at `/srv/gdac/nodes/lab`, the group must be able
-   to traverse `/srv`, `gdac`, `nodes` and `lab`. It doesn't need to
-   list their contents. Keep client credentials and keys private.
-   Check the path to `gdac` and `gdacd` as well. If you unpack them
-   under `/root`, the job's UID may be unable to reach either program
-   even when both files are executable. Install them in a directory
-   the job identities can traverse. Leave `/root` private.
+## When Bubblewrap is unavailable
 
-**Size the range for distinct jobs.** A job acquires its identity
-during preparation. It keeps that identity even if an input check
-subsequently fails or its environment is cleaned up. A range of 16 pairs
-can serve at most 16 such jobs, even if they run one at a time. Setup
-refuses to replace an existing range.
+If Bubblewrap is missing and the host permits user namespaces,
+[install and test it](/gdac/installation/#prepare-to-run-jobs) first.
+Some providers restrict namespace creation in their containers.
+One rental we tested supported Landlock ABI 8. Two more with
+the same GPU model refused namespace creation and had no usable
+Landlock interface. The Unix backend needs neither feature. If the provider offers a mode without a GPU, check there
+first and repeat the check after moving to a different host.
 
-### Enable the Unix backend
+### Decide who can run code here
 
-For example, suppose the administrator has reserved **45101 through
-45116** for the matching pairs and **45120** for the read group.
-Use the values reserved on your machine.
+On a machine dedicated to people and programs you trust, the local
+administrator can allow Native and venv to use separate low-privilege
+Unix identities. This permission applies to **every eligible job**,
+including queued work and dependency builds. Bubblewrap still takes
+precedence when it works. Docker keeps its own execution model.
+
+A Unix job can reach anything its account and groups can access,
+including files outside its working directory, local services and
+host shared memory. An undeclared dataset readable by the same group
+may be readable by the job. Keep private keys, tokens and control
+files private. Never put credentials in a package.
+
+GDAC protects managed inputs against writes. For `package link`,
+the host administrator controls access to the original files.
+An input that is group-writable on disk may still be writable by the
+job. Give the job group read access only, or import a managed copy.
+
+The scheduler still accounts for RAM and GPUs. The runtime sets
+`CUDA_VISIBLE_DEVICES` from the allocation. Programs must honor it.
+A program that ignores the variable may reach other devices, even
+from a CPU-only job. Leave the option off if you need stronger limits.
+
+### Enable Unix execution locally
+
+Start with a stopped, dedicated node. The Unix backend requires a
+root-owned daemon and a private node directory. The daemon must be
+able to switch to unprivileged user and group IDs. The job itself
+runs under its own numeric identity.
+
+1. Reserve UID and GID pairs **45000 through 49095** and a separate
+   read group **44999** for this deployment. Check other services,
+   network accounts and containers sharing these IDs. GDAC checks
+   local account files and ID mappings. It creates no login accounts.
+   Each Unix job keeps its pair across attempts and after environment
+   cleanup. The default range can accommodate 4,096 distinct jobs.
+   When the range fills up, preparing a new Unix job fails.
+2. Install both executables somewhere the job identities can reach.
+   Use a dedicated deployment outside private home directories. For
+   example, choose `GDAC_ROOT=/srv/gdac` **before enrollment**. The
+   read group needs search permission on `/srv/gdac` and
+   `/srv/gdac/nodes`. On a newly created private deployment, the
+   administrator can give just these two directories group 44999
+   and mode `0710`. Keep the node directory itself private. GDAC
+   handles access inside it. Leave home directory permissions alone.
+3. Enable the option before receiving managed copies. New copies can
+   be prepared for the read group as they arrive. Existing copies
+   and external directories keep their original permissions.
+
+For a worker named `lab` in that deployment, run locally as root.
 
 ```sh
-gdac runtime setup native --allow-unix --uid-range 45101-45116 --read-gid 45120
-gdac --json runtime setup native
+gdac node allow-unsandboxed on --dir /srv/gdac/nodes/lab
+gdac runtime check --all --dir /srv/gdac/nodes/lab
 ```
 
-Read the second report. `backend` tells you which implementation the
-check selected. `unix_allowed` tells you whether the node permits the
-alternative. A repeat check should report `changed: false`. Bubblewrap
-takes precedence where available. Successful opt-in saves
-`runtime-native.json` in the node directory. If the daemon was already
-running, [restart it](/gdac/installation/#upgrade-a-network) during a
-maintenance window. Repeating setup won't restart it for you.
-
-Also read `unix_ipc` when the Unix backend is enabled.
-
-| Value | What to expect when running under `unix-landlock` |
-| --- | --- |
-| `private-sockets` | The job can use private sockets. POSIX semaphores are unavailable. Python's `multiprocessing.Pool` and `SimpleQueue` can fail even when a child starts successfully. |
-| `private-shm` | The attempt gets a private 64 MiB `/dev/shm`. Test the application's actual pool and batch size. |
-
-Neither mode gives a job access to the host's shared `/dev/shm`.
-An input may still be on a writable filesystem. The job's permissions
-prevent it from writing to the input. Applications that insist on a
-read-only mount flag may reject it.
-
-## One dedicated NVIDIA GPU
-
-This experimental path is for a **physical Worker** with exactly one
-visible, full NVIDIA GPU. Use Native and one CUDA process. GPU jobs
-using venv, shared cards, MIG and multiple GPUs fall outside this path.
-See [the tests on rented containers](/gdac/transparency/#testing-on-rented-containers)
-for what has run on actual hardware.
-
-Enable the Unix backend first. Confirm that the report selects
-`unix-landlock` and that the card is idle. On the worker itself, run
+Check for `available (unix)` or `available (bubblewrap)` on the runtime
+you need. Start the worker only when you're ready for queued jobs.
 
 ```sh
-nvidia-smi --query-gpu=uuid,name,memory.used --format=csv
-nvidia-smi --query-compute-apps=gpu_uuid,pid --format=csv
+gdac start --dir /srv/gdac/nodes/lab
 ```
 
-The first command should show one card with at most 64 MiB in use.
-The second should show no compute processes. Keep other workloads off
-this GPU. The local root administrator can now authorize the card.
-Replace `GPU-UUID` with the full value from the first command, including
-the `GPU-` prefix.
+To withdraw permission, let jobs finish, stop the daemon and run
+`gdac node allow-unsandboxed off` with the same directory. Stopping
+the daemon alone doesn't stop existing commands. A network Admin
+can't change this setting remotely.
 
-```sh
-gdac runtime setup native --allow-unix-gpu GPU-UUID
-gdac --json runtime setup native
-```
-
-Check `unix_gpu` against the card and read `unix_gpu_idle_mib`. GDAC
-records that idle reading on the worker. It checks the device mapping,
-compute processes and memory again before starting training and before
-handing the card back. A missing reading or memory still above that
-baseline can delay the next job. If the provider replaces the card,
-GDAC won't transfer permission to the new UUID. Restart a running
-daemon after changing the configuration.
-
-Setup doesn't run CUDA. Try a small job before sending a dataset.
-Here's a job file for a worker called `lab` with a working system
-`python3` and a CUDA build of PyTorch.
-
-```toml
-name = "check-cuda"
-
-[requires]
-ram = "2 GiB"
-
-[requires.node]
-id = "lab"
-
-[requires.gpu]
-count = 1
-vram = "2 GiB"
-exclusive = "gpu"
-
-[commands]
-start = """
-exec python3 -c 'import torch
-x = torch.tensor(7, device="cuda")
-print((x * 6).item())'
-"""
-```
-
-Save this as `check-cuda.toml`. Use `gdac check check-cuda.toml`, then
-`gdac submit check-cuda.toml`. The actual job should print `42` in
-`gdac logs JOB_ID`. A successful check alone can't tell you whether
-PyTorch can initialize the driver.
-
-Use `exec` in both `start` and `resume`. The shell then becomes the
-Python process and keeps the PID that can read its own memory map.
-Launching Python as a child gives it a different PID. Start with
-`num_workers=0` for a PyTorch data loader.
-
-If Python lives in the administrator's home directory, leave that
-directory private. You can declare a self-contained Python distribution
-as a [read-only input](/gdac/book/working-with-packages/) and use
-`exec inputs/python/bin/python3 inputs/code/train.py`. Include the
-libraries it needs. A venv with links back to the original interpreter
-won't work as a portable tree.
-
-Some PyTorch versions look up a username when creating the compiler
-cache, even when you only construct an SGD optimizer. A numeric job
-identity may have no username. If you see `No username set in the environment`,
-put this line before `exec` in each training command.
-
-```sh
-export TORCHINDUCTOR_CACHE_DIR="$GDAC_TMP/torchinductor"
-```
-
-## Python and input files
-
-### Will a Python lockfile be enough?
-
-The Unix backend builds a venv with `uv` in offline mode and a private
-cache. A lockfile can identify the exact wheel you need without providing
-the wheel itself. Try the real dependency set before moving the dataset.
-If the system interpreter already has everything you need, you can use
-Native and call `python3` directly.
+The local field is `allow_unsandboxed` in the node's `config.json`.
+It defaults to false. Old experimental Unix grants don't enable it.
+For a different reserved range set `unix_first`, `unix_last` and
+`unix_read_gid` before first use. Choose up to 4,096 pairs in
+10000–65533 and a separate group in that interval. Keep the range
+stable for the deployment. Drain experimental workers with their
+original binaries before upgrading.
 
 ### The daemon can read my files. Can the job?
 
 A successful [package link](/gdac/book/working-with-packages/) tells
-you the daemon could register a directory. The job can have a different
-Unix identity. It needs search permission on each parent directory,
-and read access to the input files. A readable dataset under a private
-home directory may still be unreachable.
-
-Enable the backend before transferring new managed copies. GDAC can
-prepare those copies for the read group as they arrive. It leaves the
-permissions of existing copies and linked directories alone.
-
-Use a dedicated data directory the administrator has made accessible
-to the read group. Keep private keys, other credentials and node state
-out of that directory. Leave the permissions of home directories alone.
+you the daemon could register the directory. The job needs search
+permission on every parent directory and read access to the files.
+A readable dataset under a private home can still be unreachable.
+Put shared data in a dedicated location the read group can reach.
 
 ## Test the workload
 
@@ -271,3 +190,53 @@ access. See [Add a worker](/gdac/guides/add-a-worker/).
 Repeat the checks if the provider moves the instance or changes the
 devices it exposes. See [what we've tested on rented containers](/gdac/transparency/#testing-on-rented-containers)
 for the limits of the current evidence.
+
+## Test a GPU
+
+For a worker called `lab` with a CUDA build of PyTorch installed for
+the system Python, try this small calculation. It requests exclusive
+use of a single card so you can check the result on an idle GPU.
+You can request shared access or multiple cards for other jobs.
+
+```toml
+name = "check-cuda"
+
+[requires]
+ram = "2 GiB"
+
+[requires.node]
+id = "lab"
+
+[requires.gpu]
+count = 1
+vram = "2 GiB"
+exclusive = "gpu"
+
+[commands]
+start = """
+exec python3 -c 'import torch
+x = torch.tensor(7, device="cuda")
+print((x * 6).item())'
+"""
+```
+
+Save this as `check-cuda.toml`. Use `gdac check check-cuda.toml`, then
+`gdac submit check-cuda.toml`. The actual job should print `42` in
+`gdac logs JOB_ID`. A successful check alone can't tell you whether
+PyTorch can initialize the driver.
+
+If Python lives in the administrator's home directory, leave that
+directory private. You can declare a self-contained Python distribution
+as a [read-only input](/gdac/book/working-with-packages/) and use
+`exec inputs/python/bin/python3 inputs/code/train.py`. Include the
+libraries it needs. A venv with links back to the original interpreter
+won't work as a portable tree.
+
+Some PyTorch versions look up a username when creating the compiler
+cache, even when you only construct an SGD optimizer. A numeric job
+identity may have no username. If you see `No username set in the environment`,
+put this line before `exec` in each training command.
+
+```sh
+export TORCHINDUCTOR_CACHE_DIR="$GDAC_TMP/torchinductor"
+```

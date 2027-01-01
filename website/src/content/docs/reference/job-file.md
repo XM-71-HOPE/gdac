@@ -133,9 +133,9 @@ queue and preemption rules apply. See the [preprocessing example](/gdac/book/fro
 | `same_as` (Beta 1) | Unset | Follow the first confirmed placement of another GPU job, or keep this job's first placement with `"self"`. |
 | `exclusive` | `"none"` | `"gpu"` reserves the selected cards exclusively. `"node"` reserves the node exclusively. |
 
-For the experimental [Unix GPU backend](/gdac/guides/runtime-setup/#one-dedicated-nvidia-gpu),
-request one card with `exclusive = "gpu"` or `exclusive = "node"`.
-Use Native and start the CUDA process with `exec`.
+On a node using [Unix execution](/gdac/guides/runtime-setup/),
+programs must honor `CUDA_VISIBLE_DEVICES`. GPU exclusivity governs
+what GDAC schedules. It doesn't prevent a program from opening devices.
 
 Names and labels match exactly. Vendor and model comparisons ignore
 case, trim whitespace and collapse repeated whitespace. A request
@@ -265,8 +265,8 @@ For `venv`, `project = "code"` selects the declared input alias
 `code` for `uv sync --locked`. Alternatively, `dependencies = ["numpy==2.2.6"]`
 installs those packages. Each entry must be nonblank and may not
 start with `-`. Runtime preparation can download dependencies or
-images even when `auto_transfer` is off. The [Unix backend](/gdac/guides/runtime-setup/)
-prepares venvs offline with a private cache. See [Setting Up an Environment](/gdac/book/setting-up-an-environment/).
+images even when `auto_transfer` is off.
+See [Setting Up an Environment](/gdac/book/setting-up-an-environment/).
 
 **Alpha 3** adds two independent venv settings. Set `python = "3.12"`
 under `[environment.config]` for an inline venv, or under `[config]` in
@@ -312,7 +312,7 @@ different root.
 | --- | --- |
 | `GDAC_JOB_ID`, `GDAC_ATTEMPT_ID`, `GDAC_NODE_ID` | Identity of the job, attempt and executing node. |
 | `GDAC_JOB_DIR` | The directory each command starts in (`.`). |
-| `GDAC_INPUTS` | `inputs/`, with one read-only directory per declared alias. |
+| `GDAC_INPUTS` | `inputs/`, one directory per alias. Treat these as read-only. [Unix permissions](/gdac/guides/runtime-setup/) govern linked files on the Unix backend. |
 | `GDAC_OUTPUTS` | `outputs/`, writable across attempts of the same job. |
 | `GDAC_TMP`, `TMPDIR` | `tmp/`, fresh for each attempt. |
 | `GDAC_PROGRESS` | File for an optional UTF-8 status message of up to 256 bytes. |

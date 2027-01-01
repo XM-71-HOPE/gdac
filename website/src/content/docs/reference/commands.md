@@ -419,23 +419,27 @@ removes that protection. Only `--apply` performs manual cleanup.
 
 | Command | Purpose |
 | --- | --- |
-| `gdac runtime setup native` | Check the local backend for Native and venv. Run on the execution node after initialization or enrollment. |
+| `gdac runtime check NAME` | Refresh one runtime or use `--all` in place of the name. |
+| `gdac runtime setup NAME` | Report that the built-in runtime is already configured. This changes nothing. |
+| `gdac node allow-unsandboxed on` | Permit Unix execution locally for trusted jobs. Use `off` to withdraw permission. |
 
-The command uses the same node directory as `gdac start`. Pass
-`--dir NODE_DIR` after `native` to select another local directory. There is no remote
-setup through `--via`. Use `gdac --json runtime setup native` to see the
-selected `backend`, whether `unix_allowed` is set and whether the
-configuration `changed`.
+Run these commands on the Compute or Worker. Use `native`, `venv`
+or `docker` for `NAME`. Put `--dir NODE_DIR` after the name, `--all`,
+`on` or `off` to select another local node directory. These operations
+are unavailable through `--via` and the dashboard.
 
-To allow CPU jobs on the experimental Unix backend, the local root administrator
-supplies `--allow-unix`, `--uid-range FIRST-LAST` and `--read-gid GID`
-together. Read [the setup guide](/gdac/guides/runtime-setup/) before
-choosing IDs. Restart a running daemon after first enabling this option.
-Check `unix_ipc` and `diagnostics` for limits on shared memory.
+The daemon checks all three runtimes at startup. While it's running,
+`gdac runtime check --all` refreshes all three results. Checking one
+leaves the others alone. The next node report carries the changes.
+On a stopped node you get a preview using the current account.
 
-After CPU setup, `gdac runtime setup native --allow-unix-gpu GPU-UUID`
-can authorize [one dedicated NVIDIA GPU](/gdac/guides/runtime-setup/#one-dedicated-nvidia-gpu)
-on a physical Worker. Use its full UUID. The local report includes
-`unix_gpu` and the initial idle reading `unix_gpu_idle_mib` when
-authorized. This option requires Native, exclusive access and a single
-CUDA process. Restart the daemon after changing setup.
+For automation, use `gdac --json runtime check native` and inspect
+`runtimes.native.status`. A completed check exits with code 0 even
+when the runtime is `unavailable`. An `available` result includes
+the backend. Built-in runtimes never need a separate setup step.
+
+Only a local root administrator with the daemon stopped can change
+`allow_unsandboxed`. It defaults to false. Native and venv prefer
+Bubblewrap even when the option is on. Read [the runtime guide](/gdac/guides/runtime-setup/)
+before enabling Unix execution. Jobs can access files their Unix
+identity can reach and must respect GPU assignments.

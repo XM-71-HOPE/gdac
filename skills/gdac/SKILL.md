@@ -106,29 +106,24 @@ start = "python inputs/code/train.py --data inputs/books --out outputs/"
 
 - RAM is per job, VRAM per GPU. For multiple GPUs set `count` in
   `[requires.gpu]`. All must fit on one node.
-- Before moving data to a rental, check the execution node. Alphas need
-  Bubblewrap for Native and venv. On Beta 1, look for `gdac help runtime setup`.
-  After enrollment, run `gdac --json runtime setup native` locally with the
-  daemon's account and node directory. Omit `--via`. Report the selected
-  backend or diagnostic. A local check doesn't grant access to the queue.
-- Only use `--allow-unix` with explicit host administrator authorization
-  and reserved IDs supplied for this node. Each job retains its ID pair.
-  This grants CPU access only. If `unix_ipc` is `private-sockets`, report
-  the lack of POSIX semaphores before trying Python pools or queues.
-  Coordinate a daemon restart after opt-in. Never guess IDs, relax home
-  permissions, expose credentials or run an unconfined command to get
-  around a failed check. Check that the job identity can reach the GDAC
-  binaries, traverse the parent directories of any linked inputs and
-  read the files.
-- On `unix-landlock`, check for `--allow-unix-gpu` in local help and an
-  existing `unix_gpu` in the setup report before scheduling GPU work.
-  Only a local root administrator with separate, explicit authorization
-  may grant the full UUID of one dedicated idle NVIDIA GPU on a physical
-  Worker. Use Native, one GPU, `exclusive = "gpu"` or `"node"`, and
-  `exec` for one CUDA process in both start and resume. For PyTorch,
-  start with `num_workers=0`. Verify a small calculation and resource
-  release. On failure, report the blocker. Never silently switch to CPU,
-  use a lab build or relax isolation. GPU venv jobs need Bubblewrap.
+- Before staging data, check the execution node. Alphas require Bubblewrap
+  for Native and venv. On Beta 1, look for `gdac help runtime check`.
+  On the Compute or Worker, run `gdac --json runtime check --all` or
+  `gdac --json runtime check native`. Inspect `runtimes.native.status` and
+  the backend or reason. An unavailable runtime still gives exit code 0.
+  A job check can report `runtime_unavailable` based on the last report.
+  Omit `--via` from runtime checks. A running daemon refreshes its report. On a stopped node
+  use the daemon account for a preview. From elsewhere read the latest
+  report with `gdac node inspect NODE`. Built-ins need no setup.
+  `gdac runtime setup NAME` doesn't install tools or grant permission.
+- The local node option `allow_unsandboxed` is off by default. Never
+  enable it to work around a failed job. Changing it requires explicit
+  authorization from the machine owner, local root and a stopped daemon.
+  Review the runtime guide with the owner first. Only run trusted code on
+  a Unix backend. Respect assigned devices and check permissions for the
+  job's Unix identity. Linked files may be writable and other group-readable
+  data may be accessible. Keep credentials out of inputs and shared paths.
+  Never relax home directory permissions. Report any blocker.
 - Verify the actual launcher, pool or queue and GPU initialization with
   a small scheduled job before staging a large dataset. A single child
   can work while a pool fails to create locks. A CPU pass proves nothing
@@ -140,7 +135,7 @@ start = "python inputs/code/train.py --data inputs/books --out outputs/"
   GPU on an older build. Constrain `[requires.node]` with `id = "desk"`
   if data must stay on that node. Check sharing and RAM even if CPUs are idle.
 - The shell is `/bin/sh -c`. Use `bash inputs/code/train.sh` for Bash.
-  Inputs are read-only. Save results and checkpoints in `outputs/` across
+  Treat inputs as read-only. Save results and checkpoints in `outputs/` across
   attempts. Each attempt gets a fresh `tmp/`. Keep services in the foreground.
   Use a loopback listener for a local service. Verify readiness separately
   from process start. For graphics, test the actual backend in a small
@@ -148,8 +143,7 @@ start = "python inputs/code/train.py --data inputs/books --out outputs/"
 - For system tools, omit the environment tables. For a registered environment,
   use `[environment]` with only `package = "envs/train@1.0.0"`. The caller's
   activated venv does not carry over. uv and Docker can download dependencies
-  even when `auto_transfer = false`. The Unix backend builds venvs
-  offline with a private cache. Check dependency availability separately.
+  even when `auto_transfer = false`. Check dependency availability separately.
 - **Python selection and read-only venvs (Alpha 3)**. Use `python = "3.12"` under
   `[environment.config]` to request the node's `/usr/bin/python3.12`.
   Confirm availability separately. Set `writable = false` under

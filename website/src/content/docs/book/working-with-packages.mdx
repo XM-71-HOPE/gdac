@@ -48,9 +48,10 @@ gdac package inspect datasets/project-a@1.3.0
 ```
 
 GDAC reads the files to record what belongs to this version. The
-directory itself is now the replica. The job sees read-only files,
-but your editor on `desk` can still change them. Keep this directory
-intact for as long as you use the link.
+directory itself is now the replica. Your editor on `desk` can still
+change it. Keep the directory intact for as long as you use the link.
+On a node using [Unix execution](/gdac/guides/runtime-setup/), give
+the job's group permission to read the files and leave writes disabled.
 
 That arrangement is less convenient for the training code. You may
 want to start editing tomorrow's experiment while today's is still in

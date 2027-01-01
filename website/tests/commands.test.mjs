@@ -26,7 +26,7 @@ test('tldr command paths and options appear in the Alpha 3 or later help', t => 
     for (const [, description, line] of source.matchAll(/^- (.+):\n\n`gdac (.+)`$/gm)) {
       if (!scripts && description.includes('(Alpha 4)')) continue;
       if (description.includes('(Beta 1)')) {
-        if (line.startsWith('runtime setup ') ? !runtime : !submitHelp.includes('--gpu-same-as')) continue;
+        if (line.startsWith('runtime ') ? !runtime : !submitHelp.includes('--gpu-same-as')) continue;
       }
       const args = line.replace(/^(?:--json |--(?:via|request-id) \S+ )+/, '');
       const path = args.match(/^[a-z][a-z-]*(?: [a-z][a-z-]*)*/)[0].split(' ');
@@ -68,13 +68,17 @@ test('command tables match the CLI help index and its groups', () => {
   }
   if (process.env.GDAC_TEST_PROFILE?.startsWith('alpha')) assert.ok(!setup, 'Unexpected runtime setup');
   if (setup) {
-    const usage = execFileSync(cli, ['help', 'runtime', 'setup'], { encoding: 'utf8' });
+    const usage = (...path) => execFileSync(cli, ['help', ...path], { encoding: 'utf8' });
     const guide = readFileSync(new URL('../src/content/docs/guides/runtime-setup.md', import.meta.url), 'utf8');
-    for (const flag of ['--dir', '--allow-unix', '--uid-range', '--read-gid', '--allow-unix-gpu']) {
-      for (const source of [usage, betaDocs, guide]) assert.ok(source.includes(flag), flag);
+    const check = usage('runtime', 'check');
+    for (const flag of ['--dir', '--all', '--json']) {
+      for (const source of [check, betaDocs, guide]) assert.ok(source.includes(flag), flag);
     }
-    assert.ok(guide.includes('gdac --json runtime setup native'));
-    assert.match(usage, /runtime setup native/);
+    for (const source of [usage('node', 'allow-unsandboxed'), betaDocs, guide]) {
+      assert.ok(source.includes('gdac node allow-unsandboxed on'));
+    }
+    assert.ok(guide.includes('gdac --json runtime check native'));
+    assert.match(usage('runtime', 'setup'), /runtime setup NAME/);
   }
   const source = setup ? page : jobActions.length ? alphaDocs : common;
   const rows = [...source.matchAll(/^\| `gdac ([^`]+)` \|/gm)].map(m => m[1]);
@@ -154,7 +158,7 @@ test('the skill can distinguish the available job, input and storage operations'
   const help = (...path) => execFileSync(cli, ['help', ...path], { encoding: 'utf8' });
   const skill = readFileSync(new URL('../../skills/gdac/SKILL.md', import.meta.url), 'utf8');
   if (/^  runtime\s/m.test(help())) {
-    for (const token of ['--allow-unix-gpu', 'unix_gpu', 'num_workers=0']) {
+    for (const token of ['allow_unsandboxed', 'runtime check', 'runtimes.native.status']) {
       assert.ok(skill.includes(token), token);
     }
   }
@@ -166,7 +170,7 @@ test('the skill can distinguish the available job, input and storage operations'
     assert.equal(help(path).includes(token), hasWorkloads, path + ' ' + token);
   }
   for (const command of ['package link', 'package inspect', 'fetch', 'check', 'submit',
-    ...(/^  runtime\s/m.test(help()) ? ['runtime setup'] : []),
+    ...(/^  runtime\s/m.test(help()) ? ['runtime setup', 'runtime check'] : []),
     ...(hasWorkloads ? ['node storage', 'node roots', 'job export', 'package export', 'job retry-publish'] : []),
   ]) {
     const usage = help(...command.split(' ')).split('\n')[0];

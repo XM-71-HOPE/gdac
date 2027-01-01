@@ -110,10 +110,9 @@ before copying a dataset. It needs Alpha 4 or later and Python 3 on
 `lab`. Here `lab` is the GDAC worker. Python will start a child process
 of its own on that machine.
 
-On a Beta 1 worker using `unix-landlock`, check
-[`unix_ipc`](/gdac/guides/runtime-setup/#enable-the-unix-backend)
-first. The pool in this example needs semaphores. If the report says
-`private-sockets`, use the single-process check in the setup guide instead.
+Python can start a child process on a machine where a pool still
+fails to create a semaphore. This example asks the pool to do some
+work and return the result to its parent.
 
 ```sh
 gdac_desk submit --node-id lab --ram 1GiB -- 'exec python3 -I -c "
@@ -181,11 +180,10 @@ take work from a live queue.
   A separate `gdac init` would create another network.
   Replace both example hostnames with your own. Remove the private
   invitation after enrollment.
-- On **Beta 1**, [check the runtime](/gdac/guides/runtime-setup/)
-  on the worker with `gdac runtime setup native`. Use the same node
-  directory and account the daemon will use. If you need GPU work
-  without Bubblewrap, check the [dedicated GPU requirements](/gdac/guides/runtime-setup/#one-dedicated-nvidia-gpu)
-  before copying any data.
+- On **Beta 1**, [check the runtimes](/gdac/guides/runtime-setup/)
+  on the worker with `gdac runtime check --all`. Use the account and
+  node directory the daemon will use. Before copying a large dataset,
+  try a small job that uses the same libraries and devices.
 - Run `gdac start` on the worker when you're ready for it to take jobs.
 
 The default API and transfer port is TCP 9870. Restrict control

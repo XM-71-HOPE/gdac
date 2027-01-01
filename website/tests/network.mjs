@@ -21,25 +21,30 @@ test('check and run a job on a worker, then transfer a linked dataset once', asy
   if (hasSetup) {
     // Check the enrolled worker before it starts. Never opt the test machine into a new policy.
     const nodeDir = join(dir, 'lab/nodes/lab');
-    const routed = run('desk', ['--via', 'lab', 'runtime', 'setup', 'native'], 1);
-    assert.match(routed.stderr, /--via/);
+    const routed = run('desk', ['--via', 'lab', 'runtime', 'check', 'native'], 1);
+    assert.match(routed.stderr, /--via|locally/);
     const checkNative = (...args) =>
-      JSON.parse(run('lab', ['--json', 'runtime', 'setup', 'native', ...args]).stdout);
+      JSON.parse(run('lab', ['--json', 'runtime', 'check', 'native', ...args]).stdout);
     const first = checkNative();
     assert.equal(first.node, 'lab');
-    assert.equal(first.runtime, 'native');
-    assert.equal(first.backend, 'bubblewrap');
-    assert.equal(first.unix_allowed, false);
-    assert.equal(first.unix_gpu, undefined);
-    assert.equal(first.changed, false);
+    assert.equal(first.runtimes.native.status, 'available');
+    assert.equal(first.runtimes.native.backend, 'bubblewrap');
+    const setup = JSON.parse(run('lab', ['--json', 'runtime', 'setup', 'native']).stdout);
+    assert.equal(setup.configured, true);
+    assert.equal(setup.changed, false);
     const rejected = run('lab', ['runtime', 'setup', 'native', '--allow-unix-gpu',
       'GPU-00000000-0000-0000-0000-000000000001'], 1);
-    assert.match(rejected.stderr, /physical Worker/);
+    assert.match(rejected.stderr, /allow-unix-gpu/);
     assert.deepEqual(checkNative('--dir', nodeDir), first);
     assert.equal(existsSync(join(nodeDir, 'runtime-native.json')), false);
     assert.equal(existsSync(join(nodeDir, 'runtime-native-gpu.json')), false);
   }
   await start('lab');
+  if (hasSetup) {
+    const report = JSON.parse(run('lab', ['--json', 'runtime', 'check', '--all']).stdout);
+    assert.deepEqual(Object.keys(report.runtimes).sort(), ['docker', 'native', 'venv']);
+    assert.equal(report.runtimes.native.backend, 'bubblewrap');
+  }
   const report = run('lab', ['--json', 'jobs'], 1);
   assert.ok(JSON.parse(report.stderr).error.code);
   const check = ['--json', 'check', file, '--details'];

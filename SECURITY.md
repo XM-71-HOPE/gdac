@@ -54,16 +54,17 @@ An `entry` or `worker` can store packages, and a `worker` can run assigned
 jobs. Trust each host with the data it receives. Neither role grants
 control-store credentials or client permission to submit jobs.
 
-In Beta 1, the [optional Unix backend](website/src/content/docs/guides/runtime-setup.md)
-uses dedicated job identities. Use it only on a trusted host. Jobs can
-reach local network services. Keep credentials out of inputs and
-directories shared with jobs. Please report unexpected access to private
-files, another job's private outputs or the daemon's credentials.
+The [optional Unix backend](website/src/content/docs/guides/runtime-setup.md)
+in Beta 1 is for trusted programs and operators. Only the administrator
+of a stopped node can opt in locally. Please report any way to activate
+it remotely, execute a job as the daemon account, obtain GDAC credentials,
+modify managed inputs or access another job's private output.
 
-CPU authorization alone must never grant Unix jobs GPU access. The
-experimental GPU option requires a separate local administrator grant
-for a dedicated physical Worker. Report access to an unapproved device
-or a grant that silently follows a replacement card.
+On this backend the program can use the files and devices its Unix
+identity can reach. This includes group-readable data outside the declared
+inputs and potentially GPUs outside the allocation. Keep SSH keys private,
+protect linked files with host permissions and run code that respects
+device assignments. Jobs share the host's network and shared memory.
 
 For example, when you [publish a dataset from a job](OPERATIONS.md#publish-a-directory),
 GDAC checks the Worker's manifest and records its digest. You still rely

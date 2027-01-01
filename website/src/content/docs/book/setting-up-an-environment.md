@@ -40,10 +40,16 @@ determines which programs it finds there.
 | `venv` | A private Python environment first, then system tools. | `uv` and `/usr/bin/python3`. |
 | `docker` | The selected container image. | A working Docker CLI and engine, with GPU support for physical cards. |
 
-Native and venv also need a way to isolate the command. Both use
-Bubblewrap by default. The Alpha releases require it. On **Beta 1**, you can [check the node](/gdac/guides/runtime-setup/)
-with `gdac runtime setup native`. The administrator does this once
-on the machine. You still choose the Python environment in each job.
+Suppose you install uv on the server while GDAC is running. How
+does GDAC find out? On **Beta 1**, run `gdac runtime check venv` on
+the server. The daemon checks again and reports the result to the
+network. It also checks all three runtimes each time it starts.
+You'll still need the Python version your job requests.
+
+Native and venv use Bubblewrap by default. Alpha releases require
+it. On a rented server that won't run Bubblewrap, the administrator
+can [allow Unix execution for trusted jobs](/gdac/guides/runtime-setup/).
+You can use the same job file in either case.
 
 Docker support is experimental. See [the container requirements](#what-about-containers)
 before choosing an image.
@@ -78,11 +84,6 @@ cache on that node. Use a version of
 NumPy compatible with the interpreter on your nodes. Preparing an
 environment can download dependencies, even when automatic transfers
 of GDAC packages are disabled.
-
-The [experimental Unix backend](/gdac/guides/runtime-setup/#will-a-python-lockfile-be-enough)
-builds its venv offline with a private cache. The NumPy example above
-needs an available distribution. It won't fetch one from PyPI on that
-backend.
 
 ### Choose the interpreter
 

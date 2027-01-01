@@ -173,8 +173,9 @@ What happens to the files depends on how you register them.
 | `gdac package import PATH REF` | A separate copy in managed storage | The replica stays the same. |
 | `gdac package link PATH REF` | The original directory | A changed manifest fails verification. |
 
-Use `link` for a directory you can keep unchanged. A job sees a
-read-only input, but someone on the host can still edit the files.
+Use `link` for a directory you can keep unchanged. Anyone with write
+access on the host can still edit it. On the [Unix backend](/gdac/guides/runtime-setup/),
+that includes jobs whose Unix permissions allow writes.
 Verification is a check at a point in time. After restoring the
 original contents, run `gdac package verify REF` again. To use the
 edited contents, publish a new version.

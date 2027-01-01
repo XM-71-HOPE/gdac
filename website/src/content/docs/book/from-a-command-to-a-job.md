@@ -38,7 +38,7 @@ Now we can use the same command on either node.
 python inputs/code/train.py --data inputs/dataset --lr 0.0001
 ```
 
-The two directories under `inputs/` are read-only. Each job also gets
+Treat the two directories under `inputs/` as read-only. Each job also gets
 its own writable `outputs/` directory. Both runs can save a checkpoint
 as `outputs/latest.pt`, even if they run side by side on the same node.
 

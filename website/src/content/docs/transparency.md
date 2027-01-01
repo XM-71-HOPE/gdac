@@ -58,6 +58,30 @@ checkpoint and continues at the expected step.
 
 ## Testing on rented containers
 
+### Training on one physical GPU
+
+We tested the Beta 1 development build on an AutoDL container with
+one RTX 4080 SUPER. A voter and a Worker ran in the same container.
+Bubblewrap was unavailable. We enabled [Unix execution](/gdac/guides/runtime-setup/)
+on the test Worker and checked that CUDA opened the GPU GDAC assigned.
+
+We trained a small linear model with PyTorch 2.12.1. Halfway through
+one run we paused it. In another, a higher-priority job took the card.
+Both runs resumed from a checkpoint. They processed the same 32 samples
+in the same order and finished with exactly the same parameters and
+optimizer momentum as the uninterrupted run. We also tested cancellation
+and forced termination.
+
+We repeated the uninterrupted run and the pause test with two Python
+processes loading data. The results matched again. Only the main
+training process used CUDA. After the tests the card returned to its
+initial memory usage.
+
+### Earlier experiments
+
+The following rental tests used earlier prototypes. The current
+Unix backend relies on ordinary file permissions. It no longer uses Landlock.
+
 Two rented Linux containers denied the namespace setup that the Alpha
 releases use for Native and venv. On one of them we tested Landlock with
 small, synthetic inputs. Two unprivileged users took turns reading the
@@ -96,40 +120,29 @@ create sockets let `forkserver` start a child. A process pool still
 failed when Python tried to create a lock. The pool worked once we
 gave the attempt a private `/dev/shm` mount.
 
-### What the local setup command checks
+Two later rentals with the same GPU model denied namespace creation
+and had no usable Landlock interface. We stopped at preflight on both.
+A successful test on one rental doesn't tell us which kernel features
+the next one will have.
 
-We tested [runtime setup](/gdac/guides/runtime-setup/) in a disposable
-Linux VM with no external network, no Bubblewrap and no permission to
-create a private mount. Setup rejected a node directory that the job
-couldn't traverse. After we granted the test group search permission,
-setup selected `unix-landlock` with `private-sockets`. A CPU job ran
-under the assigned UID and exported the expected files. It couldn't
-read synthetic markers in the administrator's private directory or
-the VM's shared memory directory.
+### What we've tested with Unix permissions
 
-We repeated setup on an AutoDL instance with a GPU. The ordinary
-development build selected `private-sockets`. Two CPU jobs could each
-read only their own declared input, even though their Unix group could
-read both files. We also restarted the worker during a job, paused it
-and resumed it under the same UID.
+We ran two rounds of tests in a local virtual machine with no external
+network, no Bubblewrap and no Landlock. The worker refused Unix execution
+until the local administrator enabled it. With the worker running, a
+[manual check](/gdac/guides/runtime-setup/) detected a change in directory
+permissions and reported the runtime available again after we restored
+access.
 
-That build rejected a GPU request before dispatch. We ran the CUDA
-calculation again in a separate test network with an experimental
-build that enables GPU access. It returned 42 on the assigned card.
+The jobs couldn't read a private test key, the node configuration or
+another job's private output. They could read a neighboring file that
+their group had permission to read, even though it wasn't an input.
+Managed inputs rejected writes.
 
-The development build now has a separate [local GPU
-permission](/gdac/guides/runtime-setup/#one-dedicated-nvidia-gpu).
-We tested its handoff rules in a VM with simulated driver readings.
-The worker kept the allocation when a compute process remained,
-memory use exceeded the idle reading or the driver query failed.
-We still need to run this build on a physical GPU in the rental.
-
-In two VM tests with different mount permissions, two jobs with
-different UIDs couldn't read each other's outputs or connect to each
-other's private sockets. A TCP connection over loopback worked in both
-configurations. In Native and venv, Python could use a process pool
-with `private-shm`. With `private-sockets`, the child could start and
-use a pipe, but semaphore creation failed.
+Native and venv both ran Python 3.15 process pools. We tested queues,
+loopback connections and Unix sockets. With two simulated GPUs we also
+tested placement, preemption and recovery. These tests didn't run CUDA.
+The earlier rental results above apply only to the prototypes.
 
 In a separate local test with Bubblewrap, two PyTorch CPU jobs each
 used two data loader processes. We stopped one job by force and paused
@@ -137,8 +150,9 @@ and resumed the other. Its final result matched a continuous run.
 That test used simulated GPU capacity and the default backend.
 
 The Alpha downloads still require [Bubblewrap for Native and venv](/gdac/installation/#prepare-to-run-jobs).
-We have yet to verify a complete training run in a rented container,
-training on multiple physical GPUs or execution on a live Docker engine.
+The single-card test didn't cover communication between a rented
+Worker and a voter on another host. We have yet to verify training
+on multiple physical GPUs or execution on a live Docker engine.
 
 ## When a page and the CLI disagree
 

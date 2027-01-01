@@ -267,7 +267,8 @@ template with [resource overrides](website/src/content/docs/reference/job-file.m
 Before submitting, run `gdac check FILE`. It considers only compute nodes
 and workers with a confirmed online heartbeat and evaluates their capacity
 as if idle. A busy 48 GiB GPU can fit a 32 GiB job. An offline 48 GiB GPU
-cannot. The report covers hardware and catalog entries. It does not verify
+cannot. Beta 1 also considers the last runtime report when it knows
+which runtime the job needs. This check does not probe the node, verify
 file contents, prepare an environment, transfer files, run commands or
 reserve resources. Candidates can change before dispatch.
 
@@ -307,8 +308,13 @@ sources. Use the codes in scripts and keep the reason for people.
 | `ready` | `local` |
 | `transferable` | `transfer` |
 | `blocked` | `node_id`, `node_label`, `ram`, `vram`, `no_gpu`, `gpu_match`, `gpu_set`, `hardware`, `missing_inputs`, `cpu_disabled` (Alpha 3) |
-| `blocked` (Beta 1) | `gpu_start_missing`, `gpu_reference`, `gpu_node`, `gpu_missing` |
+| `blocked` (Beta 1) | `gpu_start_missing`, `gpu_reference`, `gpu_node`, `gpu_missing`, `runtime_unavailable` |
 | `unknown` | `resource_unavailable`, `gpu_unverified`, `gpu_start_pending` (Beta 1) |
+
+For `runtime_unavailable`, inspect the node's latest runtime report.
+After fixing the host, run `gdac runtime check NAME` on that machine.
+A queued job can proceed when the next report reaches the scheduler.
+The name may be unknown until the node reads an environment package.
 
 After submitting, use `gdac job JOB` for one job or `gdac plan --live` for
 the whole queue. When no placement is possible, look for the reason next
@@ -1304,22 +1310,20 @@ On the worker, with a fresh root, run the following.
 gdac network join rental.invite --my-host rental.lab.example
 ```
 
-On **Beta 1**, check the enrolled worker locally
-with `gdac runtime setup native` before starting the daemon. Use the
-daemon's account. For a nondefault location, pass `--dir` with the
-node directory. Network Admin access alone doesn't grant permission
-to configure Unix identities on a host. See the [runtime setup guide](website/src/content/docs/guides/runtime-setup.md)
-for the optional Unix backend and tests to run before moving data.
+Beta 1 checks Native, venv and Docker automatically at startup. To test
+the worker before copying data, use `gdac runtime check --all` on the
+worker as the daemon account. To refresh one result while running,
+use `gdac runtime check venv`. Other clients can read the latest report
+with `gdac node inspect NODE`. A failed probe keeps new jobs that need
+that runtime off the node. It doesn't stop running commands.
 
-On a physical Worker with no usable Bubblewrap, `--allow-unix` enables
-CPU work. One dedicated, idle NVIDIA card can be authorized separately
-with `gdac runtime setup native --allow-unix-gpu GPU-UUID`. Check the
-full UUID on the Worker before opting in. This experimental path needs
-Native, an exclusive GPU or node request and one CUDA process. The
-administrator should keep other applications off that card. If a handoff
-stalls, check the UUID, compute processes and memory usage against
-`unix_gpu_idle_mib` in the local setup report. Keep an uncertain job's
-reservation until its state can be reconciled.
+If Bubblewrap can't run, read the [Unix execution guide](website/src/content/docs/guides/runtime-setup.md)
+before enabling `gdac node allow-unsandboxed on`. The setting is local,
+requires root and takes effect on startup. It applies to every eligible
+job on this machine. Keep it off for untrusted users or code. Protect
+external paths with Unix permissions and require jobs to respect the
+devices listed in `CUDA_VISIBLE_DEVICES`. A CPU job may still be able
+to open a GPU device. Earlier lab settings grant no permission.
 
 Once you're ready for the worker to accept jobs, run `gdac start`.
 
@@ -1508,8 +1512,9 @@ already delivered. Certificates issued at initialization last one year.
 ## Environment and retention
 
 Each command starts via `/bin/sh -c` in the job's working directory. Invoke
-`bash train.sh` if a file needs Bash. Paths under `inputs/ALIAS` are
-read-only. The writable `outputs/` survives suspension, cancellation and
+`bash train.sh` if a file needs Bash. Treat `inputs/ALIAS` as read-only.
+On the Unix backend, linked files retain the access rights of the original.
+The writable `outputs/` survives suspension, cancellation and
 environment cleanup. Use `tmp/` for per-attempt coordination. GDAC sets
 `GDAC_JOB_ID`, `GDAC_NODE_ID`, `GDAC_ATTEMPT_ID`, `GDAC_JOB_DIR`,
 `GDAC_INPUTS`, `GDAC_TMP`, `GDAC_OUTPUTS` and `CUDA_VISIBLE_DEVICES`.
@@ -1584,7 +1589,7 @@ Set `preparation-lookahead` to 0 to remove the spare, or change
 `max-parallel-preparations` to build more than one environment at a time.
 Preparation may download dependencies on several eligible nodes.
 The [Unix backend](website/src/content/docs/guides/runtime-setup.md)
-builds venvs offline with a private cache. Preparation reserves no GPU.
+uses a private uv cache. Preparation reserves no GPU.
 The scheduler checks placement again before dispatch.
 
 **Retention.** Automatic cleanup is on by default. For a used instance,

@@ -39,6 +39,11 @@ On a job it shows whether you allowed GDAC to fetch missing inputs.
 On a node it shows whether that node accepts automatic transfers.
 The package must allow them too.
 
+In Beta 1, open node details and look under **Runtimes** for the last
+check of Native, venv and Docker. If someone just installed uv, run
+`gdac runtime check venv` in a shell on that node. The dashboard
+will pick up the next node report.
+
 Use Shift+Tab for the previous tab and Tab for the next. Alpha 3
 also accepts uppercase `H` and `L`, respectively. From Jobs, press
 `H` to wrap around to Templates and `L` to return.

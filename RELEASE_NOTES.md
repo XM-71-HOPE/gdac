@@ -27,22 +27,17 @@ have to wait for those cards again.
 
 ## Check a rented worker
 
-After enrolling the worker, run `gdac runtime setup native` on that
-machine before starting its daemon. It checks the local execution
-environment without queuing a job or changing the configuration.
+Compute and Worker nodes check Native, venv and Docker when they
+start. The built-in runtimes need no setup. To refresh the local
+report, run `gdac runtime check --all`. Use `gdac node inspect NODE`
+to read it from another machine. A missing runtime can rule out a
+node before GDAC transfers your dataset.
 
-Native and venv prefer Bubblewrap. Where it can't run, the local
-administrator can enable dedicated Unix identities and Landlock for
-CPU jobs. If the report says `private-sockets`, Python pools and queues
-that need POSIX semaphores won't work.
-
-**Experimental single-GPU option.** On a physical Worker with one
-dedicated NVIDIA GPU, the administrator can separately authorize its
-UUID. Use Native, exclusive access and `exec` for one CUDA process.
-GPU jobs using venv still need Bubblewrap. Follow the
-[setup guide](website/src/content/docs/guides/runtime-setup.md)
-and test a small calculation first. Setup checks device access without
-running your training environment.
+Native and venv prefer Bubblewrap. On a trusted host that can't use
+it, a local administrator can opt into [Unix execution](website/src/content/docs/guides/runtime-setup.md).
+Jobs run under separate Unix identities. Linked files keep their host
+permissions and jobs must respect GPU assignments. This option is
+off by default. Earlier experimental grants don't enable it.
 
 When running in a container, GDAC now accounts for visible cgroup memory
 limits and usage. A job that used to fit on paper may now wait for RAM.

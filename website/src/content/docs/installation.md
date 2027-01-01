@@ -160,7 +160,7 @@ source tree as the tag in its row.
 
 | Git tag | Tag revision | Pilot build | What this version adds |
 | --- | --- | --- | --- |
-| `v0.1.0-beta.1` | Planned | — | Same-GPU comparisons, container RAM limits, expandable dashboard fields and [local runtime setup](/gdac/guides/runtime-setup/). |
+| `v0.1.0-beta.1` | Planned | — | Same-GPU comparisons, container RAM limits, expandable dashboard fields and [runtime checks](/gdac/guides/runtime-setup/). |
 | `v0.1.0-alpha.4` | See command above | — | Inline shell commands, resource flags and automatic cleanup of released attempt scratch space. |
 | `v0.1.0-alpha.3` | `322c0cc` | — | CPU-only jobs, output publication, package roots and storage limits. |
 | `v0.1.0-alpha.2` | `1e646e3` | `26df1f4` | Entry nodes can also store and transfer packages. |
@@ -251,13 +251,12 @@ on a temporary worker.
 ### Check a Beta 1 node
 
 The **Beta 1 development build** adds [a local runtime check](/gdac/guides/runtime-setup/).
-After creating or joining a network, run `gdac runtime setup native`
-on the execution node before starting its daemon. If Bubblewrap can't
-run there, the administrator can check whether the node can use the
-experimental Unix and Landlock backend for CPU jobs. On a physical
-Worker, a separate local grant can enable [one dedicated NVIDIA GPU](/gdac/guides/runtime-setup/#one-dedicated-nvidia-gpu)
-for Native. GPU jobs using venv still require Bubblewrap.
-Alpha packages lack the setup command.
+On a Compute or Worker, run `gdac runtime check --all` after enrollment.
+The daemon also checks at startup. The built-in runtimes need no setup.
+Native and venv prefer Bubblewrap. If your provider disables user
+namespaces, review [the conditions for Unix execution](/gdac/guides/runtime-setup/#when-bubblewrap-is-unavailable)
+before deciding whether to allow it. This option is off by default.
+Alpha packages require Bubblewrap for Native and venv.
 
 ## Optional user installation
 

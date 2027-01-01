@@ -105,7 +105,7 @@ it belongs to.
 
 | Path inside the command | What the next attempt sees |
 | --- | --- |
-| `inputs/dataset/` | The same selected package version, read-only |
+| `inputs/dataset/` | The same selected package version |
 | `outputs/latest.pt` | The file the previous attempt left there, if it saved one |
 | `tmp/stop` | A fresh `tmp/` directory with no old stop request |
 

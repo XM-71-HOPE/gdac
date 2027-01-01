@@ -18,13 +18,14 @@ machines where every compute workload goes through GDAC.
 On **Beta 1**, try this request on the worker
 after enrollment and before starting the daemon.
 
-> Run `gdac runtime setup native` here using the worker's node directory.
-> Tell me which backend the check selected or why it failed. Leave the
-> configuration, account permissions and queue alone.
+> On this worker, run `gdac --json runtime check --all`. Tell me which
+> runtimes are available, which backends they use and why any failed.
+> Leave the configuration, account permissions and queue alone.
 
-If the check fails, review the [setup guide](/gdac/guides/runtime-setup/)
-with the machine's administrator. Enabling a different execution
-backend affects other jobs on that node.
+A running daemon performs the check itself. On a stopped worker, the
+result is a preview under the caller's account. If a runtime is unavailable,
+review the [runtime guide](/gdac/guides/runtime-setup/) with the host
+administrator. Enabling Unix execution affects every job using it.
 
 ## Turn a command into a job
 

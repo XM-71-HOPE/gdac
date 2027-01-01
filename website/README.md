@@ -6,7 +6,7 @@ with Alpha 2. CPU-only jobs and publication start with Alpha 3.
 Inline shell commands, resource flags and the daemon's offline version
 report start with Alpha 4. Beta 1 adds GPU binding to the first confirmed
 start, cgroup-aware host memory, expandable dashboard fields and
-[local runtime setup](src/content/docs/guides/runtime-setup.md).
+[local runtime checks](src/content/docs/guides/runtime-setup.md).
 Mark the first release that supports each lesson and test it with a
 matching CLI and daemon. See [commands added in Alpha 3](src/content/docs/reference/commands.md#added-in-alpha-3).
 
@@ -91,11 +91,10 @@ or `GDAC_NETWORK_PORT` for the two-node test. Run them sequentially.
 The npm scripts build the local binaries. Neither suite needs a physical
 GPU or access to a personal network.
 
-On builds with `gdac runtime setup native`, the worker exercise checks
-the default backend before starting the worker. It verifies that a
-virtual Worker refuses a physical GPU grant and leaves both policy
-files absent. The offline suite parses the CUDA job file without
-executing it. Use the [restricted node guide](src/content/docs/guides/runtime-setup.md)
+On Beta 1 the worker exercise checks runtime availability before and
+after startup, rejects remote probes and verifies that checks preserve
+the local policy. The offline suite parses the CUDA job file without
+executing it. Use the [runtime guide](src/content/docs/guides/runtime-setup.md)
 and the [training fixture](../integration/testdata/torch_gpu/README.md)
 on a dedicated test machine with reserved IDs for physical acceptance.
 Keep that test out of the default run.
