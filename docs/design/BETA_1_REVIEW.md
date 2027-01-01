@@ -46,7 +46,9 @@
 | 增强版原型，管理进程丢失 | 租机上用两个低权限身份分别复测。策略安装前已存在的另一线程也受限。测试管理进程被终止后，脱离会话的 Shell 仍存活。观察者关闭测试管道后收得退出码 23 | 这段时间内应保持 Unknown。测试专用管道无法代替真实任务的终止和对账机制 |
 | 增强版原型，两个 UID | 两个身份先后读到同一设备号和 inode 的合成输入，各自的临时目录与输出可写，对方目录不可读 | 未验证并发身份分配、跨重启的身份保留或真实包体。测试程序和目录已清理 |
 
-实测记录见 [DEVELOPMENT.md](../../DEVELOPMENT.md#autodl-isolation-experiments)。后端的独立实验分支为 `feature/native-landlock-probe`，复验说明位于该分支的 `internal/runtime/landlockprobe/README.md`。`--self-test` 和 `--pair-test` 都属于实验程序，GDAC 的两个可执行文件不包含它。
+实测记录见 [DEVELOPMENT.md](../../DEVELOPMENT.md#autodl-isolation-experiments)。后端的独立实验分支为 `feature/native-landlock-probe`，首版为 `c7edd87`，增强版为 `969eb1b`。复验说明位于该分支的 `internal/runtime/landlockprobe/README.md`。`--self-test` 和 `--pair-test` 都属于实验程序，GDAC 的两个可执行文件不包含它。
+
+**1 月 1 日早间复核。** 增强版在本机完成 20 轮专项测试和 2 轮专项竞态测试。普通全量测试中，3 项内核检查因测试进程带有可继承的能力位而跳过。仅对测试进程清除这些能力后，6 项专项全部通过。首次全量竞态测试遇到 T78 回环端口占用，单项和完整复跑都通过。原型分支的完整竞态复跑通过 298 项，其中包含 44 项集成测试，仅跳过真卡探测。以上结果与 Beta 1 集成分支的 [310 项测试](../../DEVELOPMENT.md#beta-1-rehearsal)分开统计。
 
 按 [Landlock 的文件权限和信号作用域](https://docs.kernel.org/userspace-api/landlock.html)，实施时必须分别验证内容访问、元数据、继承描述符和进程通信。Go 原型要求 ABI 8 来同步线程策略，这是该实现的前提。
 
