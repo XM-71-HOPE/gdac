@@ -272,9 +272,10 @@ func (s *server) updateFacts(ctx context.Context, st *control.State, fleet contr
 		s.facts.Hardware = s.hardware(ctx)
 		if !s.cfg.Virtual && s.facts.Hardware.Unavailable == "" {
 			roots := map[int]string{}
+			incomplete := map[string]bool{}
 			for _, j := range st.Jobs {
 				a := j.Latest()
-				if a == nil || a.Node != s.cfg.ID || a.Released {
+				if a == nil || a.Node != s.cfg.ID || a.Settled() {
 					continue
 				}
 				for _, cmd := range a.Commands() {
@@ -284,11 +285,19 @@ func (s *server) updateFacts(ctx context.Context, st *control.State, fleet contr
 					v, err := s.executor.Backend.InspectCommand(cmd.ID)
 					if err == nil && v.Started && !v.Done && !v.Unknown && v.WatcherPID > 0 && v.Attempt == a.ID {
 						roots[v.WatcherPID] = a.ID
+						// A Docker client is a watcher descendant. The engine's
+						// container processes need not be.
+						if a.Runtime == "docker" || j.Spec.Environment.Runtime == "docker" {
+							incomplete[a.ID] = true
+						}
+					} else if cmd.Phase == control.Running || err != nil || v.Unknown {
+						// A readable hook alone cannot stand in for the main.
+						incomplete[a.ID] = true
 					}
 				}
 			}
 			query, cancel := context.WithTimeout(ctx, 1500*time.Millisecond)
-			s.facts.Hardware.Measured = resources.Attribute(query, roots)
+			s.facts.Hardware.Measured = resources.Attribute(query, roots, incomplete)
 			cancel()
 		}
 		s.facts.Progress = map[string]string{}

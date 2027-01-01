@@ -113,12 +113,6 @@ func (a Allocations) CPUOnlyPeak() (int, error) {
 	return g.cpuPeak(a)
 }
 
-type Usage struct {
-	CPUOnly int                     `json:"cpu_only_jobs,omitempty"`
-	RAM     domain.Bytes            `json:"ram"`
-	VRAM    map[string]domain.Bytes `json:"vram"`
-}
-
 // peak computes weighted width on the transitive closure via a capacitated
 // bipartite matching. Each matched unit is reusable by comparable jobs.
 // A path of length > 1 must allow reuse even if its middle job needs zero.

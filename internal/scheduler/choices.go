@@ -113,7 +113,7 @@ func (w *workingNode) choose(base Allocations, id string, a Allocation, canPreem
 			return false
 		}
 		u, v := w.Measured[x.Attempt], w.Measured[y.Attempt]
-		return u.RAM == v.RAM && maps.Equal(u.VRAM, v.VRAM)
+		return u.attributedRAM() == v.attributedRAM() && maps.Equal(u.VRAM, v.VRAM)
 	}
 	// Enumerate incomparable direct victims. Once a set fits, its supersets
 	// cannot improve the priority ceiling, interrupt count or best-fit score.

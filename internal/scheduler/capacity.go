@@ -38,6 +38,16 @@ func (n Node) validate() error {
 	if n.ID == "" || n.RAM <= 0 || len(n.GPUs) == 0 || n.External.RAM < 0 {
 		return fmt.Errorf("node needs an ID, positive RAM, GPUs and nonnegative external usage")
 	}
+	// A Worker advertises its measurements before the voter attaches the
+	// ledger. Reject inconsistent samples here, even without allocations.
+	if n.External.RAMStatus != "" || n.External.RAMLowerBound != 0 {
+		return fmt.Errorf("node RAM requires a complete aggregate")
+	}
+	for _, u := range n.Measured {
+		if !u.validRAM() {
+			return fmt.Errorf("invalid attempt RAM sample on %s", n.ID)
+		}
+	}
 	cards, names := map[string]bool{}, map[string]bool{}
 	var sum domain.Bytes
 	for _, c := range n.GPUs {
@@ -93,7 +103,7 @@ func (n Node) measure(a Allocations) (Usage, error) {
 	}
 	weights := make([]domain.Bytes, len(g.ids))
 	for i, id := range g.ids {
-		weights[i] = max(a[id].RAM, n.Measured[a[id].Attempt].RAM)
+		weights[i] = max(a[id].RAM, n.Measured[a[id].Attempt].attributedRAM())
 	}
 	ram, err := g.peak(weights)
 	if err != nil {
@@ -174,10 +184,7 @@ func (n *Node) normalize() error {
 		if !ok {
 			continue
 		}
-		if u.RAM < 0 {
-			return fmt.Errorf("negative sample for %s", a.Attempt)
-		}
-		n.External.RAM = max(0, n.External.RAM-u.RAM)
+		n.External.RAM = max(0, n.External.RAM-u.attributedRAM())
 		for id, v := range u.VRAM {
 			if v < 0 {
 				return fmt.Errorf("negative GPU sample for %s", a.Attempt)

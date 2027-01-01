@@ -134,3 +134,36 @@ func TestWorkerSessionAndSampleValidation(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestWorkerPSSReportT06b(t *testing.T) {
+	st, fleet := &control.State{}, control.Fleet{}
+	node := scheduler.Node{
+		ID: "worker", RAM: 62 * domain.GiB, GPUs: []domain.GPU{{UUID: "gpu", VRAM: 32 * domain.GiB}},
+		External: scheduler.Usage{RAM: 15533453312, VRAM: map[string]domain.Bytes{"gpu": 6243221504}},
+		Measured: map[string]scheduler.Usage{
+			"a": {RAMStatus: scheduler.RAMUnknown, VRAM: map[string]domain.Bytes{"gpu": 6243221504}},
+			"b": {RAMStatus: scheduler.RAMPartial, RAMLowerBound: 4 * domain.MiB},
+		},
+	}
+	p := workerPoll{Facts: control.Facts{Session: "lease", Hardware: node}}
+	data, err := json.Marshal(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var received workerPoll
+	if err := json.Unmarshal(data, &received); err != nil {
+		t.Fatal(err)
+	}
+	if err := applyPoll(st, "worker", fleet, received); err != nil {
+		t.Fatal(err)
+	}
+	h := fleet["worker"].Hardware
+	if h.Measured["a"].RAMStatus != scheduler.RAMUnknown || h.Measured["a"].VRAM["gpu"] != 6243221504 ||
+		h.Measured["b"].RAMLowerBound != 4*domain.MiB || h.External.RAM != node.External.RAM {
+		t.Fatal(h)
+	}
+	p.Facts.Hardware.Measured["a"] = scheduler.Usage{RAMStatus: scheduler.RAMUnknown, RAM: 10 * domain.GiB}
+	if err := applyPoll(st, "worker", fleet, p); err == nil || fleet["worker"].Hardware.Measured["a"].RAM != 0 {
+		t.Fatal("accepted an unknown sample with a claimed total")
+	}
+}

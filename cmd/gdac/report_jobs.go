@@ -160,7 +160,8 @@ func (r *report) job(st api.Status, j *control.Job) {
 			reason = ""
 		}
 		r.fields([2]string{"ID", j.ID}, [2]string{"State", state}, [2]string{"Closed", closedTime(j, "2006-01-02 15:04:05 MST")}, [2]string{"Reason", reason},
-			[2]string{"Node", node}, [2]string{"Priority", priority(j.Priority)}, [2]string{"Attempts", fmt.Sprint(len(j.Attempts))}, [2]string{"Progress", p})
+			[2]string{"Node", node}, [2]string{"Priority", priority(j.Priority)}, [2]string{"Attempts", fmt.Sprint(len(j.Attempts))}, [2]string{"Progress", p},
+			[2]string{"RAM (PSS)", jobPSS(st, j)})
 		if r.width == 0 {
 			r.description(j.Spec.Description)
 		}

@@ -3,11 +3,13 @@ package resources
 import (
 	"context"
 	"encoding/csv"
-	"fmt"
 	"io"
+	"io/fs"
+	"maps"
+	"math"
 	"os"
 	"os/exec"
-	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -15,59 +17,119 @@ import (
 	"gdac/internal/scheduler"
 )
 
-// Only follow children of a watcher holding its durable ownership lock. A
-// process is never attributed using a shell-supplied environment variable.
-func descendants(roots map[int]string) map[int]string {
+// Only follow descendants of watchers with verified ownership. A missing
+// thread list or a vanished process makes the attempt sample incomplete,
+// even if the watcher itself was readable. Count a PID at most once.
+func processUsage(proc fs.FS, roots map[int]string, missing map[string]bool) (map[int]string, map[string]scheduler.Usage) {
 	owners := map[int]string{}
+	usage := map[string]scheduler.Usage{}
+	incomplete := map[string]bool{}
+	ambiguous := map[string]bool{}
+	for id, absent := range missing {
+		if absent {
+			incomplete[id] = true
+			usage[id] = scheduler.Usage{}
+		}
+	}
 	var visit func(int, string)
-	visit = func(pid int, attempt string) {
-		if _, seen := owners[pid]; seen || pid <= 0 {
+	visit = func(pid int, id string) {
+		if prior, seen := owners[pid]; seen {
+			if prior != id {
+				// A racing reparent or PID reuse makes ownership ambiguous.
+				ambiguous[prior], ambiguous[id] = true, true
+			}
 			return
 		}
-		owners[pid] = attempt
-		files, _ := filepath.Glob(fmt.Sprintf("/proc/%d/task/*/children", pid))
-		for _, file := range files {
-			data, err := os.ReadFile(file)
+		owners[pid] = id
+		base := strconv.Itoa(pid)
+		u := usage[id]
+		b, ok := pss(proc, base+"/smaps_rollup")
+		if !ok || b > math.MaxInt64-u.RAM {
+			incomplete[id] = true
+		} else {
+			u.RAM += b
+		}
+		usage[id] = u
+		threads, err := fs.ReadDir(proc, base+"/task")
+		if err != nil || len(threads) == 0 {
+			incomplete[id] = true
+			return
+		}
+		hasChild := false
+		for _, thread := range threads {
+			data, err := fs.ReadFile(proc, base+"/task/"+thread.Name()+"/children")
 			if err != nil {
+				incomplete[id] = true
 				continue
 			}
 			for _, part := range strings.Fields(string(data)) {
 				child, err := strconv.Atoi(part)
-				if err == nil {
-					visit(child, attempt)
+				if err != nil || child <= 0 {
+					incomplete[id] = true
+					continue
 				}
+				hasChild = true
+				visit(child, id)
 			}
 		}
+		if _, watcher := roots[pid]; watcher && !hasChild {
+			incomplete[id] = true
+		}
 	}
-	for pid, attempt := range roots {
-		visit(pid, attempt)
+	for _, pid := range slices.Sorted(maps.Keys(roots)) {
+		if _, seen := usage[roots[pid]]; !seen {
+			usage[roots[pid]] = scheduler.Usage{}
+		}
+		visit(pid, roots[pid])
 	}
-	return owners
+	if len(ambiguous) > 0 {
+		maps.DeleteFunc(owners, func(_ int, id string) bool { return ambiguous[id] })
+	}
+	for id, u := range usage {
+		switch {
+		case ambiguous[id]:
+			u = scheduler.Usage{RAMStatus: scheduler.RAMUnknown}
+		case !incomplete[id]:
+			u.RAMStatus = scheduler.RAMComplete
+		case u.RAM > 0:
+			u.RAMStatus = scheduler.RAMPartial
+			u.RAMLowerBound, u.RAM = u.RAM, 0
+		default:
+			u.RAMStatus = scheduler.RAMUnknown
+		}
+		usage[id] = u
+	}
+	return owners, usage
 }
 
-func pss(pid int) domain.Bytes {
-	f, err := os.Open(fmt.Sprintf("/proc/%d/smaps_rollup", pid))
+func pss(proc fs.FS, path string) (domain.Bytes, bool) {
+	f, err := proc.Open(path)
 	if err != nil {
-		return 0
+		return 0, false
 	}
 	defer f.Close()
-	data, err := io.ReadAll(io.LimitReader(f, 1<<16))
-	if err != nil {
-		return 0
+	const limit = 64 << 10
+	data, err := io.ReadAll(io.LimitReader(f, limit+1))
+	if err != nil || len(data) == 0 || len(data) > limit || data[len(data)-1] != '\n' {
+		return 0, false
 	}
+	var value domain.Bytes
+	var found bool
 	for line := range strings.SplitSeq(string(data), "\n") {
-		if strings.HasPrefix(line, "Pss:") {
-			fields := strings.Fields(line)
-			if len(fields) != 3 {
-				return 0
-			}
-			n, err := strconv.ParseUint(fields[1], 10, 50)
-			if err == nil {
-				return domain.Bytes(n) * domain.KiB
-			}
+		if !strings.HasPrefix(line, "Pss:") {
+			continue
 		}
+		fields := strings.Fields(line)
+		if found || len(fields) != 3 || fields[0] != "Pss:" || fields[2] != "kB" {
+			return 0, false
+		}
+		n, err := strconv.ParseUint(fields[1], 10, 50)
+		if err != nil {
+			return 0, false
+		}
+		value, found = domain.Bytes(n)*domain.KiB, true
 	}
-	return 0
+	return value, found
 }
 
 func attributeCards(text string, owners map[int]string, usage map[string]scheduler.Usage) {
@@ -102,16 +164,13 @@ func attributeCards(text string, owners map[int]string, usage map[string]schedul
 
 // Attribute leaves unknown consumption in the measured node total. Only a
 // matching live attempt in the same snapshot gets credit during scheduling.
-func Attribute(ctx context.Context, roots map[int]string) map[string]scheduler.Usage {
-	if len(roots) == 0 {
+func Attribute(ctx context.Context, roots map[int]string, incomplete map[string]bool) map[string]scheduler.Usage {
+	if len(roots) == 0 && len(incomplete) == 0 {
 		return nil
 	}
-	owners := descendants(roots)
-	usage := map[string]scheduler.Usage{}
-	for pid, id := range owners {
-		u := usage[id]
-		u.RAM += pss(pid)
-		usage[id] = u
+	owners, usage := processUsage(os.DirFS("/proc"), roots, incomplete)
+	if len(owners) == 0 {
+		return usage
 	}
 	b, err := exec.CommandContext(ctx, "nvidia-smi", "--query-compute-apps=gpu_uuid,pid,used_memory", "--format=csv,noheader,nounits").Output()
 	if err == nil {

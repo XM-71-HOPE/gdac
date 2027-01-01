@@ -380,9 +380,10 @@ func printJSON(w io.Writer, v any) error {
 // Embed the raw attempts alongside the state currently visible to the operator.
 type jobRow struct {
 	*control.Job
-	State  string `json:"state"`
-	Node   string `json:"node,omitempty"`
-	Reason string `json:"reason,omitempty"`
+	State    string           `json:"state"`
+	Node     string           `json:"node,omitempty"`
+	Reason   string           `json:"reason,omitempty"`
+	Measured *scheduler.Usage `json:"measured,omitempty"`
 }
 
 func observedJob(st api.Status, j *control.Job) jobRow {
@@ -390,7 +391,49 @@ func observedJob(st api.Status, j *control.Job) jobRow {
 	if j.Latest() == nil {
 		node = ""
 	}
-	return jobRow{j, state, node, reason}
+	return jobRow{j, state, node, reason, currentUsage(st, j)}
+}
+
+// A reservation may survive its original attempt. Never report an old
+// sample as live after release, on another attempt, or during a disconnect.
+func currentUsage(st api.Status, j *control.Job) *scheduler.Usage {
+	a := j.Latest()
+	if a == nil || a.Settled() {
+		return nil
+	}
+	unknown := &scheduler.Usage{RAMStatus: scheduler.RAMUnknown}
+	h := nodeHealth(st, a.Node)
+	n := st.Fleet[a.Node].Hardware
+	if h.Presence != "online" || h.Readiness != "ready" || n.Unavailable != "" || a.Uncertain != "" {
+		return unknown
+	}
+	u, ok := n.Measured[a.ID]
+	if !ok {
+		return unknown
+	}
+	if u.RAMStatus == "" {
+		// Legacy observations had no indication of missing processes.
+		u.RAMStatus = scheduler.RAMUnknown
+		if u.RAM > 0 {
+			u.RAMStatus, u.RAMLowerBound, u.RAM = scheduler.RAMPartial, u.RAM, 0
+		}
+	}
+	return &u
+}
+
+func jobPSS(st api.Status, j *control.Job) string {
+	u := currentUsage(st, j)
+	if u == nil {
+		return ""
+	}
+	switch u.RAMStatus {
+	case scheduler.RAMComplete:
+		return u.RAM.String()
+	case scheduler.RAMPartial:
+		return ">= " + u.RAMLowerBound.String() + " (partial)"
+	default:
+		return "unknown"
+	}
 }
 
 // Only the fleet overview and node views need the separate role directory.

@@ -127,6 +127,9 @@ func (s *detailSheet) job(j *control.Job) {
 	}
 	s.field("VRAM / GPU", g.VRAM)
 	s.field("Host RAM", r.RAM)
+	if pss := jobPSS(d.view, j); pss != "" {
+		s.field("RAM (PSS)", pss)
+	}
 	s.field("Access", jobAccess(r.Scope()))
 	s.field("Environment", runtime)
 	if selected, ok := j.Inputs["gdac-environment"]; ok {
@@ -347,7 +350,11 @@ func (d *dashboard) inspector(width, rows int) []string {
 		if d.tab == jobsTab {
 			j := d.view.Jobs[d.selected]
 			node, state, why := jobLine(d.view, j)
-			record = map[string]any{"job": j, "node": node, "state": state, "progress": progress(d.view, j), "reason": why}
+			fields := map[string]any{"job": j, "node": node, "state": state, "progress": progress(d.view, j), "reason": why}
+			if measured := currentUsage(d.view, j); measured != nil {
+				fields["measured"] = measured
+			}
+			record = fields
 		} else {
 			id := d.selected
 			role, state := d.nodeStatus(id)
