@@ -2086,3 +2086,89 @@ bind. These temporary variations are not shipped.
 No socket or semaphore permissions, path mappings, default Python
 start methods or Runtime selection rules changed. Multiprocess training,
 framework data loaders and multi-GPU isolation remain unverified.
+
+### Disposable Worker IPC experiment
+
+Research against `1773a575` only. No shipping code, permissions, or
+default behavior changed. The temporary `worker-ipc-replay.tar.gz` kit
+contains the guest-only diff, VM init programs, replay script and logs.
+Its SHA-256 is `8e87966edcf5103fb5360eb29217405f12a5fdbab212edbcdbfd4254d47fd37a`.
+Review the kit and run `bash /path/to/worker-ipc-replay/replay.sh` as a
+non-root user from a checkout containing the base commit. The individual
+VM runs below completed. The combined script passed shell syntax checks
+and its diff reproduced the fixture source from the base archive. The
+combined script was not itself run end to end.
+
+#### Worker dispatch and Python
+
+Linux 7.3.9, Landlock ABI 11, CPython 3.15.3, QEMU TCG with no network
+interface or host shares. A loopback voter and a virtual Worker dispatched
+real Native and read-only venv Jobs. The fixture wrote a script in the
+Attempt's scratch, changed into it, and used `python -ISB`. No Python
+internals or application code were patched. Each configuration ran both
+environments and checked one released Attempt per submission.
+
+- **Short path only.** An alias under a controller-owned parent
+  shortened `TMPDIR` to 38 bytes. It resolved to the same 103–104 byte
+  directory as `GDAC_TMP`. A forkserver Process still failed at
+  `listener.bind` with EACCES. SimpleQueue and Pool failed at SemLock.
+- **Short path and socket creation.** Add `MAKE_SOCK` only on the actual
+  scratch inode. Keep `RESOLVE_UNIX` handled with no allow rule. A
+  forkserver Process ran, returned 42 through a file and exited cleanly.
+  SimpleQueue and Pool still failed at SemLock. Socket creation in
+  outputs and shared /tmp remained denied.
+- **Private mount.** The guest's trusted per-Attempt broker started
+  in a new mount namespace with private propagation before any command.
+  A fresh nodev, nosuid, noexec tmpfs at /dev/shm was limited to 4 MiB
+  and 256 inodes, owned by the Job UID with mode 0700. Only that mount
+  received list, read, write, create/remove regular file and refer
+  rights. These are tested permissions, not a minimum. This trial also
+  allowed socket lookup under the real scratch directory. Both
+  forkserver and spawn passed SimpleQueue send/receive and a one-worker
+  Pool returning 42. The guest's original /dev/shm retained its single
+  canary. No shared host directory was exposed.
+
+#### Cross-command and cross-Job checks
+
+The initial peer rig timed out with the default single CPU-only slot.
+The overlap checks used two virtual CPU-only slots. Two Native Jobs
+ran concurrently as UIDs 45101 and 45102. Each bound the same socket
+basename in its own scratch. The second could not connect to the first
+even with a mode-0666 socket, or to an unrelated mode-0666 guest socket.
+The private-mount case wrote the same /dev/shm filename independently
+and checked that the first Attempt's interrupt still read its own value.
+
+| Rules on scratch only | Separately launched interrupt | Pause and resume |
+| --- | --- | --- |
+| MAKE_SOCK | Connection denied as expected | Fresh scratch |
+| MAKE_SOCK and RESOLVE_UNIX | Request and reply verified | Fresh scratch |
+| Both plus private mount | Request, reply and private marker verified | Fresh scratch and mount |
+
+All three cases passed. Repeated commands in one Attempt share a
+signal scope, but each has a separate filesystem domain. Forkserver
+children within one command did not need the extra lookup grant.
+
+#### ABI and deployment limits
+
+A separate guest-only control applied the ABI 8 and 9 filesystem rights
+masks to two low-privilege processes on the **same ABI 11 kernel**.
+Each tried stream connect and datagram send to synthetic listeners.
+Both masks denied a peer's private directory and an external abstract
+socket. The ABI 8 mask allowed both operations on the public pathname
+socket. Adding the ABI 9 lookup restriction denied both. No new socket
+creation rights were needed to demonstrate the difference. This is a
+rights-mask comparison, not an ABI 8 kernel run. See the [Landlock
+ABI notes](https://docs.kernel.org/next/userspace-api/landlock.html).
+
+For a strict external IPC boundary, require a working pathname lookup
+restriction or independently verified isolation. UID separation alone
+does not protect public sockets. A short alias must remain controller
+owned, tied to the exact Attempt and available through the final hook.
+Keep it on inconclusive supervision and reconcile before removal.
+For [named POSIX semaphores](https://man7.org/linux/man-pages/man7/sem_overview.7.html),
+the private mount requires capabilities the restricted Worker may lack.
+Never grant broad rights on a shared /dev/shm as a fallback. Without
+a verified private backing store the tested subset is plain Process,
+not general queues, pools, SharedMemory or framework data loaders.
+No rental, physical GPU, malicious peer or production recovery test
+was performed in this experiment.
