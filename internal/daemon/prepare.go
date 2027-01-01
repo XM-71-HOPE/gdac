@@ -329,7 +329,17 @@ func (s *server) updateFacts(ctx context.Context, st *control.State, fleet contr
 		verify := s.verifier(inputs, paths)
 		s.preparing[instance] = control.Preparation{Generation: j.Generation, Problem: control.Preparing}
 		out[id] = s.preparing[instance]
-		i := runtime.Instance{ID: instance, Job: id, Env: j.Spec.Environment, Inputs: paths}
+		i := runtime.Instance{ID: instance, Job: id, Env: j.Spec.Environment, Inputs: paths, NeedsGPU: !j.Spec.Requires.GPU.IsZero() || set != nil}
+		// Supply only node-local storage facts. An external link (even one
+		// that names a similar path) never grants permission to modify a file.
+		for alias, input := range inputs {
+			if r, ok := st.Catalog.Versions[input.Ref()].Replicas[s.cfg.ID]; ok && !r.Reference() {
+				if i.Managed == nil {
+					i.Managed = make(map[string]string)
+				}
+				i.Managed[alias] = input.Digest
+			}
+		}
 		generation := j.Generation
 		go func(spec domain.Spec) {
 			p := control.Preparation{Instance: instance, Inputs: inputs}

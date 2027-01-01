@@ -17,12 +17,15 @@ import (
 )
 
 type Backend struct {
-	Root string
-	Node string
+	Root     string
+	localLab bool
+	localGPU bool
+	Node     string
 }
 
 type Session struct {
-	ReadOnly  bool `json:",omitempty"`
+	Unix      *jobIdentity `json:",omitempty"`
+	ReadOnly  bool         `json:",omitempty"`
 	Job       string
 	Attempt   string
 	Node      string
@@ -88,6 +91,9 @@ func (b Backend) ExecCommand(c Command) error {
 	if err != nil {
 		return err
 	}
+	if err := b.checkBinding(c.Session); err != nil {
+		return err
+	}
 	dir, err := b.reserve(c.ID)
 	if errors.Is(err, os.ErrExist) {
 		var old Command
@@ -107,6 +113,9 @@ func (b Backend) ExecCommand(c Command) error {
 		return err
 	}
 	defer log.Close()
+	if c.Session.Unix != nil {
+		return b.dispatchScoped(c, exe, log)
+	}
 	child := exec.Command(exe, "__watch", dir)
 	child.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	child.Stdout, child.Stderr = log, log
@@ -191,6 +200,14 @@ func HandleHelper() {
 	}
 	var err error
 	switch os.Args[1] {
+	case "__gdac-scope", "__gdac-isolate":
+		if !unixCandidate {
+			err = errors.New("Unix isolation experiment disabled")
+		} else if os.Args[1] == "__gdac-scope" {
+			err = scopeBroker(os.Args[2])
+		} else {
+			err = isolatedHelper(os.Args[2])
+		}
 	case "__watch":
 		err = watch(os.Args[2])
 	case "__inner":

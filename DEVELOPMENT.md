@@ -1830,3 +1830,153 @@ creates a CPU-only job. No Runtime permissions or mounts changed.
   tests. Only the opt-in physical NVIDIA probe skipped. `go vet ./...`,
   `gofmt -l` on all changed Go files and `git diff --cached --check` passed.
   No live GDAC deployment, user jobs or physical GPUs were used.
+
+## Unix identity and Landlock test builds
+
+This branch starts at `ddacc7d`. The default build keeps the existing
+Bubblewrap and Docker execution paths. No Job field or network control
+selects the new implementation. **Do not use either lab build on a real
+cluster.** The following results exercise the official Native and venv
+code, the ordinary control plane and disposable Worker directories.
+
+### CPU verification on loopback
+
+The local test ran inside a diskless QEMU guest with Linux
+`7.3.9-300.fc45.x86_64`, Landlock ABI 11, a fresh tmpfs, loopback only,
+no shared host paths and no GPU. The guest controller ran as root. Each
+Job used an independent numeric UID/GID and the input read group. No
+host accounts, permissions, running nodes or existing jobs were changed.
+
+- `TestUnixWorkerLab` used CLI check, one real submit, a voting node and
+  a Worker with a virtual budget. It verified that check created no Job,
+  the command started once, the UID/GID was 45101, a controller environment
+  sentinel was absent, and the child could use absolute GDAC paths after
+  changing directory. The linked input and its permissions survived. The
+  command could not read an undeclared sibling or write the input. Foreground
+  finalize, release, allocation removal and exported bytes were verified.
+- With `GDAC_UNIX_EXTENDED=1` the same test passed in 47.67 s on the
+  candidate tree. A second guest run with a race-instrumented gdacd passed
+  in 102.19 s after adding its missing resolver library to the temporary
+  guest image. Two Jobs used different identities and the same read-only
+  Python base. A private writable venv retained a file for finalize.
+  The builds used local uv and a system interpreter with no dependencies
+  to download. Build commands were restricted before invocation, with an
+  offline private uv cache and no writable shared cache.
+- The extended fixture also exercised managed import, Worker death and
+  restart with a live command, a real interrupt signal check, pause and
+  resume in a fresh Attempt with the same Job UID, on_failure and explicit
+  kill with a detached descendant. A pidfd confirmed exit before release.
+  Killing only a verified test watcher left the reservation and unknown
+  state intact after restart. The bounded command wrote its marker once.
+  This exercises parts of T05, T80 and T81. It does not simulate a
+  voting majority change, lost control grants or multiple machines.
+- Two additional linked directories were deliberately group-readable
+  and their files group-writable. Each Job and child could only read its
+  own input. Attempts to append failed. The original files still verified.
+  A separate inaccessible link failed preparation before dispatch and
+  remained registered and verifiable. An unapproved GPU request also
+  stopped before dispatch.
+
+The coordinating session separately reported a successful AutoDL
+CPU smoke run on the earlier tree `23d8679c`. The remote result belongs
+to that snapshot only. Extended and physical tests here are separate.
+
+### Reproducing the lab builds
+
+Use a disposable Linux amd64 container or VM with a trusted controller
+able to set credentials, replace the supplementary groups and manage
+its own files. Reserve unused numeric UID/GID pairs 45101–45116 and
+read GID 45120 exclusively for this fixture. It creates a private
+`runtime-unix.json` and a fresh topology under `/tmp`. Use an executable
+filesystem, a trusted directory accessible to those identities, and
+a kernel supporting Landlock ABI 8 or later, openat2, pidfds and child
+subreaping. The test expects Bubblewrap to be unavailable. Never weaken
+the host or change an existing installation to make the test pass.
+
+```sh
+export CGO_ENABLED=0 GOARCH=amd64
+tags=gdac_landlock_lab
+go build -trimpath -tags "$tags" -o bin/ ./cmd/gdac ./cmd/gdacd
+go test -trimpath -tags "$tags" -c -o bin/lltest ./integration
+```
+
+Place these three programs together inside the disposable guest. Run
+`GDAC_UNIX_LAB=1 ./lltest -test.v -test.run '^TestUnixWorkerLab$' -test.timeout 3m`
+there. Add `GDAC_UNIX_NATIVE_EXTENDED=1` for Native lifecycle and fault
+tests without uv, or `GDAC_UNIX_EXTENDED=1` for those tests plus venv.
+The longer cases deliberately stop their own test processes.
+
+### Physical GPU acceptance candidate
+
+Rebuild all three Go binaries with
+`tags=gdac_landlock_lab,gdac_landlock_gpu`. For an explicitly authorized
+idle test GPU only, build the C fixture against the **guest** libc and
+place it beside the three binaries. The kernel and the driver must
+already provide the device files and permissions. The test uses the
+installed NVIDIA driver and does not install packages or load modules.
+
+```sh
+cc -std=c11 -O2 -Wall -Wextra -Werror -o cuda-check unix_cuda.c -ldl
+GDAC_UNIX_LAB=1 GDAC_UNIX_GPU_LAB=1 ./lltest -test.v \
+  -test.run '^TestUnixPhysicalWorkerLab$' -test.timeout 3m
+```
+
+The fixture source is [unix_cuda.c](integration/testdata/unix_cuda.c).
+The physical opt-in requires a loopback Worker, a local identity pool,
+a separate build tag and an explicit environment switch. Native can
+request one full NVIDIA UUID. The helper cross-checks the kernel minor
+and the character-device number before adding a rule on the same file
+descriptor. Only the selected card, control and UVM nodes receive NVIDIA
+device rights. The command tests direct opens with the visibility hint
+removed. It then checks one CUDA-visible device, queries the actual UUID,
+runs a small PTX addition kernel and exports the result 42. The harness
+compares the returned UUID and device path with the accepted Attempt and
+kernel mapping. It checks finalize, release, exported bytes and a newer
+VRAM sample within 64 MiB of the initial usage. A single-card success
+would still leave denial on other real devices untested.
+
+**Local negative test only.** The dual-tag build and C fixture compiled.
+In a disposable guest with synthetic driver metadata and unbacked character
+devices, the real CLI submitted a Job to the loopback Worker. Direct open
+of the unassigned minor returned EACCES. The selected minor returned
+ENXIO because the guest had no driver. The acceptance test correctly
+failed instead of reporting CUDA success. No physical device or driver
+was used by this development session. Real CUDA, multi-card isolation,
+driver behavior through shared control nodes, MIG and GPU venv execution
+remain unverified or unsupported.
+
+### Limits and recovery
+
+- Bubblewrap is probed first on the opted-in test Worker. The alternative
+  requires an actual identity check and a restricted helper. No retry via
+  another backend follows a command or installer failure. Persisted instance
+  and session bindings guard recovery. UID claims are deliberately never
+  recycled in this experiment. A full pool stops new identities.
+- Runtime-managed roots may grant traversal through their own directories.
+  The controller does not adjust an external link, published source, host
+  ancestor or `/root`. Readable paths must already be reachable. A mapping
+  error is separate from package integrity. Input protection does not imply
+  a read-only mount or conceal every filesystem attribute.
+- A trusted per-Attempt process establishes the common signal scope.
+  Separate subreapers own command evidence. Untrusted commands inherit
+  no control files or writable log descriptors. A lost owner is never
+  silently recreated. Unverified builders are quarantined and may retain
+  disk space. Manual investigation may be necessary.
+- The experiment does not establish isolation equivalent to namespaces.
+  The guest kernel, local administrator, controller, toolchain, reserved
+  identities and system executable/library directories are trusted.
+  Host-wide metadata, local IPC, networking on older ABIs and resource
+  exhaustion need separate assessment. Do not use the experiment as a
+  production security boundary.
+
+### Local regression checks
+
+Go 1.27.5 on Linux amd64. With both lab tags, race tests passed in
+`internal/runtime`, `internal/executor` and `internal/daemon`. The focused
+`TestUnix` runtime cases also passed twenty repetitions under the race
+detector. Both the standard and dual-tag `go vet ./...` runs passed.
+Both `go test ./...` and `go test -race ./...` passed on the final code,
+with 317 top-level passes in 15 packages, including 45 integration cases
+in each run. The opt-in `TestNVIDIAProbe` was the only skipped test in
+these ordinary builds. The lab entry points require separate build tags.
+Formatting checks and `git diff --cached --check` passed.

@@ -26,14 +26,18 @@ func (b Backend) OpenSession(job, attempt, instance, kind string, inputs map[str
 	s := Session{Job: job, Attempt: attempt, Node: b.Node, Inputs: inputs, GPUs: gpus, Runtime: kind,
 		Instance: filepath.Join(b.Root, "instances", instance), Work: filepath.Join(b.Root, "sessions", attempt),
 		Outputs: filepath.Join(b.Root, "outputs", job)}
-	if kind == "venv" {
-		i, err := b.CheckInstance(instance, job)
+	if kind == "venv" || b.localLab {
+		inst, err := b.CheckInstance(instance, job)
 		if err != nil {
 			return Session{}, err
 		}
-		if i.Base != "" {
+		if inst.Env.Runtime != kind {
+			return Session{}, errors.New("instance runtime changed")
+		}
+		s.Unix = inst.Unix
+		if inst.Base != "" {
 			s.ReadOnly = true
-			s.Instance = filepath.Join(b.Root, "bases", i.Base)
+			s.Instance = filepath.Join(b.Root, "bases", inst.Base)
 		}
 	}
 	for _, dir := range []string{s.Work, s.Outputs} {
@@ -48,6 +52,14 @@ func (b Backend) OpenSession(job, attempt, instance, kind string, inputs map[str
 	} else {
 		s.Tmp = filepath.Join(s.Work, "tmp")
 		if err := s.createScratch(); err != nil {
+			return Session{}, err
+		}
+	}
+	if s.Unix != nil {
+		if len(s.GPUs) != 0 && (!b.localGPU || !s.physicalCandidate()) {
+			return Session{}, errors.New("Unix isolation candidate has no GPU approval")
+		}
+		if err := b.mapSession(s); err != nil {
 			return Session{}, err
 		}
 	}
@@ -95,6 +107,9 @@ func mounts(s Session) []string {
 
 func execution(c Command) (*exec.Cmd, error) {
 	s := c.Session
+	if s.Unix != nil {
+		return restrictedCommand(s, "execute")
+	}
 	if s.Runtime == "docker" {
 		args := []string{"exec", "-i", "--workdir", "/job"}
 		for _, v := range s.variables(c.Reason) {

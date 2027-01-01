@@ -67,6 +67,9 @@ func baseKey(i Instance) (string, error) {
 	}
 	// Only reuse builds on this host with the same installed tools.
 	key := []any{"gdac-uv-v1", i.Env, i.Digests}
+	if i.Unix != nil {
+		key = append(key, "unix-group-v1", i.Unix.Read)
+	}
 	for _, bin := range []string{python, uv} {
 		path, err := filepath.EvalSymlinks(bin)
 		if err != nil {
@@ -115,7 +118,9 @@ func (b Backend) attachBase(ctx context.Context, dir string, i Instance) error {
 			return fmt.Errorf("incomplete environment base: %w", err)
 		}
 		if err := b.prepareVenv(ctx, base, i); err != nil {
-			_ = os.RemoveAll(base)
+			if i.Unix == nil {
+				_ = os.RemoveAll(base)
+			}
 			return err
 		}
 		if err := local.Write(ready, i.Base); err != nil {
@@ -212,6 +217,11 @@ func (b Backend) RecoverBases() error {
 		dir := filepath.Join(bases, key)
 		ready := filepath.Join(dir, "ready")
 		if _, err := os.Lstat(ready); errors.Is(err, os.ErrNotExist) {
+			// A missing result from an unprivileged builder is not
+			// evidence that descendants no longer hold the directory.
+			if _, e := os.Lstat(filepath.Join(dir, "unix-building")); !errors.Is(e, os.ErrNotExist) {
+				continue
+			}
 			// An interrupted, never-published build. The builder's private
 			// mount must not become another build's output.
 			if err := os.RemoveAll(dir); err != nil {

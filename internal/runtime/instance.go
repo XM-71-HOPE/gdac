@@ -20,12 +20,15 @@ import (
 // Instance belongs to exactly one job. Only the runtime interprets the
 // contents of the on-disk record. Published definitions remain immutable.
 type Instance struct {
-	Base    string            `json:",omitempty"`
-	Digests map[string]string `json:",omitempty"`
-	ID      string
-	Job     string
-	Env     domain.Environment
-	Inputs  map[string]string
+	NeedsGPU bool              `json:"-"` // hardware constraint during preparation
+	Managed  map[string]string `json:"-"` // local object aliases, only during preparation
+	Unix     *jobIdentity      `json:",omitempty"`
+	Base     string            `json:",omitempty"`
+	Digests  map[string]string `json:",omitempty"`
+	ID       string
+	Job      string
+	Env      domain.Environment
+	Inputs   map[string]string
 }
 
 func (b Backend) instancePath(id string) (string, error) {
@@ -46,6 +49,14 @@ func (b Backend) CheckInstance(id, job string) (Instance, error) {
 	}
 	if inst.ID != id || inst.Job != job {
 		return Instance{}, errors.New("instance identity mismatch")
+	}
+	if err := inst.checkSeal(root); err != nil {
+		return Instance{}, err
+	}
+	if inst.Unix != nil {
+		if err := b.checkLease(inst.Job, inst.Unix); err != nil {
+			return Instance{}, err
+		}
 	}
 	if inst.Base != "" || !domain.Enabled(inst.Env.Writable) {
 		if !validBase(inst) {
@@ -76,6 +87,16 @@ func (b Backend) PrepareInstance(ctx context.Context, i Instance) error {
 	if i.Base != "" {
 		return errors.New("instance base must be selected by runtime")
 	}
+	if i.Unix != nil {
+		return errors.New("runtime identity supplied by caller")
+	}
+	if i.Env.Runtime == "" || i.Env.Runtime == "native" || i.Env.Runtime == "venv" {
+		if err := b.chooseIsolation(ctx, &i, dir); err != nil {
+			return err
+		}
+	}
+	i.NeedsGPU = false
+	i.Managed = nil
 	if !domain.Enabled(i.Env.Writable) {
 		i.Base, err = baseKey(i)
 		if err != nil {
@@ -99,7 +120,7 @@ func (b Backend) PrepareInstance(ctx context.Context, i Instance) error {
 			if err := b.attachBase(ctx, tmp, i); err != nil {
 				return err
 			}
-			if err := local.Write(filepath.Join(tmp, "instance"), i); err != nil {
+			if err := i.save(tmp); err != nil {
 				return err
 			}
 			if err := os.Rename(tmp, dir); err != nil {
@@ -119,8 +140,10 @@ func (b Backend) PrepareInstance(ctx context.Context, i Instance) error {
 	}
 	switch i.Env.Runtime {
 	case "", "native":
-		if _, err := exec.LookPath("bwrap"); err != nil {
-			return err
+		if i.Unix == nil {
+			if _, err := exec.LookPath("bwrap"); err != nil {
+				return err
+			}
 		}
 	case "venv":
 		if err := b.prepareVenv(ctx, dir, i); err != nil {
@@ -142,7 +165,7 @@ func (b Backend) PrepareInstance(ctx context.Context, i Instance) error {
 	default:
 		return errors.New("unsupported runtime")
 	}
-	return local.Write(filepath.Join(dir, "instance"), i)
+	return i.save(dir)
 }
 
 func (b Backend) matchInstance(i Instance) error {
@@ -157,6 +180,9 @@ func (b Backend) matchInstance(i Instance) error {
 }
 
 func (b Backend) prepareVenv(ctx context.Context, dir string, i Instance) error {
+	if i.Unix != nil {
+		return b.preparePrivate(ctx, dir, i)
+	}
 	uv, err := exec.LookPath("uv")
 	if err != nil {
 		return err

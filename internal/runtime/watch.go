@@ -2,6 +2,7 @@ package runtime
 
 import (
 	"bufio"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -41,11 +42,33 @@ func watch(dir string) error {
 	if err := save(); err != nil {
 		return err
 	}
+	scoped := c.Session.Unix != nil
+	if scoped {
+		if err := unix.Prctl(unix.PR_SET_CHILD_SUBREAPER, 1, 0, 0, 0); err != nil {
+			return seal(err)
+		}
+	}
 	cmd, err := execution(c)
 	if err != nil {
 		return seal(err)
 	}
+	// Keep the root-owned log out of the untrusted process, even as
+	// a writable inherited descriptor. Reap descendants before draining.
 	cmd.Stderr = os.Stderr
+	var drain chan struct{}
+	var writer *os.File
+	if scoped {
+		r, w, err := os.Pipe()
+		if err != nil {
+			return seal(err)
+		}
+		writer = w
+		defer w.Close()
+		defer r.Close()
+		cmd.Stderr = w
+		drain = make(chan struct{})
+		go func() { defer close(drain); _, _ = io.Copy(os.Stderr, r); _ = r.Close() }()
+	}
 	input, err := cmd.StdinPipe()
 	if err != nil {
 		return seal(err)
@@ -57,6 +80,14 @@ func watch(dir string) error {
 	}
 	if err := cmd.Start(); err != nil {
 		return seal(err)
+	}
+	if scoped {
+		writer.Close()
+		if err := json.NewEncoder(input).Encode(c); err != nil {
+			input.Close()
+			_ = cmd.Wait()
+			return seal(err)
+		}
 	}
 	// Only the inner reaper owns this stream. The shell gets /dev/null
 	// for stdin and both user output streams go to the command log.
@@ -76,6 +107,19 @@ func watch(dir string) error {
 		case line, ok := <-events:
 			if !ok {
 				waitErr := cmd.Wait()
+				if scoped {
+					if err := reconcileChildren(kill); err != nil {
+						status.Unknown = true
+						status.Detail = err.Error()
+						return save()
+					}
+					<-drain
+					if finished && waitErr != nil {
+						status.Unknown = true
+						status.Detail = "command evidence ended abnormally"
+						return save()
+					}
+				}
 				switch {
 				case !sent:
 					return seal(fmt.Errorf("runtime setup failed: %v", waitErr))
@@ -118,7 +162,11 @@ func watch(dir string) error {
 				continue
 			}
 			if _, err := os.Stat(filepath.Join(dir, "terminate")); err == nil {
-				if c.Session.Runtime == "docker" {
+				if scoped {
+					if err := cmd.Process.Kill(); err != nil {
+						continue
+					}
+				} else if c.Session.Runtime == "docker" {
 					if err := exec.Command("docker", "kill", c.Session.Container).Run(); err != nil {
 						continue
 					}

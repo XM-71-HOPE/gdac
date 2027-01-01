@@ -379,6 +379,9 @@ func (s *server) tick(parent context.Context) error {
 
 func newServer(dir string, cfg config.Node, boot string) *server {
 	ex := executor.Executor{Backend: runtime.Backend{Root: filepath.Join(dir, "work"), Node: cfg.ID}}
+	if cfg.Kind() == cluster.Worker {
+		ex.Backend.AllowLocalExperiment(cfg.Host, cfg.Endpoints, cfg.Virtual)
+	}
 	s := &server{boot: boot, cfg: cfg, dir: dir, executor: ex, preparing: map[string]control.Preparation{}, completed: make(chan prepared, 64)}
 	s.executor.Session = config.ID()
 	s.storage = &packages.Store{Root: filepath.Join(dir, "packages"), Admit: s.admitStorage}
