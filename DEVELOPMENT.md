@@ -2172,3 +2172,50 @@ a verified private backing store the tested subset is plain Process,
 not general queues, pools, SharedMemory or framework data loaders.
 No rental, physical GPU, malicious peer or production recovery test
 was performed in this experiment.
+
+### Two-root IPC control without mount privileges
+
+This separate CPU-only fixture used QEMU TCG, Linux 7.3.9 with Landlock
+ABI 11 and the ABI 8 rights mask, and system CPython 3.15.3. No GDAC
+deployment or Runtime change was involved. This was a test of conditional
+feasibility, not an ABI 8 kernel run or an isolation certification.
+
+- An initramfs provided two independent minimal trees on one filesystem,
+  including the interpreter, system libraries, /dev/null and ordinary
+  directories for /job/tmp and /dev/shm. No guest mount, unshare or
+  namespace setup was needed. There was no /proc, /sys, GPU, external
+  package, shared host filesystem or network interface.
+- Before preparing either workload the guest removed SYS_ADMIN from
+  all capability sets. The trusted child retained only SYS_CHROOT,
+  SETUID and SETGID. The negative control without SYS_CHROOT got EPERM.
+  Each successful child closed inherited descriptors, changed root
+  and cwd, dropped capabilities and supplementary groups, and installed
+  Landlock under no_new_privs. The interpreter checked the identity,
+  empty capability sets, stdin and logging pipes, and no other open FDs.
+- Both control UIDs connected to a synthetic public socket outside the
+  roots. Inside, the same path, a relative path and a symlink returned
+  ENOENT. Landlock separately denied a readable in-root file with EACCES.
+  The root change and Landlock address different parts of the contract.
+- The initial 0700 Job-owned scratch prevented the supervisor from
+  observing readiness. Root-owned mode 0770 with the distinct Job GIDs
+  fixed the fixture without restoring DAC override. The supervisor saw
+  concurrent markers with distinct inodes and owners on one filesystem.
+  Both Jobs bound the same private socket pathname. Both forkserver
+  and spawn passed Process with peer PID/UID/GID checks, SimpleQueue
+  and a one-worker Pool for each UID. Unmodified Python returned 42.
+
+The temporary `two-root-ipc.tar.gz` kit includes guest source, scripts,
+the test workload and verified log. SHA-256
+`8a8b5db4e2ddd29b299562c50e25c8e5c159db79b19a44cd6870d3854a60ef5a`.
+Extract privately as a non-root user on the matching system, check
+`sha256sum -c SHA256SUMS` and run `bash run.sh`. The final source passed
+both the original run and a clean rebuild from the extracted archive.
+
+The cost is provisioning a complete protected tree and keeping it valid
+through execution and cleanup. Absolute links cannot import external
+packages. This does not show how to map arbitrary inputs, venv paths,
+driver libraries, devices or per-process procfs safely. No hostile
+filesystem mutation, lifecycle recovery, quota enforcement, CUDA,
+framework workloads or actual restricted provider policy was tested.
+Do not use [chroot alone](https://man7.org/linux/man-pages/man2/chroot.2.html)
+as a security boundary.
