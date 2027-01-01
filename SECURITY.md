@@ -35,7 +35,7 @@ reports about older versions and `main` too.
 
 We review reports privately and coordinate disclosure with the reporter.
 We merge security fixes into `main` and ship them in the next release.
-We don't backport fixes to older alphas.
+We don't backport fixes to older prereleases.
 
 If you're running an affected version, [upgrade the whole network](OPERATIONS.md#upgrade-a-network)
 when a fixed release is available.
@@ -53,6 +53,12 @@ network. Give these roles only to hosts you trust with the entire network.
 An `entry` or `worker` can store packages, and a `worker` can run assigned
 jobs. Trust each host with the data it receives. Neither role grants
 control-store credentials or client permission to submit jobs.
+
+In Beta 1, the [optional CPU-only Unix backend](website/src/content/docs/guides/runtime-setup.md)
+uses dedicated job identities. Use it only on a trusted host. Jobs can
+reach local network services. Keep credentials out of inputs and
+directories shared with jobs. Please report unexpected access to private
+files, another job's private outputs or the daemon's credentials.
 
 For example, when you [publish a dataset from a job](OPERATIONS.md#publish-a-directory),
 GDAC checks the Worker's manifest and records its digest. You still rely

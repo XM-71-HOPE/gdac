@@ -13,6 +13,19 @@ right away. How would it know that another project shares the GPU?
 agent how to use the queue. The guide includes an optional rule for
 machines where every compute workload goes through GDAC.
 
+## Check a rented machine
+
+On **Beta 1**, try this request on the worker
+after enrollment and before starting the daemon.
+
+> Run `gdac runtime setup native` here using the worker's node directory.
+> Tell me which backend the check selected or why it failed. Leave the
+> configuration, account permissions and queue alone.
+
+If the check fails, review the [setup guide](/gdac/guides/runtime-setup/)
+with the machine's administrator. Enabling a different execution
+backend affects other jobs on that node.
+
 ## Turn a command into a job
 
 Try the change on a single seed first. In your training project, adapt
@@ -25,8 +38,9 @@ this request to the flags your trainer accepts.
 > packages, change settings or submit the job.
 
 Check the [job file](/gdac/reference/job-file/) against the command you
-would run yourself. A command starts in `/job`, so your project files
-need to be available there. Look for a read-only code package under
+would run yourself. A command starts in the job's own
+[working directory](/gdac/reference/job-file/#paths-and-variables).
+Look for a read-only code package under
 `inputs/`, a compatible environment and a writable path under `outputs/`.
 If the draft uses `./dataset`, ask how that directory will get there.
 

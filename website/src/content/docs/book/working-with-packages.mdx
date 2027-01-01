@@ -36,7 +36,8 @@ The list belongs to `desk`. If you're typing on a laptop, `/data/project-a`
 still refers to the directory on `desk`. On earlier releases, check the
 node's configured roots or use its inbox. See [where to register
 files](/gdac/reference/commands/#where-can-i-register-a-dataset)
-before adding a root.
+before adding a root. Approving a directory leaves its Unix permissions
+alone. The node needs to be able to read the files.
 
 Assume `/data/project-a` is approved and contains only the dataset. For a
 large collection that you keep unchanged, you can register it in place.
@@ -186,8 +187,9 @@ gdac --json job JOB_ID
 ```
 
 Wait for `succeeded` and for `released` to be `true` on the last
-entry in `attempts`. Export the job's copy of `validation.txt` and compare
-it with the original. On Alpha 1 or 2, use `gdac fetch` in place of
+entry in `attempts`. If the job still has an `allocation`, wait for it
+to disappear. Export the job's copy of `validation.txt` and compare it
+with the original. On Alpha 1 or 2, use `gdac fetch` in place of
 `gdac job export`.
 
 ```sh

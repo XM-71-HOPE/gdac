@@ -109,7 +109,8 @@ With the skill selected, try this question.
 > Where should I write a checkpoint that must survive a pause? Answer
 > from the skill alone. Don't run commands or change files.
 
-Look for `/job` and `outputs/`. Each attempt gets a fresh `tmp/`.
+Look for the job's working directory (`$GDAC_JOB_DIR`) and `outputs/`.
+Each attempt gets a fresh `tmp/`.
 If the skill is missing, check the spelling and capitalization of
 `gdac/SKILL.md` under the agent's own home directory. A browser may
 have saved the file as `SKILL.md.txt`.

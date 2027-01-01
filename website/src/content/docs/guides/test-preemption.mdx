@@ -86,7 +86,8 @@ You can repeat this section with fresh job IDs after both jobs close.
 
 Replace `COUNTER_ID` with the ID from the first submission. Look
 for `state` set to `succeeded`, two attempts and `released` set to
-`true` on the last one.
+`true` on the last one. Before exporting, wait for the job's
+`allocation` field to disappear.
 
 ```sh
 gdac --json job COUNTER_ID

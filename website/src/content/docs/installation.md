@@ -160,7 +160,7 @@ source tree as the tag in its row.
 
 | Git tag | Tag revision | Pilot build | What this version adds |
 | --- | --- | --- | --- |
-| `v0.1.0-beta.1` | Planned | — | First-start GPU placement, container RAM accounting and expandable dashboard fields. |
+| `v0.1.0-beta.1` | Planned | — | Same-GPU comparisons, container RAM limits, expandable dashboard fields and [local runtime setup](/gdac/guides/runtime-setup/). |
 | `v0.1.0-alpha.4` | See command above | — | Inline shell commands, resource flags and automatic cleanup of released attempt scratch space. |
 | `v0.1.0-alpha.3` | `322c0cc` | — | CPU-only jobs, output publication, package roots and storage limits. |
 | `v0.1.0-alpha.2` | `1e646e3` | `26df1f4` | Entry nodes can also store and transfer packages. |
@@ -218,9 +218,9 @@ without any further setup.
 
 If you're renting a **container**, check its permissions before transferring
 data. Even a root shell may lack permission to create namespaces.
-Run the checks below on the machine that will execute the job. Native
-and venv both need Bubblewrap, even if your input package already
-includes Python and all its libraries.
+Run the checks below on the machine that will execute the job. The
+Alpha releases require Bubblewrap for Native and venv, even if your
+input package already includes Python and all its libraries.
 
 The [first job](/gdac/your-first-job/) runs a real shell command on your CPU.
 It needs `/bin/sh`, Bubblewrap, and a Linux kernel with `openat2` and
@@ -235,6 +235,28 @@ If the second command prints `ready`, Bubblewrap can create a user namespace
 and run a shell. If it prints a permissions error, check the host's namespace
 policy with its administrator. You can still run offline plans. This small
 probe only checks part of the execution environment.
+
+### Before moving a dataset
+
+Try a small job on the intended node first. A successful `gdac check`
+can tell you the node has enough RAM and a matching package in the
+catalog. Only a running command can show you that the interpreter can
+open the files it needs. For a private test on one machine, follow
+[Your First Job](/gdac/your-first-job/), then try the
+[dataset exercise](/gdac/book/working-with-packages/#try-changing-the-original).
+If your data loader starts separate processes, you can also
+[test a Python process pool](/gdac/guides/add-a-worker/#try-a-python-worker-process)
+on a temporary worker.
+
+### Check a Beta 1 node
+
+The **Beta 1 development build** adds [a local runtime check](/gdac/guides/runtime-setup/).
+After creating or joining a network, run `gdac runtime setup native`
+on the execution node before starting its daemon. If Bubblewrap can't
+run there, the administrator can check whether the node can use the
+experimental Unix and Landlock backend for **CPU jobs only**.
+GPU jobs with Native or venv still require Bubblewrap. Alpha packages
+lack the setup command.
 
 ## Optional user installation
 

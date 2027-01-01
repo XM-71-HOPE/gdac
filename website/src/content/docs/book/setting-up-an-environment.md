@@ -30,15 +30,20 @@ The command can stay the same as you change environments.
 start = "python inputs/code/train.py --data inputs/dataset"
 ```
 
-GDAC runs each command string through `/bin/sh -c` with `/job` as
-its working directory. The shell looks up `python` on `PATH`.
-The **runtime** determines which programs it finds there.
+GDAC runs each command through `/bin/sh -c` in the job's working
+directory. The shell looks up `python` on `PATH`. The **runtime**
+determines which programs it finds there.
 
 | Runtime | Where the programs come from | What the node needs |
 | --- | --- | --- |
-| `native` (default) | The node's system directories, including `/usr/bin`. | Bubblewrap and the programs your commands use. |
-| `venv` | A private Python environment first, then system tools. | Bubblewrap, `uv` and `/usr/bin/python3`. |
+| `native` (default) | The node's system directories, including `/usr/bin`. | The programs your commands use. |
+| `venv` | A private Python environment first, then system tools. | `uv` and `/usr/bin/python3`. |
 | `docker` | The selected container image. | A working Docker CLI and engine, with GPU support for physical cards. |
+
+Native and venv also need a way to isolate the command. Both use
+Bubblewrap by default. The Alpha releases require it. On **Beta 1**, you can [check the node](/gdac/guides/runtime-setup/)
+with `gdac runtime setup native`. The administrator does this once
+on the machine. You still choose the Python environment in each job.
 
 Docker support is experimental. See [the container requirements](#what-about-containers)
 before choosing an image.
@@ -73,6 +78,11 @@ cache on that node. Use a version of
 NumPy compatible with the interpreter on your nodes. Preparing an
 environment can download dependencies, even when automatic transfers
 of GDAC packages are disabled.
+
+The [experimental Unix backend](/gdac/guides/runtime-setup/#will-a-python-lockfile-be-enough)
+builds its venv offline with a private cache. The NumPy example above
+needs an available distribution. It won't fetch one from PyPI on that
+backend.
 
 ### Choose the interpreter
 

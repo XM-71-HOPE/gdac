@@ -17,9 +17,10 @@ priority = 0        # Higher values rank earlier. Ties follow queue order.
 # environment = "envs/train@1.0.0"  # Defaults to the native environment.
 
 [commands]
-# GDAC runs commands via /bin/sh -c in /job on the selected node.
+# Each command starts in the job's working directory via /bin/sh -c.
 # inputs/ is read-only. Files in outputs/ persist across attempts.
 # Each attempt gets a fresh tmp/ directory.
+# After cd, use "$GDAC_INPUTS", "$GDAC_OUTPUTS" and "$GDAC_TMP".
 # Example command: echo hello > outputs/result
 start = ""
 

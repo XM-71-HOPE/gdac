@@ -9,7 +9,7 @@ A job file is a TOML document. Give it a name, a host RAM budget and
 a start command. For GPU work add a VRAM budget **per GPU**. A local
 template uses the same format. Alpha 1 and Alpha 2 require a GPU request.
 For newer features, [update the entire network](/gdac/installation/#upgrade-a-network).
-**Beta 1** marks changes in the development build after Alpha 4.
+Fields marked **Beta 1** are unavailable in the Alpha releases.
 
 ```toml
 name = "where"
@@ -261,7 +261,8 @@ For `venv`, `project = "code"` selects the declared input alias
 `code` for `uv sync --locked`. Alternatively, `dependencies = ["numpy==2.2.6"]`
 installs those packages. Each entry must be nonblank and may not
 start with `-`. Runtime preparation can download dependencies or
-images even when `auto_transfer` is off. See [Setting Up an Environment](/gdac/book/setting-up-an-environment/).
+images even when `auto_transfer` is off. The [Unix backend](/gdac/guides/runtime-setup/)
+prepares venvs offline with a private cache. See [Setting Up an Environment](/gdac/book/setting-up-an-environment/).
 
 **Alpha 3** adds two independent venv settings. Set `python = "3.12"`
 under `[environment.config]` for an inline venv, or under `[config]` in
@@ -278,7 +279,7 @@ See [sharing a venv](/gdac/book/environments/#six-runs-of-the-same-program).
 
 Each field under `[commands]` is a shell script in a TOML string.
 Use nonblank commands without NUL bytes. GDAC runs each with
-`/bin/sh -c` in `/job`. Invoke Bash explicitly
+`/bin/sh -c` in the job's working directory. Invoke Bash explicitly
 for a script that needs it, for example `start = "bash inputs/code/run.sh"`.
 
 | Field | When it runs |
@@ -298,18 +299,33 @@ to check which command is still running.
 
 ### Paths and variables
 
+Every command starts in the job's working directory. The runtime supplies
+absolute paths for the directories below. Alpha 4 uses `/job` as the root.
+Use the relative names or the variables so your script can run with a
+different root.
+
 | Variable | Value inside the command |
 | --- | --- |
 | `GDAC_JOB_ID`, `GDAC_ATTEMPT_ID`, `GDAC_NODE_ID` | Identity of the job, attempt and executing node. |
-| `GDAC_JOB_DIR` | `/job`, the working directory. |
-| `GDAC_INPUTS` | `/job/inputs`, containing read-only package directories. |
-| `GDAC_OUTPUTS` | `/job/outputs`, writable across attempts of the same job. |
-| `GDAC_TMP`, `TMPDIR` | `/job/tmp`, fresh for each attempt. |
+| `GDAC_JOB_DIR` | The directory each command starts in (`.`). |
+| `GDAC_INPUTS` | `inputs/`, with one read-only directory per declared alias. |
+| `GDAC_OUTPUTS` | `outputs/`, writable across attempts of the same job. |
+| `GDAC_TMP`, `TMPDIR` | `tmp/`, fresh for each attempt. |
 | `GDAC_PROGRESS` | File for an optional UTF-8 status message of up to 256 bytes. |
 | `GDAC_INTERRUPT_REASON` | During `interrupt`, one of `pause`, `preempt` or `cancel`. |
 | `CUDA_VISIBLE_DEVICES` | Comma-separated IDs of the selected devices. |
 
-Use `outputs/` for checkpoints. A top-level `output` field is invalid.
+For example, the [dataset exercise](/gdac/book/working-with-packages/#try-changing-the-original)
+reads `inputs/dataset/validation.txt`. If the script changes into the dataset
+directory first, the relative path `outputs/` would point inside the
+read-only package. Use the absolute output path instead.
+
+```sh
+cd "$GDAC_INPUTS/dataset" && cat validation.txt > "$GDAC_OUTPUTS/validation.txt"
+```
+
+Each hook starts back in the job's working directory. Use `outputs/` for
+checkpoints. A top-level `output` field is invalid.
 Once the job has closed and released its resources, use
 [`gdac job export JOB NEW_DIR`](/gdac/reference/commands/#reuse-a-jobs-outputs)
 to copy its outputs to your machine. On Alpha 1 or 2, use `gdac fetch JOB NEW_DIR`.

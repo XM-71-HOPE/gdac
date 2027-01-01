@@ -47,7 +47,9 @@ test('Alpha 4 checks, submits and exports one shell script from the command refe
   assert.equal(json('jobs', '-a').length, 1);
   const result = join(dir, 'result');
   gdac('job', 'export', id, result);
-  assert.equal(readFileSync(join(result, 'where.txt'), 'utf8'), '/job\n');
+  const where = readFileSync(join(result, 'where.txt'), 'utf8');
+  assert.match(where, /^\/[^\n]*\n$/);
+  if (json('--version').version === 'v0.1.0-alpha.4') assert.equal(where, '/job\n');
 });
 
 // Run only on an explicit request. This starts a local daemon and a real shell.

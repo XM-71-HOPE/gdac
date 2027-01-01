@@ -33,6 +33,24 @@ test('An imported dataset keeps its validation split when the source changes', a
   assert.equal(readFileSync(join(result, 'validation.txt'), 'utf8'), 'sample-17\n');
   assert.equal(readFileSync(source, 'utf8'), 'sample-42\n');
 
+  // Run the reference example after changing directories. Keep the script
+  // fixed here so editing the reference cannot change what the test runs.
+  const afterCd = 'cd "$GDAC_INPUTS/dataset" && cat validation.txt > "$GDAC_OUTPUTS/validation.txt"';
+  const reference = readFileSync(new URL('../src/content/docs/reference/job-file.md', import.meta.url), 'utf8');
+  assert.ok(reference.includes(afterCd));
+  const second = join(dir, 'after-cd.toml');
+  const spec = readFileSync(example, 'utf8')
+    .replace('name = "dataset"', 'name = "after-cd"')
+    .replace(/^start = .*$/m, () => 'start = ' + JSON.stringify(afterCd));
+  assert.ok(spec.includes(JSON.stringify(afterCd)));
+  writeFileSync(second, spec);
+  gdac('check', second);
+  const changed = json('submit', second);
+  await completed(changed.id);
+  const exported = join(dir, 'after-cd');
+  gdac(...outputCommand, changed.id, exported);
+  assert.equal(readFileSync(join(exported, 'validation.txt'), 'utf8'), 'sample-17\n');
+
   gdac('package', 'import', dataset, 'datasets/project-a@1.4.0');
   const again = json('check', job, '--details').nodes.local;
   assert.equal(again.inputs.dataset.version, '1.4.0');

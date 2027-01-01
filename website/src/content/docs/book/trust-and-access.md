@@ -74,6 +74,11 @@ outputs requires an Operator. If the agent uses your existing client,
 it can make the same requests you can. A request to look at one job
 doesn't limit the client's permissions to that job.
 
+Now consider the administrator of the rental. They can [check the local
+runtime](/gdac/guides/runtime-setup/) on a Beta 1 worker even when its
+client has no access to the queue. Your Admin client on the workstation
+can invite that worker, but it can't choose Unix accounts on the rental.
+
 ## Who asked for the copy?
 
 Suppose `book` has the only copy of a dataset. You withdraw its

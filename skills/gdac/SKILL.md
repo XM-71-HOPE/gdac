@@ -42,11 +42,12 @@ Look for the project's job TOML or use `gdac template list` and
 `gdac template show NAME` to review a saved job. Reuse it when it fits.
 For a new job, inspect the program's arguments, resource estimates,
 dependencies, inputs and output paths. Check registered versions with
-`gdac package list`. A job starts in `/job`, outside the caller's checkout.
-Check that linked packages include imported modules, helper binaries and
-model configuration files. Pass paths under `inputs/` explicitly when
-the program looks in a user profile. Native and venv jobs set `HOME` to
-`/job/tmp`.
+`gdac package list`. Each command starts in its own job's working directory
+(`$GDAC_JOB_DIR`), outside the caller's checkout. Alpha 4 uses `/job`.
+Use `inputs/ALIAS`, `outputs/` and `tmp/` relative to the starting directory.
+After `cd`, use `"$GDAC_INPUTS/ALIAS"`, `"$GDAC_OUTPUTS"` and `"$GDAC_TMP"`.
+Check packages for imported modules, helpers and model configuration.
+Native and venv jobs use the attempt's temporary directory for `HOME`.
 
 For a self-contained script on Alpha 4 or later, look for `--ram` in
 both `gdac help check` and `gdac help submit`. For example, preview with
@@ -55,8 +56,8 @@ authorized, using the same options and one script argument after `--`.
 Keep the script intact when calling an argv-based tool. This is shell
 code. Never splice untrusted strings into it. A script can use `--name`
 or accept an automatic name. Keep the request ID for retries.
-The working directory is still `/job`. Use TOML for packages, hooks
-and environments. Never assume access to the caller's project.
+Use TOML for packages, hooks and environments. Submitting a script
+does not upload the caller's project or activate its environment.
 
 Alpha 4 also accepts resource overrides on files and templates. Put the
 file first. `--gpu-cards top bottom` replaces the saved count, while
@@ -105,12 +106,27 @@ start = "python inputs/code/train.py --data inputs/books --out outputs/"
 
 - RAM is per job, VRAM per GPU. For multiple GPUs set `count` in
   `[requires.gpu]`. All must fit on one node.
-- On rented containers, check the execution node before moving data.
-  Native and venv require working Bubblewrap namespaces even with a
-  packaged interpreter. If unavailable, report the limitation. Never
-  switch to an unconfined host command. On Beta 1, compare the job's
-  RAM with `gdac node inspect NODE`. Visible cgroup limits can bring
-  the budget well below the host's physical RAM.
+- Before moving data to a rental, check the execution node. Alphas need
+  Bubblewrap for Native and venv. On Beta 1, look for `gdac help runtime setup`.
+  After enrollment, run `gdac --json runtime setup native` locally with the
+  daemon's account and node directory. Omit `--via`. Report the selected
+  backend or diagnostic. A local check doesn't grant access to the queue.
+- Only use `--allow-unix` with explicit host administrator authorization
+  and reserved IDs supplied for this node. Each job retains its ID pair.
+  The Unix path is CPU-only. For GPU work in Native or venv, use a node
+  with working Bubblewrap. Never substitute a GPU test build or change a
+  GPU job to CPU without permission. If `unix_ipc` is `private-sockets`, report
+  the lack of POSIX semaphores before trying Python pools or queues.
+  Coordinate a daemon restart after opt-in. Never guess IDs, relax home
+  permissions, expose credentials or run an unconfined command to get
+  around a failed check. Check that the job identity can reach the GDAC
+  binaries and traverse the parent directories of any linked inputs.
+  It also needs read access to the input files.
+- Verify the actual launcher, pool or queue and GPU initialization with
+  a small scheduled job before staging a large dataset. A single child
+  can work while a pool fails to create locks. A CPU pass proves nothing
+  about GPU access. Check RAM in `gdac node inspect NODE` against the
+  visible cgroup limits on Beta 1.
 - **CPU-only (Alpha 3)**. Look for `max-cpu-only-jobs` in `gdac help node`.
   Omit the entire `[requires.gpu]` table and GPU preferences. Keep RAM.
   Check for an enabled Compute or Worker with GPUs. Never request a dummy
@@ -125,8 +141,8 @@ start = "python inputs/code/train.py --data inputs/books --out outputs/"
 - For system tools, omit the environment tables. For a registered environment,
   use `[environment]` with only `package = "envs/train@1.0.0"`. The caller's
   activated venv does not carry over. uv and Docker can download dependencies
-  even when `auto_transfer = false`. Check the actual environment before
-  promising an offline run.
+  even when `auto_transfer = false`. The Unix backend builds venvs
+  offline with a private cache. Check dependency availability separately.
 - **Python selection and read-only venvs (Alpha 3)**. Use `python = "3.12"` under
   `[environment.config]` to request the node's `/usr/bin/python3.12`.
   Confirm availability separately. Set `writable = false` under
@@ -214,8 +230,12 @@ with spaced polls.
   suspended job. `kill` can lose progress.
 - Use `gdac logs ID` without `--json` for main output. If it reports
   `job has no attempts`, read `gdac job ID` for the state and wait reason.
-  After closure check `released: true` on the last attempt.
-  Report the ID, state, release and output location. Export only the requested files to a fresh destination.
+  For output retrieval, check closure and `started: true`. The last
+  attempt must have `released: true` and no `uncertain` reason. Wait for
+  the top-level `allocation` to disappear. Release and allocation removal
+  can arrive in separate updates. Poll the same job within the deadline.
+  Report the ID, state, release and output location. Export only the
+  requested files to a fresh destination.
   Use `gdac job export ID NEW_DIR` for job outputs or `gdac package export REF NEW_DIR`
   for a registered package. Add `--path SUBDIR` to select one directory.
   On Alpha 1 and 2, `gdac fetch ID NEW_DIR` copies all job outputs. If only
@@ -266,6 +286,13 @@ For an authorized migration, check sizes and free space.
 place. `package import` copies them into managed storage. Use a stable
 directory containing just the intended files. Check for secrets, symlinks
 and changing files before registration. Keep linked content unchanged.
+An approved package root lets the node register files. A successful
+registration or `gdac check` does not prove a job can open them. On
+permission errors, distinguish the daemon's access from the job's.
+Report the node, alias and failing operation. Do not widen host permissions,
+copy a linked dataset or discard a replica to resolve an access error
+without explicit authorization.
+
 Use exact versions to reproduce a run. Alpha 3 permits prereleases and
 whole-field `*` in input constraints like `1.*.0-alpha.*`. Normal ranges
 skip prereleases. Link and publication targets always need exact versions.

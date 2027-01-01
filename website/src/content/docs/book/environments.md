@@ -139,11 +139,14 @@ Choose the directory by how long the file needs to live.
 | `tmp/` | Commands in the same attempt share it. The next attempt gets a fresh directory. | Stop requests, progress, scratch files. |
 | `outputs/` | All attempts of this job share it. You can export it after closure and release. | Checkpoints, metrics, final weights. |
 
-The shell also has `GDAC_INPUTS`, `GDAC_TMP` and `GDAC_OUTPUTS`
-for use after a change of directory. Each command gets its own
-shell. Use files to pass information from one command to another.
+Suppose the trainer starts with `cd inputs/code`. Saving a checkpoint
+to `outputs/latest.pt` would now put it under the code directory.
+Use `"$GDAC_OUTPUTS/latest.pt"` to keep it in the job's output directory.
+The [directory variables](/gdac/reference/job-file/#paths-and-variables)
+hold absolute paths. Each command gets its own shell, so an interrupt
+command starts back in the job's working directory.
 
-A native or venv job sees `/job/tmp` as its home directory. A program
+For native and venv jobs, `HOME` points to the attempt's `tmp/`. A program
 that usually reads a profile from your home directory will look in an
 empty directory on its first run. Include the profile in a package and
 pass its path under `inputs/` to the program.

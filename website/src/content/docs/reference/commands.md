@@ -21,7 +21,8 @@ You can also append `--help` to a command. In the dashboard, type
 `:help package transfer`. Use `gdac --version` to check the
 [client revision](/gdac/installation/#check-the-revision).
 See [commands added in Alpha 3](#added-in-alpha-3) for package roots, job
-outputs, node storage and environment settings.
+outputs, node storage and environment settings. In Beta 1 you can also
+[check the runtime locally](#added-in-beta-1).
 
 On Alpha 4, `gdacd --help` explains how to run a node in the foreground
 and how it finds its directory. `gdac --version` identifies the local
@@ -92,8 +93,9 @@ For example, write `-- 'python3 -V'`. Passing `python3` and `-V` as
 two arguments is an error.
 
 After the job succeeds and releases its resources, use its ID to
-[export the file](#reuse-a-jobs-outputs). It contains `/job`, even if
-you submitted from your project directory on the same machine.
+[export the file](#reuse-a-jobs-outputs). It contains the job's working
+directory on the node. On Alpha 4 you'll see `/job`, even if you
+submitted from your project directory on the same machine.
 For example, `-- 'python train.py'` sends just those two words. GDAC
 doesn't upload `train.py` or activate your local virtual environment.
 Use a [job file](/gdac/reference/job-file/) or template to declare
@@ -355,7 +357,11 @@ their records and files. Restoring a root requires another
 | `gdac job retry-publish JOB REF` | Retry a failed publication without rerunning the job. |
 | `gdac job abandon-publish JOB REF` | Release a failed target's version reservation and keep its files. |
 
-For example, `gdac job export train ./metrics --path metrics` reads
+You can [collect files from a closed job](/gdac/automation/scripts/#when-can-a-script-collect-the-files)
+once it has released its resources, even if the command failed. Use the
+job ID after closure.
+
+For example, `gdac job export JOB_ID ./metrics --path metrics` reads
 `outputs/metrics` without scanning sibling checkpoints. For a package,
 GDAC still checks the identity of the registered manifest. The destination
 must be new.
@@ -408,3 +414,22 @@ Running jobs can continue writing. See
 Use `gdac node gc NODE` to preview eligible instances. In Alpha 3,
 `--pin INSTANCE_ID` protects one and `--unpin INSTANCE_ID`
 removes that protection. Only `--apply` performs manual cleanup.
+
+## Added in Beta 1
+
+| Command | Purpose |
+| --- | --- |
+| `gdac runtime setup native` | Check the local backend for Native and venv. Run on the execution node after initialization or enrollment. |
+
+The command uses the same node directory as `gdac start`. Pass
+`--dir NODE_DIR` after `native` to select another local directory. There is no remote
+setup through `--via`. Use `gdac --json runtime setup native` to see the
+selected `backend`, whether `unix_allowed` is set and whether the
+configuration `changed`.
+
+To allow the experimental CPU-only Unix backend, the local root administrator
+supplies `--allow-unix`, `--uid-range FIRST-LAST` and `--read-gid GID`
+together. Read [the setup guide](/gdac/guides/runtime-setup/) before
+choosing IDs. Restart a running daemon after first enabling this option.
+Check `unix_ipc` and `diagnostics` for limits on shared memory.
+Ordinary jobs need no new flags or TOML fields.

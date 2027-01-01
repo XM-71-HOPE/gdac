@@ -2,8 +2,10 @@
 
 See the [project overview](README.md) for a short introduction and documentation links.
 
-The [installation guide](website/src/content/docs/installation.md#check-the-revision)
-uses Alpha 4. Changes marked **Beta 1** require the development build.
+Check the [installed version](website/src/content/docs/installation.md#check-the-revision)
+before using features marked **Beta 1**. The [release notes](RELEASE_NOTES.md)
+cover the changes since Alpha 4 and the limits of the new Unix backend.
+
 GDAC schedules GPU and CPU-only jobs on Linux GPU hosts. It can interrupt cooperative
 training jobs, run higher-priority work and restore the original jobs in
 order. A majority of voting members elects a scheduler. Executors keep local evidence
@@ -255,9 +257,9 @@ gdac check --ram 1GiB -- 'pwd > outputs/where.txt'
 gdac submit --ram 1GiB -- 'pwd > outputs/where.txt'
 ```
 
-This CPU-only job writes `/job` into its output file. Single quotes keep
-the redirection on the execution node. GDAC supplies a name unless you
-set `--name`. For project files and environments use a job file or
+This CPU-only job records its working directory (`/job` on Alpha 4).
+Single quotes keep the redirection on the execution node. GDAC supplies
+a name unless you set `--name`. For project files and environments use a job file or
 template with [resource overrides](website/src/content/docs/reference/job-file.md#resource-flags-alpha-4).
 
 ### Diagnose a queued job
@@ -692,7 +694,16 @@ If your books already live in `/data/books`, you can leave them there.
 Each node has its own list of approved directories, called **package
 roots**. A root covers the directory itself and its descendants. Giving
 GDAC access to `/data/books` leaves `/data/books-old` outside that root.
-Grant access only to the directories you intend to share.
+Grant access only to the directories you intend to share. Adding a root
+doesn't change Unix file permissions.
+
+If a program reports `Permission denied` after registration, check which
+operation failed. The daemon reads a directory to register it. The
+runtime must also make the files readable by the job. Check the input
+alias, the execution node and the permissions along the path. A script
+that changes into an input directory may be trying to **write** there.
+Direct its output to `"$GDAC_OUTPUTS"`. A successful `gdac check`
+doesn't run the script to test its access.
 
 #### Check a target node
 
@@ -1291,8 +1302,16 @@ On the worker, with a fresh root, run the following.
 
 ```sh
 gdac network join rental.invite --my-host rental.lab.example
-gdac start
 ```
+
+On **Beta 1**, check the enrolled worker locally
+with `gdac runtime setup native` before starting the daemon. Use the
+daemon's account. For a nondefault location, pass `--dir` with the
+node directory. Network Admin access alone doesn't grant permission
+to configure Unix identities on a host. See the [runtime setup guide](website/src/content/docs/guides/runtime-setup.md)
+for the optional Unix backend and tests to run before moving data.
+
+Once you're ready for the worker to accept jobs, run `gdac start`.
 
 Use `gdac init --join --my-host rental.lab.example` to preconfigure an
 empty root instead. In that case, `gdac network join rental.invite` suffices.
@@ -1478,13 +1497,19 @@ already delivered. Certificates issued at initialization last one year.
 
 ## Environment and retention
 
-Each job runs its command string via `/bin/sh -c` in `/job`. Invoke
+Each command starts via `/bin/sh -c` in the job's working directory. Invoke
 `bash train.sh` if a file needs Bash. Paths under `inputs/ALIAS` are
 read-only. The writable `outputs/` survives suspension, cancellation and
 environment cleanup. Use `tmp/` for per-attempt coordination. GDAC sets
 `GDAC_JOB_ID`, `GDAC_NODE_ID`, `GDAC_ATTEMPT_ID`, `GDAC_JOB_DIR`,
 `GDAC_INPUTS`, `GDAC_TMP`, `GDAC_OUTPUTS` and `CUDA_VISIBLE_DEVICES`.
 Interrupt commands also get `GDAC_INTERRUPT_REASON`.
+
+Alpha 4 starts commands in `/job`. When adapting a script, use relative
+paths from the working directory. If it changes directories, use the
+[absolute paths supplied by GDAC](website/src/content/docs/reference/job-file.md#paths-and-variables).
+For example, after `cd inputs/code`, save checkpoints under
+`"$GDAC_OUTPUTS"`. A later hook starts again in `"$GDAC_JOB_DIR"`.
 
 Native jobs use system programs from the mounted Linux userspace. To use a
 private Python environment, install uv and system Python 3 on the node,
@@ -1547,8 +1572,10 @@ a time and may prepare one extra waiting job. Six jobs needing the same
 whole GPU therefore start with one candidate and at most one spare.
 Set `preparation-lookahead` to 0 to remove the spare, or change
 `max-parallel-preparations` to build more than one environment at a time.
-Preparation may download dependencies on several eligible nodes. It
-reserves no GPU. The scheduler checks placement again before dispatch.
+Preparation may download dependencies on several eligible nodes.
+The [Unix backend](website/src/content/docs/guides/runtime-setup.md)
+builds venvs offline with a private cache. Preparation reserves no GPU.
+The scheduler checks placement again before dispatch.
 
 **Retention.** Automatic cleanup is on by default. For a used instance,
 the seven-day clock starts when the node first confirms that the instance
@@ -1639,7 +1666,12 @@ If a name overlaps another ID prefix, use `@name` for the job name or
 quote `'#prefix'` to select by ID. In the file position, `@train` still
 means a template. Dependencies bind to permanent IDs at submission, so
 renaming or reusing a name leaves existing dependencies unchanged.
-After closure and release, use `gdac logs ID` and `gdac job export ID ./results-1`.
+
+Use `gdac logs ID` to inspect the main command. Before running
+`gdac job export ID ./results-1`, check `gdac --json job ID`. The job
+must have started and closed. The last attempt must show `released: true`
+without an `uncertain` reason. If the job still has an `allocation`, wait
+for the scheduler to remove it. This can take another update.
 
 Priority can be `min`, an integer, or `max`. Ties keep their original
 enqueue order. A higher priority can interrupt only jobs with a lower

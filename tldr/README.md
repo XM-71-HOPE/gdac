@@ -1,8 +1,8 @@
 # GDAC tldr pages
 
 Start with [gdac](pages/linux/gdac.md) or pick a task. These English pages
-ship with GDAC. Examples marked Beta 1 need the new development build.
-On an older client, use examples up to your own version.
+ship with GDAC. Labels such as Alpha 4 and Beta 1 show when an example
+first works. Use a matching client and daemon across the network.
 
 | Task | Pages |
 | --- | --- |

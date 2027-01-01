@@ -1,14 +1,14 @@
 # GDAC documentation
 
 The English site covers [four alpha releases and the Beta 1 development build](src/content/docs/installation.md#check-the-revision).
-Keep introductory exercises usable with all four. Entry storage starts
+Keep introductory exercises usable with all five builds. Entry storage starts
 with Alpha 2. CPU-only jobs and publication start with Alpha 3.
 Inline shell commands, resource flags and the daemon's offline version
 report start with Alpha 4. Beta 1 adds GPU binding to the first confirmed
-start, cgroup-aware host memory and expandable dashboard fields.
-Mark the first release that supports each
-lesson and test it with a matching CLI
-and daemon. See [commands added in Alpha 3](src/content/docs/reference/commands.md#added-in-alpha-3).
+start, cgroup-aware host memory, expandable dashboard fields and
+[local runtime setup](src/content/docs/guides/runtime-setup.md).
+Mark the first release that supports each lesson and test it with a
+matching CLI and daemon. See [commands added in Alpha 3](src/content/docs/reference/commands.md#added-in-alpha-3).
 
 ## Work locally
 
@@ -73,21 +73,41 @@ directory. You need Linux, Make, Go 1.26 or later and `sed`.
 Run `npm run test:loopback` separately for the following exercises.
 Review the example files first. These tests start private daemons and run
 real shell commands with simulated GPU capacity. They need Bubblewrap and
-user namespaces. Each test creates a fresh deployment and shuts down its
-own daemons. Use `npm run test:first-job` for the single-node submission examples.
+user namespaces. The Worker exercise uses Python 3 and the standard
+`multiprocessing` module on Alpha 4 and later. Each test creates a fresh
+deployment and shuts down its own daemons. Use `npm run test:first-job`
+for the single-node submission examples.
 
 | Exercise | Test | Default loopback ports |
 | --- | --- | --- |
 | Your First Job, single-script submission (Alpha 4) and the same GPUs across jobs (Beta 1) | `tests/first-job.mjs` | 29870–29872 |
-| Working with Packages | `tests/dataset.mjs` | 31870–31872 |
-| Add a worker and transfer a linked dataset | `tests/network.mjs` | 32870–32875 |
-| Test a handoff | `tests/handoff.mjs` | 33870–33872 |
+| Working with Packages and using the job file reference's path variables after `cd` | `tests/dataset.mjs` | 31870–31872 |
+| Add a worker, transfer a linked dataset and try a Python process pool | `tests/network.mjs` | 32870–32875 |
+| Test a handoff and collect diagnostics after a child process fails | `tests/handoff.mjs` | 33870–33872 |
 | CPU publication, link registration, limits and version selection (Alpha 3) | `tests/workloads.mjs` | 34870–34872 |
 
 Set `GDAC_TEST_PORT` to change the first port for single-node tests
 or `GDAC_NETWORK_PORT` for the two-node test. Run them sequentially.
 The npm scripts build the local binaries. Neither suite needs a physical
 GPU or access to a personal network.
+
+On builds with `gdac runtime setup native`, the worker exercise checks
+the default backend twice before starting the worker. It uses the local
+node directory and never enables Unix identities. The [restricted
+node exercise](src/content/docs/guides/runtime-setup.md) needs a separate
+test machine with reserved IDs. Keep it out of the default test run.
+
+The Alpha 4 script prints `/job`. Keep that check for the tagged release.
+For portable examples, use `inputs/`, `outputs/` and `tmp/` in the initial
+working directory. After changing directories, use `"$GDAC_INPUTS"`,
+`"$GDAC_OUTPUTS"` and `"$GDAC_TMP"`. The dataset test runs both forms
+and compares the exported files with the original validation split.
+
+The loopback helper waits for the final attempt's release and for the
+scheduler to remove the allocation. `tests/release.test.mjs` covers the
+intermediate reports without relying on the timing of a live daemon.
+The failure exercise expects exit 23, one `on_failure` command and a
+diagnostic file in the exported directory.
 
 To test an existing build, run the Node tests directly from this directory.
 Set `GDAC_TEST_ROOT` to the absolute directory containing `bin/` and

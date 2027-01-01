@@ -19,7 +19,7 @@
 
 `gdac submit {{path/to/evaluate.toml}} --gpu-same-as {{job_id}} --require {{job_id}}:success`
 
-- Run a shell command in /job and let GDAC name the job (Alpha 4):
+- Save the job's working directory to a file and let GDAC name the job (Alpha 4):
 
 `gdac submit --ram {{1GiB}} -- 'pwd > outputs/where.txt'`
 

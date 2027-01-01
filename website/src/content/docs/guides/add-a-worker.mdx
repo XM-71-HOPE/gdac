@@ -78,8 +78,9 @@ should still be empty.
 
 To run the command once, submit the file. Use the returned ID in
 place of `JOB_ID` and repeat the second command until the job
-succeeds. Check the last attempt in `gdac_desk --json job JOB_ID` for
-`released: true` before exporting the result.
+succeeds. Before exporting, check `gdac_desk --json job JOB_ID`.
+Look for `released: true` on the last attempt and wait until the job's
+`allocation` field disappears.
 
 ```sh
 gdac_desk --request-id hello-17 submit "$demo/hello.toml"
@@ -101,6 +102,44 @@ If you repeat the exact submission with `hello-17` on this network,
 you get the original job ID. Try `gdac_desk jobs -a` to count the jobs.
 See [retrying a submission](/gdac/automation/scripts/#one-request-one-job)
 before automating this.
+
+## Try a Python worker process
+
+If your program loads data in separate processes, try this extra check
+before copying a dataset. It needs Alpha 4 or later and Python 3 on
+`lab`. Here `lab` is the GDAC worker. Python will start a child process
+of its own on that machine.
+
+On a Beta 1 worker using `unix-landlock`, check
+[`unix_ipc`](/gdac/guides/runtime-setup/#enable-the-unix-backend)
+first. The pool in this example needs semaphores. If the report says
+`private-sockets`, use the single-process check in the setup guide instead.
+
+```sh
+gdac_desk submit --node-id lab --ram 1GiB -- 'exec python3 -I -c "
+import multiprocessing as mp
+import os
+print(mp.get_start_method(), flush=True)
+with mp.Pool(1) as pool:
+    child = pool.apply_async(os.getpid).get(timeout=10)
+    print(os.getpid(), child)
+" > outputs/pool.txt'
+```
+
+Use the new ID to [check for completion and release](/gdac/automation/scripts/#when-can-a-script-collect-the-files).
+If the job fails, read `gdac_desk logs JOB_ID` for the Python error.
+After a successful run, collect the file.
+
+```sh
+gdac_desk job export JOB_ID "$demo/python-result"
+cat "$demo/python-result/pool.txt"
+```
+
+The first line names Python's start method. On the second line you
+should see two different process IDs, the parent's and the one the
+child sent back through the pool. This CPU test uses the system
+interpreter. If your application uses another interpreter, shared memory
+or CUDA in a child process, try that setup with a small input too.
 
 ## Stop the demo
 
@@ -138,10 +177,14 @@ take work from a live queue.
   Send only `lab.invite` over a trusted channel. Keep the signing
   voter and a majority reachable through enrollment.
 - On the new worker, use a fresh root and run
-  `gdac network join lab.invite --my-host worker.lab.example`,
-  then `gdac start`. A separate `gdac init` would create another network.
+  `gdac network join lab.invite --my-host worker.lab.example`.
+  A separate `gdac init` would create another network.
   Replace both example hostnames with your own. Remove the private
   invitation after enrollment.
+- On **Beta 1**, [check the runtime](/gdac/guides/runtime-setup/)
+  on the worker with `gdac runtime setup native`. Use the same node
+  directory and account the daemon will use.
+- Run `gdac start` on the worker when you're ready for it to take jobs.
 
 The default API and transfer port is TCP 9870. Restrict control
 ports 9871 and 9872 to voters. Your client needs a direct path to

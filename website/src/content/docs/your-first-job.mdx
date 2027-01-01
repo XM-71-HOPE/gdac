@@ -123,8 +123,9 @@ cat "$demo/result/greeting.txt"
 ```
 
 A job can succeed before the node has released its resources. If the
-export asks you to wait, check `gdac --json job JOB_ID`. Once `released`
-is true on the last attempt, retry the export with a new destination.
+export asks you to wait, check `gdac --json job JOB_ID`. Wait for
+`released: true` on the last attempt and for the job's `allocation`
+field to disappear. Then retry the export with a new destination.
 
 The log and the file should both say `Hello from local`. These are two
 different records. If you removed the `cat` line from the job, the file

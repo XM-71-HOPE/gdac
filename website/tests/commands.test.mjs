@@ -14,7 +14,7 @@ test('tldr command paths and options appear in the Alpha 3 or later help', t => 
   if (!help('job').includes('retry-publish')) return t.skip('Pages target Alpha 3 and later');
   const submitHelp = help('submit');
   const scripts = submitHelp.includes('--gpu-cards');
-  const binding = submitHelp.includes('--gpu-same-as');
+  const runtime = /^  runtime\s/m.test(help());
   const directory = new URL('../../tldr/pages/linux/', import.meta.url);
   const files = readdirSync(directory).filter(f => f.endsWith('.md'));
   for (const file of files) {
@@ -25,7 +25,9 @@ test('tldr command paths and options appear in the Alpha 3 or later help', t => 
     // Only query help. Never execute example commands or their redirections.
     for (const [, description, line] of source.matchAll(/^- (.+):\n\n`gdac (.+)`$/gm)) {
       if (!scripts && description.includes('(Alpha 4)')) continue;
-      if (!binding && description.includes('(Beta 1)')) continue;
+      if (description.includes('(Beta 1)')) {
+        if (line.startsWith('runtime setup ') ? !runtime : !submitHelp.includes('--gpu-same-as')) continue;
+      }
       const args = line.replace(/^(?:--json |--(?:via|request-id) \S+ )+/, '');
       const path = args.match(/^[a-z][a-z-]*(?: [a-z][a-z-]*)*/)[0].split(' ');
       // The network create alias directs readers to init for its options.
@@ -39,7 +41,7 @@ test('tldr command paths and options appear in the Alpha 3 or later help', t => 
 
 test('command tables match the CLI help index and its groups', () => {
   // Only read built-in help. The Markdown rows may describe destructive actions.
-  const groups = ['node', 'network', 'package', 'template'];
+  const groups = ['node', 'network', 'package', 'template', 'runtime'];
   function commands(...path) {
     const help = execFileSync(cli, ['help', ...path], { encoding: 'utf8' });
     const names = [...help.matchAll(/^  ([a-z-]+)\s+/gm)].map(m => m[1]);
@@ -56,9 +58,25 @@ test('command tables match the CLI help index and its groups', () => {
   const submitHelp = execFileSync(cli, ['help', 'submit'], { encoding: 'utf8' });
   checkProfile(jobActions.includes('export'), submitHelp.includes('--gpu-cards'), submitHelp.includes('--gpu-same-as'), () =>
     JSON.parse(execFileSync(cli, ['--json', '--version'], { encoding: 'utf8' })));
-  const [common, added] = page.split('\n## Added in Alpha 3\n');
+  const [alphaDocs, betaDocs] = page.split('\n## Added in Beta 1\n');
+  const [common, added] = alphaDocs.split('\n## Added in Alpha 3\n');
   assert.ok(added, 'Missing Alpha 3 command table');
-  const source = jobActions.length ? page : common;
+  assert.ok(betaDocs, 'Missing Beta 1 command table');
+  const setup = expected.includes('runtime setup');
+  if (['beta.1', 'development'].includes(process.env.GDAC_TEST_PROFILE)) {
+    assert.ok(setup, 'Missing runtime setup');
+  }
+  if (process.env.GDAC_TEST_PROFILE?.startsWith('alpha')) assert.ok(!setup, 'Unexpected runtime setup');
+  if (setup) {
+    const usage = execFileSync(cli, ['help', 'runtime', 'setup'], { encoding: 'utf8' });
+    const guide = readFileSync(new URL('../src/content/docs/guides/runtime-setup.md', import.meta.url), 'utf8');
+    for (const flag of ['--dir', '--allow-unix', '--uid-range', '--read-gid']) {
+      for (const source of [usage, betaDocs, guide]) assert.ok(source.includes(flag), flag);
+    }
+    assert.ok(guide.includes('gdac --json runtime setup native'));
+    assert.match(usage, /runtime setup native/);
+  }
+  const source = setup ? page : jobActions.length ? alphaDocs : common;
   const rows = [...source.matchAll(/^\| `gdac ([^`]+)` \|/gm)].map(m => m[1]);
   const documented = rows.filter(row => !row.startsWith('--json ')).map(row => {
     const [name, action] = row.split(' ');
@@ -143,6 +161,7 @@ test('the skill can distinguish the available job, input and storage operations'
     assert.equal(help(path).includes(token), hasWorkloads, path + ' ' + token);
   }
   for (const command of ['package link', 'package inspect', 'fetch', 'check', 'submit',
+    ...(/^  runtime\s/m.test(help()) ? ['runtime setup'] : []),
     ...(hasWorkloads ? ['node storage', 'node roots', 'job export', 'package export', 'job retry-publish'] : []),
   ]) {
     const usage = help(...command.split(' ')).split('\n')[0];

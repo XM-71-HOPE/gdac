@@ -23,6 +23,10 @@
 
 `gdac init --join --my-host {{lab.example.org}}`
 
+- Check the local execution backend after creating or joining a network (Beta 1):
+
+`gdac runtime setup native`
+
 - Start the local daemon after creating or joining a network:
 
 `gdac start`

@@ -135,7 +135,9 @@ evidence an Operator can look for in `gdac --json job JOB_ID`.
   completion command to run.
 - The attempt's `released` flag records whether GDAC confirmed the
   release of resources. Look for `true`. The field can be absent
-  while GDAC waits for confirmation, even on a closed job.
+  while GDAC waits for confirmation, even on a closed job. You may
+  briefly see `released: true` while the job still has an `allocation`.
+  Wait for that allocation to disappear before exporting files.
 - The job's result takes account of any required completion command.
   An evaluation can finish successfully and still fail the job if
   its upload fails.

@@ -187,9 +187,11 @@ poll interval, a deadline and a way to report uncertainty.
    deciding what ran.
 2. A terminal state is `succeeded`, `failed` or `cancelled`.
    Require `succeeded` if a later step needs a successful result.
-3. To retrieve files, the job must have started, closed and released
-   the last attempt. Look for `released: true` on that attempt.
-   A job cancelled before starting has no output directory.
+3. Check `started: true`. A job cancelled before starting has no output
+   directory. On the last attempt, look for `released: true` and no
+   `uncertain` reason. Wait until the job's `allocation` field disappears.
+   The node can report release one update before the scheduler removes
+   the allocation. If the reports disagree, poll the same job ID again.
 4. With Operator or Admin access, run `gdac --json job export JOB_ID NEW_DIR`.
    On Alpha 1 or 2, use `gdac --json fetch JOB_ID NEW_DIR`. Both return
    `job_id` and `directory`. Choose a fresh destination and keep the

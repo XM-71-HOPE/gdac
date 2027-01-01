@@ -9,6 +9,14 @@ import { checkProfile } from './profile.mjs';
 
 const root = resolve(process.env.GDAC_TEST_ROOT || fileURLToPath(new URL('../../', import.meta.url)));
 
+// Local release and removal of the scheduler's allocation can arrive in
+// separate reports. Use only the last attempt, even after a resume.
+export function outputReleased(job) {
+  const last = job.attempts?.at(-1);
+  return ['succeeded', 'failed', 'cancelled'].includes(job.state) &&
+    job.started === true && last?.released === true && !last.uncertain && job.allocation == null;
+}
+
 // Only the opt-in suites use this. Start each daemon with its own deployment.
 export function network(t, admin = 'local') {
   const dir = mkdtempSync(join(tmpdir(), 'gdac-docs-'));
@@ -51,10 +59,12 @@ export function network(t, admin = 'local') {
       return report?.presence === 'online' && report.readiness === 'ready';
     });
   }
-  const completed = id => ready('success and release for ' + id, () => {
+  const completed = (id, expected = 'succeeded') => ready(expected + ' and release for ' + id, () => {
     const job = json('job', id);
-    assert.ok(!['failed', 'cancelled'].includes(job.state), JSON.stringify(job));
-    return job.state === 'succeeded' && job.attempts.at(-1).released && job;
+    if (['succeeded', 'failed', 'cancelled'].includes(job.state)) {
+      assert.equal(job.state, expected, JSON.stringify(job));
+    }
+    return outputReleased(job) && job;
   });
   // Alpha 1 and 2 only support whole-job copies through fetch.
   const hasExport = /^  export\s/m.test(gdac('help', 'job'));

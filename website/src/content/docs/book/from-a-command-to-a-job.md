@@ -44,9 +44,12 @@ as `outputs/latest.pt`, even if they run side by side on the same node.
 
 You can see the working directory for yourself on Alpha 4 or later.
 Try `gdac submit --ram 1GiB -- 'pwd'` and read the log with
-`gdac logs JOB_ID`. You'll see `/job`. The [short form](/gdac/reference/commands/#submit-a-script-alpha-4)
-works well for `pwd`. Our trainer also needs those two packages, so
-we'll put their names and versions in a file along with the command.
+`gdac logs JOB_ID`. On Alpha 4 you'll see `/job`, even if you submitted
+the command from Project A's directory on the very same machine.
+
+The [short form](/gdac/reference/commands/#submit-a-script-alpha-4) works
+well for `pwd`. Our trainer also needs those two packages, so we'll put
+their names and versions in a file along with the command.
 
 ## The job file
 

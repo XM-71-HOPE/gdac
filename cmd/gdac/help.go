@@ -17,8 +17,10 @@ For a script, pass exactly one non-blank argument after --, for example
   gdac submit --ram 1GiB -- 'pwd > outputs/where.txt'
   gdac check @train --gpu-cards top bottom --prefer-node-id desk
   gdac submit train.toml --ram 32GiB --vram 12GiB --gpu-count 2
-Scripts run via /bin/sh -c in /job, without the submitting shell's files
-or environment. Only scripts get an automatic name. Use --name to set it.
+Scripts run via /bin/sh -c in the job's working directory on the node.
+The submitting shell's files and environment stay local. Write results to
+outputs/ or use "$GDAC_OUTPUTS" after cd.
+Only scripts get an automatic name. Use --name to set it.
 For retries, set --request-id ID before submit and reuse the same command.
 Inline scripts are hidden in submit receipts but stored with the job.
 

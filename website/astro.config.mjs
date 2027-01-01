@@ -73,6 +73,7 @@ export default defineConfig({
             'guides/install-agent-skill',
             'guides/test-preemption',
             'guides/add-a-worker',
+            'guides/runtime-setup',
           ],
         },
         {
