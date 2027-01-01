@@ -16,7 +16,16 @@ unset LD_PRELOAD LD_LIBRARY_PATH
 umask 022
 dir="$temp/image"
 mkdir -p "$dir"/{bin,lib,lib64,usr/bin,usr/lib,usr/lib64,proc,sys,dev,tmp,etc}
-go build -trimpath -buildvcs=false -o "$dir/bin/" ./cmd/gdac ./cmd/gdacd
+if [[ -n ${GDAC_REPLAY_BIN:-} ]]; then
+    # Use the verified archive's executables unchanged. Only the harness
+    # below gets the lab tag. Never fall back to rebuilding a missing file.
+    for name in gdac gdacd; do
+        install -m 0755 "$GDAC_REPLAY_BIN/$name" "$dir/bin/$name"
+        cmp "$GDAC_REPLAY_BIN/$name" "$dir/bin/$name"
+    done
+else
+    go build -trimpath -buildvcs=false -o "$dir/bin/" ./cmd/gdac ./cmd/gdacd
+fi
 go test -c -trimpath -buildvcs=false -tags gdac_landlock_lab -o "$dir/bin/lltest" ./integration
 # Copy system tools and their shared libraries, excluding site packages.
 tools=(/usr/bin/{sh,cat,id,sleep,true,false,kill,touch,setsid,mkdir,rm,python3,uv})
