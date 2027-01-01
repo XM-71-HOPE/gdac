@@ -38,6 +38,36 @@ Worker join, package transfer, job and output export. Both rehearsals
 used virtual GPU budgets and temporary state. The private forwarding
 adapter used for deployment is outside the release tree.
 
+**Live upgrade and GPU check.** The two execution nodes ran a local
+build of the Beta 1 candidate with the private forwarding adapter.
+On the Compute node, one training job paused at step 11,712 under
+Alpha 4. After the upgrade it resumed in its original Bubblewrap
+instance with the same job ID. The second attempt passed step 12,000.
+A second job returned to the queue without starting a new attempt.
+
+On a rented Linux Worker, a Native job ran under a low-privilege Unix
+identity, created a CUDA context on the rented GPU and wrote a result
+that the client exported. GDAC reported 238 MiB of GPU memory and
+`ram_status=unknown` while the kernel denied access to process PSS.
+The job succeeded and released its allocation. The Compute node
+reported `ram_status=complete` for its own training process.
+
+The same Worker ran a PyTorch preflight with four managed inputs.
+Three replicas arrived via GDAC transfer. A compressed Python tree
+arrived via SSH and was imported with the existing package digest.
+The job checked the data digests. The kernel denied its attempts to
+open existing input files for writing on all four trees. Each of
+three model variants trained for 16 steps and reloaded a checkpoint.
+The job succeeded and released the GPU. This checks the permissions
+of the tested inputs under the job identity. Unix execution still
+requires a trusted node and trusted jobs.
+
+The client submitted nine follow-up jobs. Each required the same GPU
+as the preflight and the preceding job's success. The first job ran
+on that GPU and reproduced the preflight's model and optimizer hashes
+at step 8. The other eight waited for their predecessors. The batch
+was still running when the check ended.
+
 ## Beta 1 runtime checks and opt-in Unix execution (T91–T92)
 
 January 1, 2027. The [runtime contract](docs/design/RUNTIME.md#受限-linux-节点的目标行为)
