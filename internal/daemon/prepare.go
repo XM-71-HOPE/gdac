@@ -329,7 +329,7 @@ func (s *server) updateFacts(ctx context.Context, st *control.State, fleet contr
 		verify := s.verifier(inputs, paths)
 		s.preparing[instance] = control.Preparation{Generation: j.Generation, Problem: control.Preparing}
 		out[id] = s.preparing[instance]
-		i := runtime.Instance{ID: instance, Job: id, Env: j.Spec.Environment, Inputs: paths, NeedsGPU: !j.Spec.Requires.GPU.IsZero() || set != nil}
+		i := runtime.Instance{ID: instance, Job: id, Env: j.Spec.Environment, Inputs: paths, NeedsGPU: !j.Spec.Requires.GPU.IsZero() || set != nil, Dedicated: j.Spec.Requires.Scope() == domain.ExclusiveGPU || j.Spec.Requires.Scope() == domain.ExclusiveNode}
 		// Supply only node-local storage facts. An external link (even one
 		// that names a similar path) never grants permission to modify a file.
 		for alias, input := range inputs {

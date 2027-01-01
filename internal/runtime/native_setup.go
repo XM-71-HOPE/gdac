@@ -24,10 +24,13 @@ const nativePolicyFile = "runtime-native.json"
 
 type NativeOptions struct {
 	AllowUnix         bool
+	GPU               string
 	UIDRange, ReadGID string
 }
 
 type NativeReport struct {
+	GPU         string   `json:"unix_gpu,omitempty"`
+	IdleMiB     *int     `json:"unix_gpu_idle_mib,omitempty"`
 	IPC         string   `json:"unix_ipc,omitempty"`
 	Runtime     string   `json:"runtime"`
 	Node        string   `json:"node"`
@@ -122,9 +125,8 @@ func trustedNodePath(dir string) error {
 	return nil
 }
 
-func (b Backend) nativePolicy() (nativePolicy, bool, error) {
-	var p nativePolicy
-	path := b.policyPath()
+func readLocalPolicy[T any](path string) (T, bool, error) {
+	var p T
 	if _, err := os.Lstat(path); errors.Is(err, os.ErrNotExist) {
 		return p, false, nil
 	} else if err != nil {
@@ -143,17 +145,27 @@ func (b Backend) nativePolicy() (nativePolicy, bool, error) {
 		return p, false, err
 	}
 	if st.Uid != 0 || st.Mode != unix.S_IFREG|0600 || st.Nlink != 1 || st.Size > 4096 {
-		return p, false, errors.New("runtime-native.json must be a private root-owned regular file (0600)")
+		return p, false, fmt.Errorf("%s must be a private root-owned regular file (0600)", filepath.Base(path))
 	}
 	dec := json.NewDecoder(io.LimitReader(f, 4097))
 	dec.DisallowUnknownFields()
-	if dec.Decode(&p) != nil || dec.Decode(new(any)) != io.EOF || p.Version != 1 || p.Node != b.Node || !p.AllowUnix || p.IPC != ipcShm && p.IPC != ipcSockets || p.Pool.validate() != nil {
+	if dec.Decode(&p) != nil || dec.Decode(new(any)) != io.EOF {
+		return p, false, fmt.Errorf("invalid %s", filepath.Base(path))
+	}
+	return p, true, nil
+}
+func (b Backend) nativePolicy() (nativePolicy, bool, error) {
+	p, ok, err := readLocalPolicy[nativePolicy](b.policyPath())
+	if !ok || err != nil {
+		return p, ok, err
+	}
+	if p.Version != 1 || p.Node != b.Node || !p.AllowUnix || p.IPC != ipcShm && p.IPC != ipcSockets || p.Pool.validate() != nil {
 		return p, false, errors.New("invalid or mismatched runtime-native.json")
 	}
 	return p, true, nil
 }
 
-func saveNativePolicy(path string, p nativePolicy) error {
+func saveNativePolicy[T any](path string, p T) error {
 	dir := filepath.Dir(path)
 	f, err := os.CreateTemp(dir, ".native-")
 	if err != nil {
@@ -301,6 +313,17 @@ func (b Backend) SetupNative(ctx context.Context, o NativeOptions) (NativeReport
 	if err != nil {
 		return report, err
 	}
+	if o.GPU != "" {
+		if o.AllowUnix {
+			return report, errors.New("configure the CPU identity pool and GPU in separate setup calls")
+		}
+		if !b.physicalWorker || !fullNVIDIA.MatchString(o.GPU) {
+			return report, errors.New("--allow-unix-gpu requires a physical Worker and one full GPU UUID")
+		}
+		if !exists {
+			return report, errors.New("configure --allow-unix first, then authorize the dedicated GPU separately")
+		}
+	}
 	if exists && o.AllowUnix && current.Pool != requested {
 		return report, errors.New("Unix identity pool already configured; refusing to replace active identity assignments")
 	}
@@ -355,7 +378,15 @@ func (b Backend) SetupNative(ctx context.Context, o NativeOptions) (NativeReport
 		report.LandlockABI = abi
 		report.UIDRange = fmt.Sprintf("%d-%d", requested.First, requested.Last)
 		report.ReadGID = requested.Read
-		report.Diagnostics = append(report.Diagnostics, "Unix isolation is CPU-only. Reserve these IDs exclusively. Each Job keeps its UID. Restart gdacd after first setup.")
+		if exists && b.physicalWorker {
+			if err := b.setupGPU(ctx, current, o.GPU, &report); err != nil {
+				return report, err
+			}
+		}
+		if report.GPU == "" {
+			report.Diagnostics = append(report.Diagnostics, "Unix isolation is CPU-only.")
+		}
+		report.Diagnostics = append(report.Diagnostics, "Reserve these IDs exclusively. Each Job keeps its UID. Restart gdacd after changing setup.")
 	}
 	report.Backend = "bubblewrap"
 	if !bw {

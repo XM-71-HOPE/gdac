@@ -91,12 +91,17 @@ func (b Backend) pool() (uidPool, error) {
 
 // ConfigureNative is called only by the local daemon, once per startup.
 // A corrupt or inaccessible policy is never interpreted as permission.
-func (b *Backend) ConfigureNative() {
+func (b *Backend) ConfigureNative(physicalWorker bool) {
+	b.physicalWorker = physicalWorker
+	b.authorized, b.gpuProblem = nil, nil
 	_, err := os.Lstat(b.policyPath())
 	b.native = !errors.Is(err, os.ErrNotExist)
 	if b.native {
 		b.localLab = false
 		b.localGPU = false
+		if physicalWorker {
+			b.authorized, b.gpuProblem = b.gpuPolicy()
+		}
 	}
 }
 
@@ -186,6 +191,9 @@ func (i Instance) checkSeal(dir string) error {
 func (b Backend) checkBinding(s Session) error {
 	control := filepath.Join(b.Root, "sessions", s.Attempt, ".control")
 	if s.Unix == nil {
+		if s.UnixGPU != nil {
+			return errors.New("missing dedicated GPU identity")
+		}
 		if _, err := os.Lstat(control); !errors.Is(err, os.ErrNotExist) {
 			return errors.New("cannot exclude existing Unix isolation binding")
 		}
@@ -209,8 +217,11 @@ func (b Backend) validateSession(s Session) error {
 	if s.Unix == nil {
 		return errors.New("missing Unix identity")
 	}
-	if !identity.ValidName(s.Job) || !identity.ValidName(s.Attempt) || s.Node != b.Node || s.Work != filepath.Join(b.Root, "sessions", s.Attempt) || s.Outputs != filepath.Join(b.Root, "outputs", s.Job) || s.Tmp != filepath.Join(s.Work, "tmp") || len(s.GPUs) != 0 && (!b.localGPU || !s.physicalCandidate()) || s.Runtime != "" && s.Runtime != "native" && s.Runtime != "venv" {
+	if !identity.ValidName(s.Job) || !identity.ValidName(s.Attempt) || s.Node != b.Node || s.Work != filepath.Join(b.Root, "sessions", s.Attempt) || s.Outputs != filepath.Join(b.Root, "outputs", s.Job) || s.Tmp != filepath.Join(s.Work, "tmp") || s.Runtime != "" && s.Runtime != "native" && s.Runtime != "venv" {
 		return errors.New("invalid Unix session binding")
+	}
+	if err := b.checkSessionGPU(s); err != nil {
+		return err
 	}
 	return b.checkLease(s.Job, s.Unix)
 }
@@ -257,8 +268,9 @@ func (b Backend) chooseIsolation(ctx context.Context, i *Instance, dir string) e
 		}
 		i.Unix = old.Unix
 		if i.Unix != nil {
-			if i.NeedsGPU && (!b.localGPU || i.Env.Runtime != "native" && i.Env.Runtime != "") {
-				return errors.New("Unix isolation candidate has no GPU approval")
+			i.UnixGPU = old.UnixGPU
+			if err := b.bindGPU(i, true); err != nil {
+				return err
 			}
 			return b.checkLease(i.Job, i.Unix)
 		}
@@ -273,8 +285,8 @@ func (b Backend) chooseIsolation(ctx context.Context, i *Instance, dir string) e
 	if available {
 		return nil
 	}
-	if i.NeedsGPU && (!b.localGPU || i.Env.Runtime != "native" && i.Env.Runtime != "") {
-		return errors.New("Unix isolation candidate has no GPU approval")
+	if err := b.bindGPU(i, false); err != nil {
+		return err
 	}
 	p, err := b.pool()
 	if err != nil {
@@ -291,6 +303,11 @@ func (b Backend) chooseIsolation(ctx context.Context, i *Instance, dir string) e
 		return err
 	}
 	i.Unix = who
+	if i.UnixGPU != nil {
+		if err := b.probeGPU(ctx, *i.UnixGPU, who.UID); err != nil {
+			return err
+		}
+	}
 	for _, dir := range []string{b.Root, filepath.Join(b.Root, "instances"), filepath.Join(b.Root, "bases"), filepath.Join(b.Root, "outputs"), filepath.Join(b.Root, "sessions")} {
 		if err := os.MkdirAll(dir, 0700); err != nil {
 			return err

@@ -8,6 +8,7 @@ import (
 	"io"
 	"path/filepath"
 
+	"gdac/internal/cluster"
 	"gdac/internal/config"
 	"gdac/internal/identity"
 	"gdac/internal/local"
@@ -19,12 +20,13 @@ func (o commonOptions) setupNative(ctx context.Context, args []string, out io.Wr
 		return errors.New("run gdac runtime setup native locally outside the TUI, with --dir NODE_DIR after native")
 	}
 	if len(args) < 1 || args[0] != "native" {
-		return errors.New("usage: gdac runtime setup native [--dir NODE_DIR] [--allow-unix --uid-range FIRST-LAST --read-gid GID]")
+		return errors.New("usage: gdac runtime setup native [--dir NODE_DIR] [--allow-unix --uid-range FIRST-LAST --read-gid GID] [--allow-unix-gpu GPU-UUID]")
 	}
 	var dir string
 	var options runtime.NativeOptions
 	f := flag.NewFlagSet("runtime setup native", flag.ContinueOnError)
 	f.SetOutput(io.Discard)
+	f.Func("allow-unix-gpu", "dedicated NVIDIA GPU UUID", oneOption(&options.GPU))
 	f.Func("dir", "local node directory", oneOption(&dir))
 	f.Func("uid-range", "exclusive range of numeric UID/GID pairs", oneOption(&options.UIDRange))
 	f.Func("read-gid", "reserved supplementary group", oneOption(&options.ReadGID))
@@ -57,6 +59,7 @@ func (o commonOptions) setupNative(ctx context.Context, args []string, out io.Wr
 		return errors.New("expected a current local Compute or Worker node directory")
 	}
 	backend := runtime.Backend{Node: node.ID, Root: filepath.Join(dir, "work")}
+	backend.ConfigureNative(node.Kind() == cluster.Worker && !node.Virtual)
 	result, err := backend.SetupNative(ctx, options)
 	if err != nil {
 		return err
@@ -69,6 +72,10 @@ func (o commonOptions) setupNative(ctx context.Context, args []string, out io.Wr
 		fmt.Fprintf(out, "  UID/GID pairs %s\n  Read GID      %d\n  Landlock ABI  %d\n", result.UIDRange, result.ReadGID, result.LandlockABI)
 		fmt.Fprintf(out, "  Unix IPC      %s\n", result.IPC)
 	}
+	if result.GPU != "" {
+		fmt.Fprintf(out, "  Unix GPU      %s\n", result.GPU)
+	}
+
 	for _, message := range result.Diagnostics {
 		fmt.Fprintln(out, message)
 	}

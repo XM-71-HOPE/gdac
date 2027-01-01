@@ -13,18 +13,18 @@ func TestNativePolicyRequiresExplicitOptIn(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(node, "runtime-unix.json"), []byte("{}"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	b.ConfigureNative()
+	b.ConfigureNative(false)
 	if b.native {
 		t.Fatal("lab policy enabled dispatch")
 	}
 	for _, o := range []NativeOptions{
-		{UIDRange: "45101-45102"}, {ReadGID: "45120"}, {AllowUnix: true}, {true, "1-65533", "12220"}, {true, "45101-45102", "45102"}, {true, "45101", "45120"}, {true, "45102-45101", "45120"}, {true, "45101-45102", "0"},
+		{UIDRange: "45101-45102"}, {ReadGID: "45120"}, {AllowUnix: true}, {AllowUnix: true, UIDRange: "1-65533", ReadGID: "12220"}, {AllowUnix: true, UIDRange: "45101-45102", ReadGID: "45102"}, {AllowUnix: true, UIDRange: "45101", ReadGID: "45120"}, {AllowUnix: true, UIDRange: "45102-45101", ReadGID: "45120"}, {AllowUnix: true, UIDRange: "45101-45102", ReadGID: "0"},
 	} {
 		if _, err := o.requestedPool(); err == nil {
 			t.Errorf("accepted %+v", o)
 		}
 	}
-	pool, err := (NativeOptions{true, "45101-45102", "45120"}).requestedPool()
+	pool, err := (NativeOptions{AllowUnix: true, UIDRange: "45101-45102", ReadGID: "45120"}).requestedPool()
 	if err != nil || pool != (uidPool{First: 45101, Last: 45102, Read: 45120}) {
 		t.Fatal(pool, err)
 	}
@@ -48,7 +48,7 @@ func TestNativePolicyRequiresExplicitOptIn(t *testing.T) {
 		t.Fatal(err)
 	}
 	b.localGPU = true
-	b.ConfigureNative()
+	b.ConfigureNative(false)
 	if b.localGPU || !b.native {
 		t.Fatal("unexpected laboratory selection")
 	}

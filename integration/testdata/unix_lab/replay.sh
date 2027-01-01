@@ -41,7 +41,7 @@ done | awk '{for (i=1; i<=NF; i++) if ($i ~ /^\/lib64\//) print $i}' |
 if [[ $# == 0 ]]; then set -- limited private lifecycle; fi
 round=0
 for profile in "$@"; do
-    case "$profile" in limited|private|lifecycle) ;; *) echo 'Use limited, private or lifecycle.' >&2; exit 2 ;; esac
+    case "$profile" in limited|private|lifecycle|gpu) ;; *) echo 'Use limited, private, lifecycle or gpu.' >&2; exit 2 ;; esac
     ((++round))
     log="$temp/$round-$profile.log"
     go build -trimpath -buildvcs=false -ldflags "-X main.profile=$profile" -o "$dir/init" "$here/init.go"

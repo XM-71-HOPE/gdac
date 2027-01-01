@@ -2876,3 +2876,123 @@ storage, offline dependencies and virtual resources.
 tests in 15 packages, including 45 integration tests. The only skip
 in each suite was the opt-in physical `TestNVIDIAProbe`. The explicit
 guest profiles above run separately from those totals.
+
+## Native Unix Worker with an explicitly approved NVIDIA GPU
+
+This supersedes the dual-tag-only limit in the earlier laboratory notes.
+The ordinary Linux builds retain the Bubblewrap preference. Enabling Unix
+by itself still only authorizes CPU workloads. On a dedicated physical
+Worker a local root administrator can bind a single full NVIDIA GPU
+after completing the identity-pool setup above.
+
+```sh
+gdac runtime setup native --dir "$NODE_DIR" --allow-unix-gpu "$GPU_UUID" --json
+gdac runtime setup native --dir "$NODE_DIR" --json
+```
+
+- Supply a complete `GPU-...` UUID. First approval requires exactly one
+  visible numbered device matching the driver minor and one matching
+  NVIDIA inventory row. MIG must be disabled or reported as unsupported.
+  The compute-process list must be empty. The initial `memory.used`
+  sample may be at most 64 MiB. This deliberately narrow idle criterion
+  is for dedicated workers. A device running a display server or other
+  workloads may be unsuitable.
+- Setup checks the device mapping as a low-privilege Job identity. It
+  does not initialize CUDA. The administrator grants the identity pool
+  and card in separate calls. Restart the daemon manually after setup.
+  `runtime-native-gpu.json` binds the UUID, idle MiB and local CPU policy.
+  It uses the same private atomic creation rules as `runtime-native.json`.
+  Repeating setup cannot change the device or raise the idle baseline.
+  The report adds `unix_gpu` and `unix_gpu_idle_mib` when configured.
+- Dedicated checks resolve `nvidia-smi` from `/usr/bin`, `/usr/local/nvidia/bin`,
+  `/usr/local/bin` or `/bin` and run it with a fixed environment. The existing
+  resource sampler still requires the utility on the daemon's PATH.
+  Require `exclusive="gpu"` or `exclusive="node"` and one matching card.
+  The instance and session seal the local policy. A reconstructed
+  Attempt must still match its committed device list and the current
+  host authorization. Unix venv GPU execution, MIG, multiple physical
+  GPUs, sharing one GPU between Jobs and silent backend migration are
+  outside this path.
+- Use `exec` to start the single CUDA process, including on resume. For
+  PyTorch use `num_workers=0`. A Python tree and training script can be
+  supplied by ordinary declared read-only Package inputs. There is no
+  implicit host prefix. Each command maps only its own process's maps
+  inode. A newly forked process lacks its own maps permission. This is
+  a supported workload shape. GDAC does not enforce a process count.
+  Keep the existing trusted-team and dedicated-host assumptions.
+- The controller checks idle evidence before admitting the main command
+  and after the supervised session ends. The interrupt must run while
+  the main program can still be using the GPU. Hooks therefore use
+  the same scoped device grants without an idle prerequisite. Evidence
+  of live compute processes, memory above the original baseline, a
+  changed local grant or a failed query blocks release. No blind replay
+  occurs after loss of execution evidence. The scheduler and its
+  ordinary capacity checks are unchanged.
+
+### Offline and opt-in verification
+
+```sh
+bash integration/testdata/unix_lab/replay.sh gpu
+bash integration/testdata/unix_lab/replay.sh limited private lifecycle
+```
+
+Only PID 1 in the disposable networkless QEMU guest creates the GPU
+fixture. It supplies synthetic driver files, character-device identities
+and CLI responses. There is no hardware passthrough, CUDA call or test
+bypass in the product binaries. The test child verifies the absence of
+`CAP_SYS_ADMIN` in its effective and bounding sets. The `gpu` profile
+uses real CLI and daemon processes on loopback. The ordinary binaries
+also work with `GDAC_REPLAY_BIN` pointing to a prebuilt pair.
+
+The offline run used Linux Landlock ABI 11 and CPython 3.15.3. The
+first full `gpu` replay of the prebuilt ordinary binaries passed in
+58.09 s of guest test time. It verified the complete UUID with device
+minor 2, consumer `[N/A]` MIG reporting, repeat approval, refusal of
+replacement and shared jobs, a Python `exec` with its own maps readable,
+denials for other maps, environment and undeclared files, immutable
+linked input, output export, Worker restart, interrupt during occupancy,
+manual pause and resume with the same UID, cancellation, forced stop,
+automatic preemption and recovery, finalize and failure hooks.
+A competing exclusive Job waited through process, memory and failed
+sample barriers and an authorization change across restart. Restoring
+the original authorization let it run. Loss of the watcher retained the
+allocation as unknown across restart without replay. CPU, venv and IPC
+replays passed in `limited` and `private`, and the extended CPU lifecycle
+passed in `lifecycle`.
+
+An opt-in hardware fixture was compiled only. Rebuild the C probe with
+the target libc. Use a disposable, idle, single-card Worker with the
+reserved IDs described above, no Bubblewrap support, no legacy opt-in
+variables and a directory that the low-privilege identities can traverse.
+The two product binaries use ordinary builds. Only the test driver needs
+a lab tag. It creates a fresh local voter and Worker, then performs
+both setup calls, checks a CUDA result and UUID, and exports output.
+
+```sh
+CGO_ENABLED=0 go build -o "$LAB/" ./cmd/gdac ./cmd/gdacd
+CGO_ENABLED=0 go test -c -tags gdac_landlock_lab -o "$LAB/lltest" ./integration
+cc -O2 -o "$LAB/cuda-check" integration/testdata/unix_cuda.c -ldl
+GDAC_UNIX_LAB=1 GDAC_UNIX_APPROVED_GPU_LAB="$GPU_UUID" \
+  "$LAB/lltest" -test.v -test.run '^TestUnixApprovedGPUWorkerLab$' -test.timeout 4m
+```
+
+This change has no physical CUDA or PyTorch training result. The
+synthetic test cannot verify driver initialization, actual device I/O,
+process visibility in a rental container or VRAM cleanup by a driver.
+The historical dual-tag CUDA result does not cover this build.
+Single-process PyTorch training, checkpoint, resume, cleanup and export
+on the target image remain release checks.
+
+A second replay of the ordinary static builds on the final fixtures
+passed the CPU lifecycle in 46.60 s and the synthetic GPU profile in
+56.21 s of guest test time. Go 1.27.5 passed vet for ordinary and
+dual-tagged packages and the guest init. The dual-tagged Runtime,
+daemon, executor and CLI race tests passed. Ten focused race runs of
+setup, device mapping, GPU bindings, execution scope and allocation
+checks passed. Both hardware test harnesses and the C probe compiled.
+
+Both `go test ./...` and `go test -race ./...` passed 330 top-level
+tests across 15 packages, including 46 integration tests in each run.
+Only the opt-in physical `TestNVIDIAProbe` was skipped. The runs used
+offline dependencies, temporary directories, loopback and virtual
+resources. Tagged guest runs are separate from those totals.

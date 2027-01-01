@@ -35,6 +35,7 @@ func (b Backend) OpenSession(job, attempt, instance, kind string, inputs map[str
 			return Session{}, errors.New("instance runtime changed")
 		}
 		s.Unix = inst.Unix
+		s.UnixGPU = inst.UnixGPU
 		if s.Unix != nil && b.native {
 			policy, ok, err := b.nativePolicy()
 			if err != nil {
@@ -44,6 +45,9 @@ func (b Backend) OpenSession(job, attempt, instance, kind string, inputs map[str
 				return Session{}, errors.New("lost native Unix authorization")
 			}
 			s.IPC = policy.IPC
+			if err := b.checkSessionGPU(s); err != nil {
+				return Session{}, err
+			}
 		}
 		if inst.Base != "" {
 			s.ReadOnly = true
@@ -66,9 +70,6 @@ func (b Backend) OpenSession(job, attempt, instance, kind string, inputs map[str
 		}
 	}
 	if s.Unix != nil {
-		if len(s.GPUs) != 0 && (!b.localGPU || !s.physicalCandidate()) {
-			return Session{}, errors.New("Unix isolation candidate has no GPU approval")
-		}
 		if err := b.mapSession(s); err != nil {
 			return Session{}, err
 		}

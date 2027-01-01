@@ -17,14 +17,18 @@ import (
 )
 
 type Backend struct {
-	Root     string
-	native   bool
-	localLab bool
-	localGPU bool
-	Node     string
+	Root           string
+	native         bool
+	physicalWorker bool
+	authorized     *gpuPolicy
+	gpuProblem     error
+	localLab       bool
+	localGPU       bool
+	Node           string
 }
 
 type Session struct {
+	UnixGPU   *gpuPolicy   `json:",omitempty"`
 	IPC       string       `json:",omitempty"`
 	Unix      *jobIdentity `json:",omitempty"`
 	ReadOnly  bool         `json:",omitempty"`

@@ -46,11 +46,17 @@ func TestLocalRuntimeSetup(t *testing.T) {
 			t.Fatal(s, err)
 		}
 	}
+	uuid := "GPU-00000000-0000-0000-0000-000000000001"
+	for _, value := range []string{"0", "", "MIG-00000000-0000-0000-0000-000000000001", uuid} {
+		run(false, "runtime", "setup", "native", "--allow-unix-gpu", value)
+	}
+	run(false, "runtime", "setup", "native", "--allow-unix-gpu", uuid, "--allow-unix-gpu", uuid)
+	run(false, "runtime", "setup", "native", "--allow-unix-gpu", uuid, "--allow-unix", "--uid-range", "45101-45102", "--read-gid", "45120")
 	if entries, err := os.ReadDir(dir); err != nil || len(entries) != 1 {
 		t.Fatal("changed node directory", entries, err)
 	}
 	for _, s := range []string{run(true, "runtime", "setup", "native", "--help"), run(true, "help", "runtime", "setup", "native"), run(true, "runtime", "setup", "native", "--dir", dir, "-h")} {
-		if !strings.Contains(s, "--allow-unix") || !strings.Contains(s, "--read-gid") {
+		if !strings.Contains(s, "--allow-unix") || !strings.Contains(s, "--read-gid") || !strings.Contains(s, "--allow-unix-gpu") {
 			t.Fatal(s)
 		}
 	}

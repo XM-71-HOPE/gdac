@@ -17,7 +17,15 @@ import (
 var fullNVIDIA = regexp.MustCompile(`^GPU-[a-fA-F0-9]{8}(-[a-fA-F0-9]{4}){3}-[a-fA-F0-9]{12}$`)
 
 func (s Session) physicalCandidate() bool {
-	return gpuCandidate && (s.Runtime == "native" || s.Runtime == "") && len(s.GPUs) == 1 && fullNVIDIA.MatchString(s.GPUs[0])
+	if s.Runtime != "" && s.Runtime != "native" || len(s.GPUs) != 1 || !fullNVIDIA.MatchString(s.GPUs[0]) {
+		return false
+	}
+	p := s.UnixGPU
+	if p == nil {
+		return gpuCandidate
+	}
+	pool := p.CPU.Pool
+	return s.Unix != nil && p.Version == 1 && p.CPU.AllowUnix && p.UUID == s.GPUs[0] && p.CPU.Node == s.Node && pool.validate() == nil && pool.Read == s.Unix.Read && s.Unix.UID >= pool.First && s.Unix.UID <= pool.Last
 }
 
 type characterDevice struct {

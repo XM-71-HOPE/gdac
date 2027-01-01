@@ -20,7 +20,7 @@ import (
 )
 
 func main() {
-	if len(os.Args) == 3 && os.Args[1] == "__gdac-isolate" && (os.Args[2] == "probe" || os.Args[2] == "probe-shm") {
+	if len(os.Args) == 3 && os.Args[1] == "__gdac-isolate" && (os.Args[2] == "probe" || os.Args[2] == "probe-shm" || os.Args[2] == "probe-gpu") {
 		runtime.HandleHelper()
 	}
 	os.Exit(execute(os.Args[1:], os.Stdin, os.Stdout, os.Stderr))

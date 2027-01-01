@@ -20,15 +20,17 @@ import (
 // Instance belongs to exactly one job. Only the runtime interprets the
 // contents of the on-disk record. Published definitions remain immutable.
 type Instance struct {
-	NeedsGPU bool              `json:"-"` // hardware constraint during preparation
-	Managed  map[string]string `json:"-"` // local object aliases, only during preparation
-	Unix     *jobIdentity      `json:",omitempty"`
-	Base     string            `json:",omitempty"`
-	Digests  map[string]string `json:",omitempty"`
-	ID       string
-	Job      string
-	Env      domain.Environment
-	Inputs   map[string]string
+	Dedicated bool              `json:"-"`
+	UnixGPU   *gpuPolicy        `json:",omitempty"`
+	NeedsGPU  bool              `json:"-"` // hardware constraint during preparation
+	Managed   map[string]string `json:"-"` // local object aliases, only during preparation
+	Unix      *jobIdentity      `json:",omitempty"`
+	Base      string            `json:",omitempty"`
+	Digests   map[string]string `json:",omitempty"`
+	ID        string
+	Job       string
+	Env       domain.Environment
+	Inputs    map[string]string
 }
 
 func (b Backend) instancePath(id string) (string, error) {
@@ -52,6 +54,14 @@ func (b Backend) CheckInstance(id, job string) (Instance, error) {
 	}
 	if err := inst.checkSeal(root); err != nil {
 		return Instance{}, err
+	}
+	if inst.UnixGPU != nil {
+		if inst.Unix == nil {
+			return Instance{}, errors.New("missing Unix GPU identity")
+		}
+		if err := b.checkGPUGrant(inst.UnixGPU); err != nil {
+			return Instance{}, err
+		}
 	}
 	if inst.Unix != nil {
 		if err := b.checkLease(inst.Job, inst.Unix); err != nil {
@@ -87,7 +97,7 @@ func (b Backend) PrepareInstance(ctx context.Context, i Instance) error {
 	if i.Base != "" {
 		return errors.New("instance base must be selected by runtime")
 	}
-	if i.Unix != nil {
+	if i.Unix != nil || i.UnixGPU != nil {
 		return errors.New("runtime identity supplied by caller")
 	}
 	if i.Env.Runtime == "" || i.Env.Runtime == "native" || i.Env.Runtime == "venv" {
@@ -96,6 +106,7 @@ func (b Backend) PrepareInstance(ctx context.Context, i Instance) error {
 		}
 	}
 	i.NeedsGPU = false
+	i.Dedicated = false
 	i.Managed = nil
 	if !domain.Enabled(i.Env.Writable) {
 		i.Base, err = baseKey(i)

@@ -1,4 +1,4 @@
-//go:build gdac_landlock_lab && gdac_landlock_gpu
+//go:build gdac_landlock_lab
 
 package integration
 
@@ -19,10 +19,17 @@ import (
 // This test is deliberately NOT part of a normal suite or the virtual
 // CPU fixture. Only the operator of a disposable, idle GPU container
 // should enable it. It never asks for more than one physical card.
-func TestUnixPhysicalWorkerLab(t *testing.T) {
-	if os.Getenv("GDAC_UNIX_LAB") != "1" || os.Getenv("GDAC_UNIX_GPU_LAB") != "1" {
-		t.Skip("requires explicit disposable physical GPU lab")
+func TestUnixApprovedGPUWorkerLab(t *testing.T) {
+	approved := os.Getenv("GDAC_UNIX_APPROVED_GPU_LAB")
+	if os.Getenv("GDAC_UNIX_LAB") != "1" || approved == "" {
+		t.Skip("requires an explicit disposable physical GPU and full UUID")
 	}
+	if os.Getenv("GDAC_UNIX_GPU_LAB") != "" || !regexp.MustCompile(`^GPU-[a-fA-F0-9]{8}(-[a-fA-F0-9]{4}){3}-[a-fA-F0-9]{12}$`).MatchString(approved) {
+		t.Fatal("expected ordinary binaries, no legacy opt-in and a full NVIDIA UUID")
+	}
+	testPhysicalWorker(t, approved)
+}
+func testPhysicalWorker(t *testing.T, approved string) {
 	must := func(err error) {
 		t.Helper()
 		if err != nil {
@@ -52,7 +59,7 @@ func TestUnixPhysicalWorkerLab(t *testing.T) {
 	if len(cards) == 0 {
 		t.Fatal("no physical device nodes")
 	}
-	r, node := unixRig(t, true)
+	r, node := provisionUnixRig(t, true, approved)
 	src := node + "/inbox/sample"
 	file := src + "/cuda-check"
 	must(os.WriteFile(file, data, 0700))
@@ -66,12 +73,14 @@ func TestUnixPhysicalWorkerLab(t *testing.T) {
 	spec := r.file("gpu.toml", fmt.Sprintf(`name="physical-cuda"
 [requires]
 ram="512 MiB"
+exclusive="gpu"
 [requires.node]
 id="w"
 [requires.gpu]
 vendor="nvidia"
 count=1
 vram="512 MiB"
+exclusive="gpu"
 [requires.package]
 probe={name="cuda-fixture",version="1.0.0"}
 [commands]
@@ -111,6 +120,9 @@ finalize="test -s outputs/result && echo finalized >> outputs/result"
 		t.Fatal("expected exactly one successful physical GPU attempt")
 	}
 	uuid := job.Latest().GPUs[0]
+	if approved != "" && uuid != approved {
+		t.Fatal("unexpected GPU allocation", uuid)
+	}
 	// Cross-check the device reported by the child against the kernel
 	// independently of the value passed in its environment.
 	info, err := filepath.Glob("/proc/driver/nvidia/gpus/*/information")

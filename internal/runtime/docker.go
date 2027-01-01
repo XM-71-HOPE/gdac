@@ -146,7 +146,10 @@ func (b Backend) CloseSession(s Session) error {
 		if err := b.checkBinding(s); err != nil {
 			return err
 		}
-		return local.Write(filepath.Join(s.Work, ".control", "closed"), true)
+		if err := local.Write(filepath.Join(s.Work, ".control", "closed"), true); err != nil {
+			return err
+		}
+		return b.CheckDedicatedGPU(s)
 	}
 	if s.Runtime != "docker" {
 		return nil

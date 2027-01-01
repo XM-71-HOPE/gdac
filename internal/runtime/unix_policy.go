@@ -143,6 +143,19 @@ func (s Session) applyPolicy(check bool, uv string) error {
 				return fmt.Errorf("input %s: %w", alias, err)
 			}
 		}
+		if len(s.GPUs) > 0 {
+			if !s.physicalCandidate() {
+				return errors.New("invalid physical GPU binding")
+			}
+			if s.UnixGPU != nil {
+				if err := verifyGPUDevice(s.UnixGPU.UUID); err != nil {
+					return err
+				}
+			}
+			if err := allowNVIDIA(fd, s.GPUs[0]); err != nil {
+				return err
+			}
+		}
 		if check {
 			return nil
 		}
@@ -159,14 +172,6 @@ func (s Session) applyPolicy(check bool, uv string) error {
 				if err := allowPath(fd, path, llList|llRead, true); err != nil && !errors.Is(err, os.ErrNotExist) {
 					return err
 				}
-			}
-		}
-		if len(s.GPUs) > 0 {
-			if !s.physicalCandidate() {
-				return errors.New("invalid physical GPU binding")
-			}
-			if err := allowNVIDIA(fd, s.GPUs[0]); err != nil {
-				return err
 			}
 		}
 		if s.Runtime == "venv" {
@@ -199,7 +204,7 @@ func restrictedCommand(s Session, mode string) (*exec.Cmd, error) {
 	return restrictedCommandContext(context.Background(), s, mode)
 }
 func restrictedCommandContext(ctx context.Context, s Session, mode string) (*exec.Cmd, error) {
-	if os.Geteuid() != 0 || s.Unix == nil || s.Unix.UID == 0 || len(s.GPUs) != 0 && (mode != "execute" || !s.physicalCandidate()) {
+	if os.Geteuid() != 0 || s.Unix == nil || s.Unix.UID == 0 || len(s.GPUs) != 0 && (mode != "execute" && mode != "probe-gpu" || !s.physicalCandidate()) {
 		return nil, errors.New("invalid Unix isolation request")
 	}
 	exe, err := os.Executable()
@@ -210,7 +215,7 @@ func restrictedCommandContext(ctx context.Context, s Session, mode string) (*exe
 	cmd.Dir = s.Work
 	cmd.Env = []string{"PATH=/usr/bin:/bin", "LANG=C.UTF-8"}
 	cmd.SysProcAttr = &syscall.SysProcAttr{Credential: &syscall.Credential{Uid: s.Unix.UID, Gid: s.Unix.UID, Groups: []uint32{s.Unix.Read}}}
-	if mode == "check" || mode == "probe" {
+	if mode == "check" || mode == "probe" || mode == "probe-gpu" {
 		payload, err := json.Marshal(Command{Session: s})
 		if err != nil {
 			return nil, err
@@ -268,7 +273,10 @@ func isolatedHelper(mode string) error {
 	if err := checkCredentials(s.Unix); err != nil {
 		return err
 	}
-	if mode == "probe" {
+	if mode == "probe" || mode == "probe-gpu" {
+		if mode == "probe-gpu" && (s.UnixGPU == nil || !s.physicalCandidate()) {
+			return errors.New("invalid dedicated GPU probe")
+		}
 		if err := unix.Access(s.Work, unix.X_OK); err != nil {
 			return fmt.Errorf("cannot traverse node directory: %w", err)
 		}
@@ -352,6 +360,12 @@ func isolatedHelper(mode string) error {
 		}
 	}
 	if mode == "gpu-shell" {
+		if s.UnixGPU != nil {
+			// Limit the dynamic loader to the same NVIDIA directories as the file policy.
+			if err := os.Setenv("LD_LIBRARY_PATH", "/usr/local/nvidia/lib64:/usr/local/nvidia/lib"); err != nil {
+				return err
+			}
+		}
 		return gpuShell(c.Script)
 	}
 	return inner(c.Script)

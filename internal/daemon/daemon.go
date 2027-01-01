@@ -383,7 +383,7 @@ func newServer(dir string, cfg config.Node, boot string) *server {
 		ex.Backend.AllowLocalExperiment(cfg.Host, cfg.Endpoints, cfg.Virtual)
 	}
 	if cfg.Kind().Executes() {
-		ex.Backend.ConfigureNative()
+		ex.Backend.ConfigureNative(cfg.Kind() == cluster.Worker && !cfg.Virtual)
 	}
 	s := &server{boot: boot, cfg: cfg, dir: dir, executor: ex, preparing: map[string]control.Preparation{}, completed: make(chan prepared, 64)}
 	s.executor.Session = config.ID()

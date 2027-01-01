@@ -350,9 +350,24 @@ start="exit 67"
 	gpu := strings.Fields(r.cli("submit", "--name", "gpu-denied", "--ram", "64MiB", "--vram", "32MiB", "--", "exit 9"))[0]
 	rejected(gpu, "no GPU approval")
 	t.Log("mapping failure and unapproved GPU rejected before dispatch")
+	testWatcherLoss(t, r, node, false)
+}
+
+func testWatcherLoss(t *testing.T, r *rig, node string, gpu bool) {
+	t.Helper()
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
 	// Lose only a watcher created by this fixture. Never signal an
 	// unverified PID. The bounded shell writes one marker then exits.
-	uncertain := strings.Fields(r.cli("submit", "--name", "lost-evidence", "--ram", "64MiB", "--", "echo once >>outputs/count; sleep 3; touch outputs/finished"))[0]
+	args := []string{"submit", "--name", "lost-evidence", "--ram", "64MiB"}
+	if gpu {
+		args = append(args, "--exclusive", "--vram", "64MiB")
+	}
+	uncertain := strings.Fields(r.cli(append(args, "--", "echo once >>outputs/count; sleep 3; touch outputs/finished")...))[0]
 	out := node + "/work/outputs/" + uncertain + "/"
 	active := r.wait("v", func(st api.Status) bool {
 		_, err := os.Stat(out + "count")
@@ -427,6 +442,10 @@ func assertLabCapabilities(t *testing.T, want string) {
 }
 
 func unixRig(t *testing.T, physical bool) (*rig, string) {
+	return provisionUnixRig(t, physical, "")
+}
+
+func provisionUnixRig(t *testing.T, physical bool, approved string) (*rig, string) {
 	t.Helper()
 	if os.Geteuid() != 0 {
 		t.Fatal("test controller requires provisioned credentials")
@@ -494,7 +513,7 @@ func unixRig(t *testing.T, physical bool) (*rig, string) {
 		must(os.Chown(f, -1, 45120))
 		must(os.Chmod(f, 0640))
 	}
-	if physical {
+	if physical && approved == "" {
 		must(os.WriteFile(node+"/runtime-unix.json", []byte(`{"first_uid":45101,"last_uid":45116,"read_gid":45120}`), 0600))
 	} else {
 		r.cliExit(1, "--json", "runtime", "setup", "native", "--dir", node)
@@ -520,6 +539,23 @@ func unixRig(t *testing.T, physical bool) (*rig, string) {
 			t.Fatalf("setup selected %s, want %s", current.IPC, expected)
 		}
 		t.Log("local setup and idempotent recheck", current)
+		const invalidCard = "GPU-00000000-0000-0000-0000-000000000000"
+		setup := []string{"--json", "runtime", "setup", "native", "--dir", node, "--allow-unix-gpu"}
+		r.cliExit(1, append(setup, invalidCard)...)
+		if _, err := os.Lstat(node + "/runtime-native-gpu.json"); !errors.Is(err, os.ErrNotExist) {
+			t.Fatal("invalid authorization wrote a grant", err)
+		}
+		if approved != "" {
+			for _, changed := range []bool{true, false} {
+				var result runtime.NativeReport
+				must(json.Unmarshal([]byte(r.cli(append(setup, approved)...)), &result))
+				if result.Changed != changed || result.GPU != approved || result.IdleMiB == nil || result.Backend != "unix-landlock" {
+					t.Fatal("bad GPU grant", result)
+				}
+			}
+			r.cliExit(1, append(setup, invalidCard)...)
+			t.Log("explicit dedicated GPU approval, idempotent recheck and replacement rejection")
+		}
 	}
 	t.Setenv("GDAC_CONTROLLER_SENTINEL", "fixture")
 	t.Setenv("SSH_AUTH_SOCK", root+"/synthetic-agent.sock")
