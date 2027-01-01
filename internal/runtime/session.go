@@ -26,7 +26,7 @@ func (b Backend) OpenSession(job, attempt, instance, kind string, inputs map[str
 	s := Session{Job: job, Attempt: attempt, Node: b.Node, Inputs: inputs, GPUs: gpus, Runtime: kind,
 		Instance: filepath.Join(b.Root, "instances", instance), Work: filepath.Join(b.Root, "sessions", attempt),
 		Outputs: filepath.Join(b.Root, "outputs", job)}
-	if kind == "venv" || b.localLab || b.native && kind != "docker" {
+	if kind != "docker" {
 		inst, err := b.CheckInstance(instance, job)
 		if err != nil {
 			return Session{}, err
@@ -35,20 +35,6 @@ func (b Backend) OpenSession(job, attempt, instance, kind string, inputs map[str
 			return Session{}, errors.New("instance runtime changed")
 		}
 		s.Unix = inst.Unix
-		s.UnixGPU = inst.UnixGPU
-		if s.Unix != nil && b.native {
-			policy, ok, err := b.nativePolicy()
-			if err != nil {
-				return Session{}, err
-			}
-			if !ok {
-				return Session{}, errors.New("lost native Unix authorization")
-			}
-			s.IPC = policy.IPC
-			if err := b.checkSessionGPU(s); err != nil {
-				return Session{}, err
-			}
-		}
 		if inst.Base != "" {
 			s.ReadOnly = true
 			s.Instance = filepath.Join(b.Root, "bases", inst.Base)
@@ -71,6 +57,9 @@ func (b Backend) OpenSession(job, attempt, instance, kind string, inputs map[str
 	}
 	if s.Unix != nil {
 		if err := b.mapSession(s); err != nil {
+			return Session{}, err
+		}
+		if err := s.startIPC(); err != nil {
 			return Session{}, err
 		}
 	}

@@ -111,17 +111,19 @@ func (o *commonOptions) parseCommand(args []string) ([]string, error) {
 	// Route the validated public path to the existing operation handlers.
 	switch root {
 	case "runtime":
-		if len(tail) == 2 && tail[0] == "native" && helpFlag(tail[1]) {
-			return []string{"help", "runtime", "setup"}, nil
+		if len(tail) == 2 && helpFlag(tail[1]) {
+			return []string{"help", "runtime", action}, nil
 		}
 		for _, arg := range tail {
 			if arg == "--json" || arg == "--json=true" {
 				o.json = true
 			}
 		}
-		action = "runtime-setup"
+		action = "runtime-" + action
 	case "node":
 		switch action {
+		case "allow-unsandboxed":
+			return append([]string{action}, tail...), nil
 		case "storage":
 			if len(tail) == 2 && tail[1] == "--json" {
 				o.json = true
@@ -348,7 +350,11 @@ func commandNames(parent string) []string {
 func publicName(op string) string {
 	switch op {
 	case "runtime-setup":
-		return "runtime setup native"
+		return "runtime setup"
+	case "runtime-check":
+		return "runtime check"
+	case "allow-unsandboxed":
+		return "node allow-unsandboxed"
 	case "node-storage":
 		return "node storage"
 	case "network":

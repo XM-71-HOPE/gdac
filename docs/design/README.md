@@ -19,6 +19,7 @@
 | 依赖何时满足？暂停、取消和收尾命令如何交互？ | [任务依赖与生命周期](TASK_DEPENDENCIES.md) |
 | 数据集、代码和运行环境如何选版本、传输和清理？ | [文件管理与运行环境](FILES_AND_ENVIRONMENT.md) |
 | 节点允许登记哪些目录？撤销授权影响哪些副本？ | [Package Roots](FILES_AND_ENVIRONMENT.md#package-roots) · [清单大小](FILES_AND_ENVIRONMENT.md#清单大小) |
+| 租用节点如何选择执行方式，谁能刷新检测结果？ | [本机授权与信任边界](RUNTIME.md#受限-linux-节点的目标行为) · [本机操作](TERMINAL.md#runtime-的本机操作) |
 | 谁负责启动进程、核实退出和故障对账？ | [Runtime 接口草案](RUNTIME.md) |
 | 各进程如何分工，执行许可如何持久化？ | [工程设计与技术选型草案](ENGINEERING.md) |
 

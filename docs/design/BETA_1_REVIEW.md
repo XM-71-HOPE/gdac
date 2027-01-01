@@ -2,7 +2,7 @@
 
 2027-01-01 · 目标版本 `v0.1.0-beta.1` · 发布前评审
 
-**Native 和 venv 优先使用 Bubblewrap。** 缺少 Bubblewrap 所需能力时，管理员可以在[本机配置](#受限节点的首次配置) Unix 身份和 Landlock。在只有一张完整 NVIDIA 卡的 Worker 上，开发版还允许单独授权 [Native 独占这张卡](#unix-gpu-接入评估)。AutoDL 上已有的[实测](#分阶段验收)分别覆盖普通构建的 CPU 任务和研究构建的 CUDA 计算。新版普通构建的真卡训练仍待验收。
+**当前决定。** 内置 Runtime 无需首次 setup。执行节点启动时检查，管理员可在本机用 `gdac runtime check --all` 刷新。Native 与 venv 优先使用 Bubblewrap。仅在本机明确允许 `allow_unsandboxed` 且满足部署条件时，才可使用独立 Unix 身份执行可信的 CPU 或 GPU 作业。该路径不依赖 Landlock，不再要求专用单卡授权。见[执行约定](RUNTIME.md#受限-linux-节点的目标行为)和[部署指南](../../website/src/content/docs/guides/runtime-setup.md)。
 
 ## 从 Alpha 4 升级会得到什么
 
@@ -11,11 +11,19 @@
 | 在同一组 GPU 上比较两次实验 | [首次启动绑定](SCHEDULER.md#跟随首次启动的设备)支持 `same_as` 及 `--gpu-same-as` | 绑定整组 UUID。前一项启动即可确定设备，等待成功还需 `require`。手动暂停仍交还资源 |
 | 容器内显示了整台宿主机的内存 | [内存探测](SCHEDULER.md#容器内的可用内存)核对可见的 cgroup 限额与余量 | 看不到的祖先和 Runtime 内层限制仍可能更低。虚拟节点保留配置预算 |
 | 排队原因或描述太长 | [终端详情](../../website/src/content/docs/guides/dashboard.md)用大写 `J`、`K` 选字段，空格展开，`u`、`d` 滚动 | 小写 `j`、`k` 仍切换任务或节点。Auto-copy 统一显示为 Auto-transfer，调度策略不变 |
-| 租用容器无法建立 Bubblewrap 命名空间 | [本机检查](../../website/src/content/docs/guides/runtime-setup.md)报告隔离方式、可用的进程通信能力和单卡授权 | 需本机管理员分别授权身份池和独占显卡。先核对工作目录、身份容量、包权限和共享内存，不能由客户端远程开启 |
+| 租用容器无法建立 Bubblewrap 命名空间 | 本机管理员可选用 Unix 权限，运行中的节点可刷新可用性 | 先检查预留身份、路径和外部数据权限。应用须遵守设备分配。模拟 GPU 通过仍需实卡验收 |
 
 安装示例仍指向已经发布的 Alpha 4。[Beta 1 发布说明](../../RELEASE_NOTES.md)随候选包提供。新选项应在全网升级后使用。升级前先等关键训练结束或确认检查点可恢复，按[升级步骤](../../OPERATIONS.md#upgrade-a-network)安排维护窗口。
 
 [首次打包演练](../../DEVELOPMENT.md#beta-1-rehearsal)在引入本机配置前完成，当时只执行了 x86-64 程序。`4df2ebe` 的打包演练早于单卡授权实现。真卡验收通过后还需按[发布流程](../../CONTRIBUTING.md#prepare-a-release)重建候选包，分别记录本机执行、ARM64 模拟和虚拟机复验。版本排序应为 Alpha 4、Beta 1、正式版。以候选包旁的 `VERIFICATION.md` 核对实际测试的提交与覆盖范围。
+
+## 当前验收和历史实验的分界
+
+在禁用 Landlock、无 Bubblewrap 的离线虚拟机上，生命周期、模拟 GPU 与进程通信测试通过。随后在 AutoDL 的 RTX 4080 SUPER 上，用当前 Unix 后端跑完 [9 个真卡 Job](../../DEVELOPMENT.md#autodl-acceptance-on-the-unix-backend-t91h)。CUDA 核对了物理卡身份，PyTorch 验证了暂停、抢占恢复、取消、强停和交还。另用两个 DataLoader 子进程复测了连续训练和暂停恢复。投票节点与 Worker 位于同一个容器，跨主机连通性仍需单独验收。
+
+早期内核 ABI 8 的成功结果仅适用于当时的原型。后来两台同型号 GPU 租机均拒绝创建命名空间且无法使用 Landlock，成为更改方案的直接原因。这次真卡验收使用 Linux 7.0，尚未在那两台 Linux 5.15 主机复验新路径。
+
+**以下各节保留截至 `cbf9f00` 的研究过程。** 其中关于 Landlock、单卡 UUID、私有共享内存、旧配置命令和打包计划的描述均属历史。当前验收以 [T91 至 T92](DESIGN_REVIEW.md#验收计划) 为准。
 
 ## 为什么装好 Python 还跑不了
 
@@ -23,8 +31,8 @@
 
 | 环节 | 当前执行路径 | 备选实现需要证明什么 |
 | --- | --- | --- |
-| 准备环境 | [venv 准备](../../internal/runtime/instance.go)也会调用 Bubblewrap | 运行安装和构建脚本时就要保护节点数据。只替换启动命令会漏掉这一步 |
-| 建立会话 | [Native 和 venv](../../internal/runtime/session.go)提供 `/job`、只读输入挂载、可写输出和临时目录，按授权映射 GPU | 独立 UID 和 Landlock 可以限制一部分访问，不能直接生成相同的挂载视图。包内程序通过相对路径或 GDAC 变量访问文件，仍可能检查挂载标志 |
+| 准备环境 | venv 准备（`cbf9f00:internal/runtime/instance.go`）也会调用 Bubblewrap | 运行安装和构建脚本时就要保护节点数据。只替换启动命令会漏掉这一步 |
+| 建立会话 | Native 和 venv（`cbf9f00:internal/runtime/session.go`）提供 `/job`、只读输入挂载、可写输出和临时目录，按授权映射 GPU | 独立 UID 和 Landlock 可以限制一部分访问，不能直接生成相同的挂载视图。包内程序通过相对路径或 GDAC 变量访问文件，仍可能检查挂载标志 |
 | 跟踪执行 | [故障与对账](RUNTIME.md#故障与对账)区分命令退出、进程树退出和交还资源 | 即使测试 Shell 已经启动，也要独立验证中断、恢复、后代退出和回执丢失时的行为 |
 
 这三步分别验收。Job 不新增隔离参数。上表以 Alpha 的默认路径为对照。单独测试能启动一个命令，只能覆盖其中很小一部分。
@@ -80,6 +88,8 @@ Alpha 4 文档和模板明确写了 `/job`。对后续实现，建议保留[相�
 
 ## 受限节点的首次配置
 
+> 旧版方案，保留作研究记录。当前操作见[运行指南](../../website/src/content/docs/guides/runtime-setup.md)。
+
 **已确认的取舍。** 无法使用 Bubblewrap 的节点可以要求管理员首次部署时额外配置 Unix 权限。由官方 Runtime 说明所需权限、检查方式和失败原因。用户不需要逐个为 Job 授权，Job 文件也无需指定 UID、用户组或隔离实现。
 
 **操作顺序。** 在执行节点完成初始化或入网后、启动前，用 `gdac runtime setup native` 检查。无配置时优先使用 Bubblewrap。仅在本机管理员准备好身份和目录后，显式指定 `--allow-unix --uid-range FIRST-LAST --read-gid GID`。不支持 `--via`，不修改外部路径，不会自动重启进程。授权文件为节点目录下的 `runtime-native.json`。同号池重复检查不重写文件，换号池会被拒绝。每个取得身份的 Job 占用一对 UID/GID，清理实例不会归还名额。
@@ -105,7 +115,9 @@ Alpha 4 文档和模板明确写了 `/job`。对后续实现，建议保留[相�
 
 ## Unix GPU 接入评估
 
-**首次打包演练之后的变更。** `4df2ebe` 的候选包只允许 Unix 身份执行 CPU Job。新开发版把[单卡授权](../../internal/runtime/native_gpu.go)纳入普通构建。管理员先配置身份池，再在物理 Worker 上用 `--allow-unix-gpu` 授权完整 UUID。单独配置身份池仍只允许 CPU。已有实例不能借用新授权。配置步骤见 [Runtime 指南](../../website/src/content/docs/guides/runtime-setup.md#one-dedicated-nvidia-gpu)。
+> 下面是旧版单卡实验。当下使用节点本机授权，真卡测试仍要求独占空闲设备以便核对结果。
+
+**首次打包演练之后的变更。** `4df2ebe` 的候选包只允许 Unix 身份执行 CPU Job。新开发版把单卡授权（`cbf9f00:internal/runtime/native_gpu.go`）纳入普通构建。管理员先配置身份池，再在物理 Worker 上用 `--allow-unix-gpu` 授权完整 UUID。单独配置身份池仍只允许 CPU。已有实例不能借用新授权。配置步骤见 当时的 Runtime 指南。
 
 **交还条件。** 授权时必须只看到一张完整卡，驱动没有报告计算进程且已用显存不超过 64 MiB。保存此时实际读数。主命令启动和设备交还前，重新核对设备映射、进程和显存。假如授权时使用 4 MiB，交还时仍使用 20 MiB，交接就得等。读数缺失或授权发生变化时也不得放行。
 
@@ -113,13 +125,13 @@ Alpha 4 文档和模板明确写了 `/job`。对后续实现，建议保留[相�
 
 在 `e02f1bf` 上复核了三个会影响接入的差别。
 
-1. **授权。** [实验入口](../../internal/runtime/unix_identity.go)要求双构建标签、显式测试开关和回环拓扑，读取单独的身份池。守护进程发现正式的 `runtime-native.json` 就关闭实验标志。[Session](../../internal/runtime/session.go)从正式策略加载 IPC 配置。单卡实验没有同时验证普通节点的本机授权、设备权限与 IPC 策略。
-2. **进程。** [设备规则](../../internal/runtime/unix_gpu.go)把获配 UUID 映射到驱动设备号，核对字符设备后在同一文件描述符上授权。单卡实测只有一个 GPU 设备可见，无法确认另一张真卡会被拒绝。命令只能读当前 PID 的 `maps`，`exec` 保留该 PID。[子进程测试](../../internal/runtime/unix_gpu_exec_test.go)确认新 PID 无法读取自己的映射。CPU 子进程通过不能推导出 CUDA 子进程能初始化。不要放开整个 `/proc`。
-3. **交还。** [Executor](../../internal/executor/executor.go)在命令结束、关闭 Session 并复核资源后标记 Released。主命令结束时，[资源复核](../../internal/daemon/prepare.go)只确认采样可用。[真卡实验](../../integration/unix_gpu_lab_test.go)随后另等一份新样本，确认显存已经回落。不能据此推断 Released 发生时显存就已回落。交接时还要区分别的任务用量、驱动延迟和遗留进程。
+1. **授权。** 实验入口（`cbf9f00:internal/runtime/unix_identity.go`）要求双构建标签、显式测试开关和回环拓扑，读取单独的身份池。守护进程发现正式的 `runtime-native.json` 就关闭实验标志。Session（`cbf9f00:internal/runtime/session.go`）从正式策略加载 IPC 配置。单卡实验没有同时验证普通节点的本机授权、设备权限与 IPC 策略。
+2. **进程。** 设备规则（`cbf9f00:internal/runtime/unix_gpu.go`）把获配 UUID 映射到驱动设备号，核对字符设备后在同一文件描述符上授权。单卡实测只有一个 GPU 设备可见，无法确认另一张真卡会被拒绝。命令只能读当前 PID 的 `maps`，`exec` 保留该 PID。子进程测试（`cbf9f00:internal/runtime/unix_gpu_exec_test.go`）确认新 PID 无法读取自己的映射。CPU 子进程通过不能推导出 CUDA 子进程能初始化。不要放开整个 `/proc`。
+3. **交还。** Executor（`cbf9f00:internal/executor/executor.go`）在命令结束、关闭 Session 并复核资源后标记 Released。主命令结束时，资源复核（`cbf9f00:internal/daemon/prepare.go`）只确认采样可用。真卡实验（`cbf9f00:integration/unix_gpu_lab_test.go`）随后另等一份新样本，确认显存已经回落。不能据此推断 Released 发生时显存就已回落。交接时还要区分别的任务用量、驱动延迟和遗留进程。
 
 ### 下一轮单卡验收
 
-使用普通构建，在隔离网络上依次执行[驱动计算](../../integration/unix_gpu_lab_test.go)和 [PyTorch 训练](../../integration/testdata/torch_gpu/README.md)。每个 Job 申请整卡独占，使用 `exec` 启动唯一的 CUDA 主进程。多卡、共享卡、venv GPU 和子进程初始化 CUDA 留待单独验证。虚拟机的模拟驱动只能验证 GDAC 如何处理读数。
+使用普通构建，在隔离网络上依次执行驱动计算（`cbf9f00:integration/unix_gpu_lab_test.go`）和 [PyTorch 训练](../../integration/testdata/torch_gpu/README.md)。每个 Job 申请整卡独占，使用 `exec` 启动唯一的 CUDA 主进程。多卡、共享卡、venv GPU 和子进程初始化 CUDA 留待单独验证。虚拟机的模拟驱动只能验证 GDAC 如何处理读数。
 
 | 试验 | 通过条件 |
 | --- | --- |

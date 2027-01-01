@@ -1,5 +1,4 @@
 """Plain CPython under the disposable Worker. No application patches."""
-import errno
 import multiprocessing as mp
 import os
 import socket
@@ -13,17 +12,11 @@ from pathlib import Path
 def probe(label):
     assert os.getuid() >= 45101
     assert not os.environ.get("SSH_AUTH_SOCK")
-    assert not os.environ.get("GDAC_CONTROLLER_SENTINEL")
     assert not os.environ.get("CUDA_VISIBLE_DEVICES")
     assert os.getcwd() == os.environ["GDAC_TMP"]
     assert os.path.samefile(os.getcwd(), tempfile.gettempdir())
-    for path in ("/proc/self/status", "/proc/self/environ", "/proc/self/maps"):
-        try:
-            open(path, "rb").close()
-        except PermissionError:
-            pass
-        else:
-            raise AssertionError("unexpected process metadata access")
+    assert Path("/proc/self/maps").read_bytes()
+    assert "GDAC_CONTROLLER_SENTINEL" not in os.environ
     Path(label).write_text("ok")
 
 
@@ -39,14 +32,8 @@ def send(queue):
     queue.put(42)
 
 
-def check_ipc(context, private):
-    try:
-        queue = context.SimpleQueue()
-    except PermissionError as exc:
-        assert not private and exc.errno == errno.EACCES
-        print("shared semaphore denied")
-        return
-    assert private
+def check_ipc(context):
+    queue = context.SimpleQueue()
     child = context.Process(target=send, args=(queue,))
     child.start()
     child.join(10)
@@ -86,5 +73,5 @@ if __name__ == "__main__":
     for mode in mp.get_all_start_methods():
         launch(mode, mp.get_context(mode))
     for mode in ("forkserver", "spawn"):
-        check_ipc(mp.get_context(mode), sys.argv[1] == "private-shm")
+        check_ipc(mp.get_context(mode))
     print("complete")

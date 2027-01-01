@@ -513,7 +513,9 @@ func (b *commandBar) complete() {
 	case len(parts) == 1:
 		names = commandNames(parts[0])
 	case len(parts) == 2 && parts[0] == "runtime" && parts[1] == "setup":
-		names = []string{"native"}
+		names = []string{"native", "venv", "docker"}
+	case len(parts) == 2 && parts[0] == "runtime" && parts[1] == "check":
+		names = []string{"native", "venv", "docker", "--all"}
 	default:
 		return
 	}

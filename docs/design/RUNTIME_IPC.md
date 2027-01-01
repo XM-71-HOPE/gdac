@@ -2,9 +2,9 @@
 
 2027-01-01 · Beta 1 验收研究 · [Runtime 分工](RUNTIME.md#受限-linux-节点的目标行为) · [验证记录](../../DEVELOPMENT.md#python-ipc-and-pause-t91d)
 
-**Beta 1 采用的范围。** Native 和 venv 优先使用 Bubblewrap。管理员显式允许后，受限节点可选择独立 UID 与 Landlock 运行 CPU Job。下文记录了研究时验证过的更强隔离条件。实际验收以 [Runtime 约定](RUNTIME.md#受限-linux-节点的目标行为) 为准，允许访问本机网络服务，要求保护其他 Job 的私有数据和通信端点。
+**当前行为。** Beta 1 的原生执行优先使用 Bubblewrap。本机允许后，Unix 后端以低权限身份运行，按系统权限使用共享内存和回环服务。不同 Job 的私有通信目录由 Unix 权限保护。在无 Landlock、无挂载能力的本机虚拟机上，Native 和 venv 的 Python 队列与进程池均已通过。见[当前执行约定](RUNTIME.md#受限-linux-节点的目标行为)和[复验步骤](#复验与接入条件)。
 
-本机虚拟机使用同一套 Python 命令验证了两种结果。能创建私有挂载时，`private-shm` 支持队列和进程池。不能创建时，`private-sockets` 支持私有套接字和管道，依赖 POSIX 信号量的用例按预期失败。两者都不直接开放宿主共享内存。用户可在 [setup](../../website/src/content/docs/guides/runtime-setup.md) 报告中查看 `unix_ipc`，不需要为 Job 声明 IPC 类型。
+下文至复验步骤前记录旧版 Landlock 和私有挂载实验，解释为什么进程能启动却未必能组成工作池。`private-shm`、`private-sockets` 和 `unix_ipc` 不再是当前部署选项或诊断字段。
 
 ## 什么时候可以结束研究
 
@@ -112,16 +112,16 @@ UV_OFFLINE=1 GDAC_RACE_DAEMONS=1 go test -race -count=2 -run '^TestPythonHandoff
 用 [QEMU 夹具](../../integration/testdata/unix_lab/replay.sh) 复核 Unix 路径。当前脚本面向 Fedora x86-64，需可读的本机内核、CPython 3.15、uv、cpio、QEMU 和已缓存的 Go 依赖。以普通用户运行。三个场景各自启动一台临时虚拟机，不接入外部网络，不使用真实身份、磁盘或显卡。脚本会打印保留镜像与日志的临时目录。
 
 ```sh
-bash integration/testdata/unix_lab/replay.sh limited private lifecycle
+bash integration/testdata/unix_lab/replay.sh lifecycle gpu limited
 ```
 
 复验已打包的候选版本时，将 `GDAC_REPLAY_BIN` 设为已校验的 x86-64 便携包中 `bin/` 的绝对路径。脚本会逐字节核对复制进虚拟机的两个程序，仅用当前源码编译测试夹具。缺少任一程序会中止验收。
 
-`limited` 与 `private` 分别验证缺少和具有挂载能力的情况。关键是子进程实际继承了哪些权限。受限组将降权与启动固定在同一 OS 线程。两组均核对测试子进程的 `CapBnd`、`CapEff` 与实际的 `unix_ipc`，任一条件不符就不能计为通过。`lifecycle` 复核发布前的执行与故障处理。虚拟机内的 CPU 验证不能替代真实驱动测试。
+`lifecycle` 复核授权、执行与故障处理，`gpu` 用两个模拟设备验证分配和交接，`limited` 验证 IPC、进程池和私有数据权限。三个场景都关闭外部网络和 Landlock。虚拟机验收不能替代驱动实测。
 
 受限路径还要单独做反向测试。每项以新进程和新的测试目录运行，不接入生产网络。
 
-1. 两个 Job 同时运行且使用不同身份与同名私有套接字，交叉连接必须失败。另验回环 TCP 服务可达。对外部文件系统套接字单列 ABI 与 Unix 权限，不把访问公开服务等同于读取其他 Job 的私有文件。
-2. 用完整应用的启动方式测试数据加载，分别核对锁、队列、池和共享内存。所需的私有存储不可用时报告缺失能力。不得自动扩大权限、重跑命令或修改用户的 Python 配置。
+1. 两个 Job 同时运行且使用不同身份与同名私有套接字，交叉连接必须失败。另验回环 TCP 服务和同组可读的外部文件可达。
+2. 用实际启动方式核对数据加载所需的锁、队列、池和共享内存。失败不得自动扩大权限、重跑命令或修改用户的 Python 配置。
 3. 强停后检查后代退出与临时对象清理。执行证据不足时保持 Unknown，不复用旧身份或目录。
-4. 对租机另验 CPU、GPU、驱动和跨机通信。自动选择实现前必须保留原有隔离承诺。没有满足条件的实现时，Runtime 报告不可用，无需新增 Job 配置。
+4. 另验租机 CPU、GPU、驱动和跨机通信。没有获准且可用的后端时，Runtime 报告不可用。

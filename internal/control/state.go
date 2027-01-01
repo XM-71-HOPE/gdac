@@ -65,6 +65,7 @@ type Input struct {
 }
 
 type Attempt struct {
+	Runtime     string           `json:"runtime,omitempty"` // Resolved environment package, pinned for grants and resumes.
 	Inputs      map[string]Input `json:"inputs,omitempty"`
 	Instance    string           `json:"instance,omitempty"`
 	ID          string           `json:"id"`

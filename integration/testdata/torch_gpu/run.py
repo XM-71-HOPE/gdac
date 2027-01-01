@@ -69,12 +69,12 @@ can_preempt=true
 priority={1 if path.stem == 'urgent' else 0}
 [requires]
 ram="2 GiB"
+exclusive="gpu"
 [requires.node]
 id="w"
 [requires.gpu]
 count=1
 vram="2 GiB"
-exclusive="gpu"
 [requires.package]
 {packages}
 [commands]
@@ -124,24 +124,38 @@ class Network:
         machines.write_text(json.dumps(nodes))
         self.cli("init", "--dir", self.dep, "--topology", machines)
         worker = self.dep / "nodes/w"
-        setup = ["runtime", "setup", "native", "--dir", worker]
         if self.opts.unix_gpu:
             # Only the temporary fixture's own directories change mode.
             for path in (self.root, self.dep, self.dep / "nodes", worker, code, code / "train.py"):
                 os.chown(path, -1, READ_GID)
                 path.chmod(0o640 if path.is_file() else 0o750 if path == code else 0o710)
-            cpu = self.query(*setup, "--allow-unix", "--uid-range", "45101-45116",
-                             "--read-gid", str(READ_GID))
-            assert cpu["backend"] == "unix-landlock" and not cpu.get("unix_gpu")
-            grant = self.query(*setup, "--allow-unix-gpu", self.opts.unix_gpu)
-            assert grant["changed"] and grant["unix_gpu"] == self.opts.unix_gpu
-        check = self.query(*setup)
-        assert check["backend"] == ("bubblewrap" if self.opts.cpu else "unix-landlock")
-        assert check.get("unix_gpu") == self.opts.unix_gpu and not check["changed"]
-        if self.opts.unix_gpu:
-            self.idle = check["unix_gpu_idle_mib"]
-            assert 0 <= self.idle <= 64 and self.idle == grant["unix_gpu_idle_mib"]
-        print("Checked", check["backend"], check.get("unix_ipc", ""), flush=True)
+            # The fixture reserves its own IDs. A normal node can use the defaults.
+            config = worker / "config.json"
+            local = json.loads(config.read_text())
+            local.update(unix_first=45101, unix_last=45116, unix_read_gid=READ_GID)
+            config.write_text(json.dumps(local))
+            self.cli("node", "allow-unsandboxed", "on", "--dir", worker)
+            self.check_idle_gpu()
+        self.check_runtime()
+
+    def check_runtime(self):
+        check = self.query("runtime", "check", "native", "--dir", self.dep / "nodes/w")
+        native = check["runtimes"]["native"]
+        assert native["status"] == "available", native
+        assert native["backend"] == ("bubblewrap" if self.opts.cpu else "unix"), native
+        print("Checked", native["backend"], flush=True)
+
+    def check_idle_gpu(self):
+        # This opt-in test has stricter requirements than the Runtime.
+        listing = subprocess.check_output(
+            ["nvidia-smi", "--query-gpu=uuid,memory.used,mig.mode.current",
+             "--format=csv,noheader,nounits"], env=self.env, timeout=10, text=True)
+        rows = listing.strip().splitlines()
+        assert len(rows) == 1, rows
+        device, used, mode = [field.strip() for field in rows[0].split(",")]
+        assert device == self.opts.unix_gpu and mode in ("Disabled", "[N/A]", "N/A"), rows
+        self.idle = int(used)
+        assert 0 <= self.idle <= 64 and not self.gpu_processes(), self.idle
 
     def fleet(self):
         return self.query("status")["fleet"]["w"]
@@ -174,6 +188,7 @@ class Network:
                     and status["fleet"].get("w", {}).get("storage_ops"))
 
         wait("Worker readiness", ready, timeout=45)
+        self.check_runtime()
         if self.opts.unix_gpu:
             hardware = self.fleet()["hardware"]
             assert [g["uuid"] for g in hardware["gpus"]] == [self.opts.unix_gpu]
@@ -201,11 +216,10 @@ class Network:
             assert attempt["node"] == "w" and attempt["released"] and not attempt.get("uncertain")
             assert attempt["gpus"] == [self.opts.unix_gpu or "virtual-0"]
         if self.opts.unix_gpu and check_idle:
-            # Independent observation after release, not a substitute for
-            # the daemon's decision at handoff.
-            assert not self.gpu_processes()
-            used = self.gpu_query("--query-gpu=memory.used")
-            assert int(used) <= self.idle, (used, self.idle)
+            # Observe GPU cleanup independently. The driver can retire a
+            # context shortly after the owning process exits.
+            wait("GPU idle after release", lambda: not self.gpu_processes() and
+                 int(self.gpu_query("--query-gpu=memory.used")) <= self.idle, timeout=15)
         return job["attempts"]
 
     def gpu_query(self, field):

@@ -12,21 +12,9 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// This separate opt-in is only for a single full GPU. Never interpret
+// Check each allocated full GPU independently. Never interpret
 // ordinals, MIG names, vendor strings or virtual UUIDs as device paths.
 var fullNVIDIA = regexp.MustCompile(`^GPU-[a-fA-F0-9]{8}(-[a-fA-F0-9]{4}){3}-[a-fA-F0-9]{12}$`)
-
-func (s Session) physicalCandidate() bool {
-	if s.Runtime != "" && s.Runtime != "native" || len(s.GPUs) != 1 || !fullNVIDIA.MatchString(s.GPUs[0]) {
-		return false
-	}
-	p := s.UnixGPU
-	if p == nil {
-		return gpuCandidate
-	}
-	pool := p.CPU.Pool
-	return s.Unix != nil && p.Version == 1 && p.CPU.AllowUnix && p.UUID == s.GPUs[0] && p.CPU.Node == s.Node && pool.validate() == nil && pool.Read == s.Unix.Read && s.Unix.UID >= pool.First && s.Unix.UID <= pool.Last
-}
 
 type characterDevice struct {
 	path         string
@@ -113,9 +101,9 @@ func nvidiaMapping(sys fs.FS, uuid string) ([]characterDevice, error) {
 	}, nil
 }
 
-// Inspect and authorize exactly the same pinned character-device inode.
-// No access to /dev as a tree, modeset, UVM tools or unassigned card nodes.
-func (d characterDevice) allow(fd int) error {
+// Verify that the Job UID can access its allocated devices. This checks
+// usability only. Unix device permissions may allow access to other cards.
+func (d characterDevice) check() error {
 	dev, err := unix.Openat2(unix.AT_FDCWD, d.path, &unix.OpenHow{Flags: unix.O_PATH | unix.O_CLOEXEC, Resolve: unix.RESOLVE_NO_SYMLINKS})
 	if err != nil {
 		return fmt.Errorf("map %s: %w", d.path, err)
@@ -131,37 +119,23 @@ func (d characterDevice) allow(fd int) error {
 	if err := unix.Faccessat(dev, "", unix.R_OK|unix.W_OK, unix.AT_EMPTY_PATH|unix.AT_EACCESS); err != nil {
 		return fmt.Errorf("Job identity cannot access %s: %w", d.path, err)
 	}
-	return allowFD(fd, dev, llRead|llWrite|unix.LANDLOCK_ACCESS_FS_IOCTL_DEV, d.path)
-}
-
-func allowNVIDIA(fd int, uuid string) error {
-	devices, err := nvidiaMapping(os.DirFS("/"), uuid)
-	if err != nil {
-		return err
-	}
-	for _, d := range devices {
-		if err := d.allow(fd); err != nil {
-			return err
-		}
-	}
-	for _, path := range []string{"/usr/local/nvidia/lib64", "/usr/local/nvidia/lib"} {
-		if err := allowPath(fd, path, llRO, false); err != nil && !errors.Is(err, os.ErrNotExist) {
-			return err
-		}
-	}
-	// Attach only this command's maps inode. Never allow /proc, a PID
-	// directory, or another task's mappings. exec keeps this PID.
-	if err := allowCommandMaps(fd); err != nil {
-		return err
-	}
-	for _, path := range []string{"/proc/driver/nvidia/params", "/proc/driver/nvidia/version", "/proc/cpuinfo", "/proc/meminfo"} {
-		if err := allowPath(fd, path, llRead, false); err != nil && !errors.Is(err, os.ErrNotExist) {
-			return err
-		}
-	}
 	return nil
 }
 
-func allowCommandMaps(fd int) error {
-	return allowPath(fd, fmt.Sprintf("/proc/%d/maps", os.Getpid()), llRead, false)
+func checkNVIDIA(ids []string) error {
+	for _, id := range ids {
+		if !strings.HasPrefix(id, "GPU-") {
+			continue // virtual devices
+		}
+		devices, err := nvidiaMapping(os.DirFS("/"), id)
+		if err != nil {
+			return err
+		}
+		for _, d := range devices {
+			if err := d.check(); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }

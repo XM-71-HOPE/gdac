@@ -68,7 +68,7 @@ func baseKey(i Instance) (string, error) {
 	// Only reuse builds on this host with the same installed tools.
 	key := []any{"gdac-uv-v1", i.Env, i.Digests}
 	if i.Unix != nil {
-		key = append(key, "unix-group-v1", i.Unix.Read)
+		key = append(key, "unsandboxed-unix-v1", i.Unix.Read)
 	}
 	for _, bin := range []string{python, uv} {
 		path, err := filepath.EvalSymlinks(bin)

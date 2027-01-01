@@ -195,6 +195,13 @@ func definition(path string, input control.Input) (domain.Environment, string, e
 	return env, host.Vendor, nil
 }
 
+func runtimeName(env domain.Environment) string {
+	if env.Runtime == "" {
+		return "native"
+	}
+	return env.Runtime
+}
+
 func (s *server) updateFacts(ctx context.Context, st *control.State, fleet control.Fleet, order []string, workerSets map[string]*scheduler.GPUSet) {
 	s.catalog = st.Catalog
 	for len(s.completed) > 0 {
@@ -304,7 +311,9 @@ func (s *server) updateFacts(ctx context.Context, st *control.State, fleet contr
 		}
 		if j.Started {
 			p := control.Preparation{Instance: j.Instance, Inputs: j.Inputs}
-			if _, err := s.executor.Backend.CheckInstance(j.Instance, j.ID); err != nil && !errors.Is(err, os.ErrNotExist) {
+			if inst, err := s.executor.Backend.CheckInstance(j.Instance, j.ID); err == nil {
+				p.Runtime = runtimeName(inst.Env)
+			} else if !errors.Is(err, os.ErrNotExist) {
 				p.Problem = err.Error()
 			}
 			out[id] = p
@@ -319,7 +328,16 @@ func (s *server) updateFacts(ctx context.Context, st *control.State, fleet contr
 		sum := sha256.Sum256(data)
 		instance := fmt.Sprintf("%s-g%d-%x", id, j.Generation, sum[:12])
 		if p, ok := s.preparing[instance]; ok {
-			out[id] = p
+			// A package can reveal a missing runtime only after resolution. A new
+			// positive probe unblocks that preparation without a manual job retry.
+			if p.Instance == "" && p.Runtime != "" && !p.Failed && s.facts.RuntimeIssue(p.Runtime) == "" {
+				delete(s.preparing, instance)
+			} else {
+				out[id] = p
+				continue
+			}
+		}
+		if j.Spec.Environment.Package == "" && s.facts.RuntimeProblem(j) != "" {
 			continue
 		}
 		if rank[id] == 0 || remaining <= 0 {
@@ -329,7 +347,7 @@ func (s *server) updateFacts(ctx context.Context, st *control.State, fleet contr
 		verify := s.verifier(inputs, paths)
 		s.preparing[instance] = control.Preparation{Generation: j.Generation, Problem: control.Preparing}
 		out[id] = s.preparing[instance]
-		i := runtime.Instance{ID: instance, Job: id, Env: j.Spec.Environment, Inputs: paths, NeedsGPU: !j.Spec.Requires.GPU.IsZero() || set != nil, Dedicated: j.Spec.Requires.Scope() == domain.ExclusiveGPU || j.Spec.Requires.Scope() == domain.ExclusiveNode}
+		i := runtime.Instance{ID: instance, Job: id, Env: j.Spec.Environment, Inputs: paths}
 		// Supply only node-local storage facts. An external link (even one
 		// that names a similar path) never grants permission to modify a file.
 		for alias, input := range inputs {
@@ -341,6 +359,7 @@ func (s *server) updateFacts(ctx context.Context, st *control.State, fleet contr
 			}
 		}
 		generation := j.Generation
+		available := control.Facts{Runtimes: s.facts.Runtimes}
 		go func(spec domain.Spec) {
 			p := control.Preparation{Instance: instance, Inputs: inputs}
 			problem := verify()
@@ -366,6 +385,15 @@ func (s *server) updateFacts(ctx context.Context, st *control.State, fleet contr
 				}
 			}
 			if problem == nil {
+				p.Runtime = runtimeName(i.Env)
+				if reason := available.RuntimeIssue(p.Runtime); reason != "" {
+					p.Instance, p.Problem, p.Generation = "", reason, generation
+					select {
+					case s.completed <- prepared{instance, p}:
+					case <-ctx.Done():
+					}
+					return
+				}
 				if !domain.Enabled(i.Env.Writable) {
 					i.Digests = map[string]string{}
 					for alias, input := range inputs {

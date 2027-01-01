@@ -37,10 +37,16 @@ nvidia-smi --query-gpu=uuid,name,memory.used,mig.mode.current --format=csv
 nvidia-smi --query-compute-apps=gpu_uuid,pid --format=csv
 ```
 
-Replace `GPU-UUID` with the full UUID. The controller configures Unix
-identities, authorizes this card and rechecks both settings on the
-temporary Worker only. A CPU-only build or a different backend fails
+Replace `GPU-UUID` with the full UUID. The controller enables
+`allow_unsandboxed` on its temporary Worker and checks Native before
+and after startup. This fixture checks the idle GPU and the assigned
+UUID independently. A different backend or an unexpected GPU stops
 the test.
+
+The Unix backend uses host permissions. The job can access other readable
+files, writable directories and devices. Keep credentials private and
+give the job group read-only access to linked inputs. Only use trusted code
+on a dedicated test host.
 
 ```sh
 python3 -IB integration/testdata/torch_gpu/run.py --bin ./bin --unix-gpu GPU-UUID

@@ -9,11 +9,130 @@ the release criteria. This page records what has actually been tested.
 | Scheduling and resource graph | Weighted peak tested against all legal return orders on 254,253 small cases. Release preserves waits in T34 and T36. Offline planner and CLI tested on recovery, multidimensional commitments, priority and GPU matching (T18, T24, T29, T31–36, T38–49, T55–56, T63 scheduling cases). No runtime or cluster in these tests. |
 | Job lifecycle, dependencies and command grants | TOML spec validation, request deduplication, deterministic transitions and leader reconciliation tested with synthetic executor evidence. Includes T01, T03, T04, T15, T20–21, T50–54, T58, T60, T64, T66–67 paths. CLI integration covers check, deduplicated submit, pause, resume, finalize, logs and node recovery. |
 | Replicated state, authenticated node communication and failover | A three-member embedded etcd test with TLS rejects non-voter connections and checks election, stale term and stale snapshot rejection, persistence of a simulated grant and minority loss of quorum. Separate three-daemon integration test T65 kills the leader, waits for takeover, lets a real shell exit and restarts the original daemon. One launch and authorized finalize verified on loopback with virtual GPU budgets. |
-| Execution and supervision | Real Bubblewrap commands, duplicate delivery, explicit termination, adopted descendants, read-only inputs and uv instance reuse across attempts passed on Linux. Docker adapter unverified against a live engine. |
+| Execution and supervision | Real Bubblewrap commands, duplicate delivery, explicit termination, adopted descendants, read-only inputs and uv instance reuse across attempts passed on Linux. See [Beta 1 runtime checks](#beta-1-runtime-checks-and-opt-in-unix-execution-t91t92) for Unix execution. Docker adapter unverified against a live engine. |
 | Package transfer, cleanup and isolated environments | T07 staging, T22 and T30 automatic transfers, T61 repair and T68 retention checks tested. Two-daemon TLS transfer, job input read, deduplication and protected cleanup exercised with a small local package. |
 | Terminal client and operations guide | English CLI and TUI, interactive selection, submission and controls. A separate pseudo-terminal smoke test reached a live daemon, switched views and verified terminal restoration on exit. |
 
+## Beta 1 runtime checks and opt-in Unix execution (T91–T92)
+
+January 1, 2027. The [runtime contract](docs/design/RUNTIME.md#受限-linux-节点的目标行为)
+and [operator guide](website/src/content/docs/guides/runtime-setup.md)
+describe the current development build. Native and venv prefer Bubblewrap.
+On a trusted node, the local administrator can permit low-privilege Unix
+execution. Landlock, a dedicated GPU grant and an initial setup command
+are no longer required. The experimental settings below do not opt a
+node in.
+
+**Runtime reports.** Compute and Worker daemons check all three built-ins
+at startup. A local check can refresh one or all while the daemon runs.
+[Loopback tests](integration/runtime_refresh_test.go) changed the result of
+a simulated Docker version query and checked that the daemon's environment
+determined the result. In a second test Native was unavailable at submission.
+Repairing the executable left the job queued. A manual refresh allowed one
+successful attempt under real Bubblewrap. Both passed with race-enabled
+daemon binaries. [Control tests](internal/control/runtime_test.go) cover
+preparation, automatic transfer, handoff, recovery, resolved environment
+packages and the boundary between a planned start and an existing grant.
+
+**Unix execution in QEMU.** The following profiles passed twice during
+development and once more using the binaries from `make build` on Linux
+x86-64. The guest had no external network, no Bubblewrap, no usable Landlock
+and no `CAP_SYS_ADMIN` for the test processes.
+
+```sh
+GDAC_REPLAY_BIN="$PWD/bin" bash integration/testdata/unix_lab/replay.sh lifecycle gpu limited
+```
+
+- The Worker refused the old grant and permission changes while running.
+  A local recheck detected missing search permission. Restoring it and
+  rechecking updated the voter without a restart. Native and venv ran
+  under distinct job identities. Tests covered managed input protection,
+  restart, pause, resume, failure hooks and forced termination of a
+  detached descendant. After watcher loss, the job stayed in Unknown and kept its allocation.
+- With a **simulated** two-card inventory, the jobs received the assigned
+  UUIDs in order. Exclusive handoff, preemption and recovery passed.
+- Private test keys, node configuration, another job's output and private
+  socket were inaccessible. Group-readable neighboring files were
+  accessible. Python 3.15.3 ran queues and pools under Native and venv,
+  including forkserver and spawn. This setup uses host IPC permissions.
+
+**Regression checks.** `go test ./...`, `go test -race ./...` and
+`go vet ./...` passed. The loopback integration suite also passed in
+a repeat of `go test -timeout=15m ./...` after the Docker probe was
+updated to use the daemon's Docker context. The [two T92 tests](integration/runtime_refresh_test.go) also
+passed with `GDAC_RACE_DAEMONS=1`. The optional physical NVIDIA test
+remained off. Both executables cross-compiled for Linux ARM64. We ran
+the x86-64 builds only.
+
+In `website/`, `npm run check` built the site and passed 32 offline checks.
+`npm run test:loopback` passed all nine exercises. Using a separate local
+clone, we built each of the four Alpha tags and ran the offline examples
+against each CLI. Alpha 1 and 2 passed 29 each, Alpha 3 passed 30 and
+Alpha 4 passed 32. The other checks skipped by version. The Alpha 4
+loopback run passed eight exercises and skipped the Beta 1 placement
+exercise.
+
+### AutoDL acceptance on the Unix backend (T91h)
+
+On January 1, 2027 we ran nine GDAC jobs on one rented RTX 4080 SUPER.
+The container ran Ubuntu 22.04 on Linux 7.0.0-48 with NVIDIA driver
+620.85.02. Each test created its own voter and Worker on loopback.
+Bubblewrap was absent. The Native checks selected `unix` after local
+opt-in. We used ordinary Linux x86-64 binaries built from the working
+tree based on `cbf9f00`. The lab build tag applied only to the test
+controller. We checked the executable digests again on the rental.
+
+| Executable | SHA-256 |
+| --- | --- |
+| `gdac` | `292b9f7ce4b8333858d3fe049abf070bd10d8c8eb216aa6a2c9dee2d180b0050` |
+| `gdacd` | `b4744fff0f465fb6b95feb47c815487d833338af7e5fe9e6f864b3f8257c5956` |
+
+- [CUDA probe](integration/unix_gpu_lab_test.go). A low-privilege
+  command ran a kernel, returned 42 and finalized once. Its device
+  UUID matched the allocation and the driver mapping to `/dev/nvidia6`.
+  We exported the result, checked the linked input digest and verified
+  that the allocation was released.
+- [Training fixture](integration/testdata/torch_gpu/README.md). The
+  provider installed Python under a private home directory. We staged
+  a temporary group-readable Python 3.12.3 environment with PyTorch
+  2.12.1+cu130 and used `--python`. We kept the home directory at 0700
+  and linked the synthetic trainer. The six jobs covered continuous
+  training, manual pause and resume, preemption by an urgent job,
+  automatic recovery, cooperative cancellation and forced termination.
+  Both resumed runs and the urgent run matched the reference exactly
+  on sample order, model parameters and SGD momentum.
+- Additional two-job check. In a disposable copy of the fixture we set
+  `num_workers=2, multiprocessing_context="spawn"` on the DataLoader
+  and ran only the reference and pause cases. After recovery the
+  sample IDs ran from 0 through 31 exactly once. Parameters and
+  momentum matched that run's uninterrupted reference.
+
+After the tests there were no remaining test processes or GPU compute
+clients. The driver reported 1 MiB used, the original idle reading.
+We removed the test deployments, executables and private Python copy.
+No production network participated. This verifies one physical GPU
+and a single CUDA process per job. Cross-host networking, multiple
+physical GPUs and a live Docker engine remain unverified by this run.
+The rental observations below describe earlier builds.
+
 ## Single-GPU training rehearsal (T91h)
+
+**Rental preflight, January 1, 2027.** A new Ubuntu 22.04 container
+reported one idle RTX 4080 SUPER on Linux `5.15.0-208-generic`.
+The full UUID matched the driver entry for device minor 1. The driver
+reported 1 MiB used and no compute processes. Two direct Landlock ABI
+queries returned `ENOSYS`. Separate user and mount namespace probes
+with `unshare` both returned `EPERM`. Bubblewrap was absent. This
+instance could use neither Native isolation path. We stopped before
+uploading the kit, changing permissions or starting a daemon. No CUDA
+or training result came from this instance. The [earlier rental](#autodl-retest-with-local-setup-and-one-gpu)
+reported ABI 8 with the same GPU model.
+
+A second new instance with a different GPU UUID and device minor 3
+reported the same kernel and NVIDIA driver `620.85.02`. Its card was
+also idle. The ABI query returned `ENOSYS` and both namespace probes
+returned `EPERM` again. We stopped at preflight on both machines.
+Neither probe exercised CUDA or established a driver version requirement.
 
 The [local GPU grant](#native-unix-worker-with-an-explicitly-approved-nvidia-gpu)
 in `22f0130` supersedes the CPU-only Unix limit in the `4df2ebe`
@@ -183,7 +302,7 @@ We compiled the [CUDA fixture](integration/testdata/unix_cuda.c) against
 the guest's glibc 2.35 before submission. The physical lab uses its own
 test policy. The regular build's `--allow-unix` cannot enable this path.
 
-[TestUnixPhysicalWorkerLab](integration/unix_gpu_legacy_lab_test.go) passed in
+`TestUnixPhysicalWorkerLab` in `cbf9f00:integration/unix_gpu_legacy_lab_test.go` passed in
 5.83 s. Job `f1361448a1df6402f996381c82c837fe` ran once as UID 45101.
 The assigned UUID, CUDA UUID and kernel mapping agreed on `/dev/nvidia1`.
 The export contained 42 and the finalization marker. The input digest

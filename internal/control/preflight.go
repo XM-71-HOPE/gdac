@@ -100,6 +100,9 @@ func (s *State) PreflightNode(j *Job, id string, online Fleet) NodeCheck {
 		}
 		return check
 	}
+	if why := s.runtimeProblem(j, id, online[id]); why != "" {
+		return NodeCheck{Result: "blocked", Code: "runtime_unavailable", Reason: why}
+	}
 	req := j.Requirements()
 	check := NodeCheck{Result: "ready", Code: "local", Inputs: make(map[string]InputCheck, len(req))}
 	var candidates, missing []string

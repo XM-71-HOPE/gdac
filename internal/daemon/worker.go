@@ -6,6 +6,7 @@ import (
 	"errors"
 	"maps"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -14,6 +15,7 @@ import (
 	"gdac/internal/domain"
 	"gdac/internal/identity"
 	"gdac/internal/packages"
+	"gdac/internal/runcheck"
 	"gdac/internal/runtime"
 	"gdac/internal/scheduler"
 )
@@ -370,6 +372,17 @@ func authorizedScripts(c domain.Commands, a *control.Attempt) domain.Commands {
 
 func applyPoll(st *control.State, id string, f control.Fleet, p workerPoll) error {
 	n := p.Facts
+	if n.Runtimes != nil && len(n.Runtimes) == 0 {
+		return errors.New("empty runtime inventory")
+	}
+	for kind, r := range n.Runtimes {
+		if !slices.Contains(runcheck.Names(), kind) ||
+			r.Status != control.RuntimeAvailable && r.Status != control.RuntimeUnavailable && r.Status != control.RuntimeUnconfigured ||
+			r.Backend != "" && !identity.ValidName(r.Backend) ||
+			len(r.Reason) > 512 || safeStorageText(r.Reason) != r.Reason {
+			return errors.New("invalid worker runtime status")
+		}
+	}
 	n.Ephemeral = true
 	if n.Hardware.ID != id || !identity.ValidName(n.Session) || n.Hardware.Allocations != nil {
 		return errors.New("invalid worker identity or resource sample")
@@ -390,6 +403,9 @@ func applyPoll(st *control.State, id string, f control.Fleet, p workerPoll) erro
 		if !candidate(st, j, id, f) {
 			delete(n.Prepared, key)
 			continue
+		}
+		if ready.Runtime != "" && !slices.Contains(runcheck.Names(), ready.Runtime) {
+			return errors.New("invalid environment runtime")
 		}
 		if ready.Instance != "" && !identity.ValidName(ready.Instance) {
 			return errors.New("invalid environment instance")

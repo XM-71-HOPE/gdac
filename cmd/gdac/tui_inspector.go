@@ -10,6 +10,7 @@ import (
 
 	"gdac/internal/control"
 	"gdac/internal/domain"
+	"gdac/internal/runcheck"
 	"github.com/rivo/uniseg"
 )
 
@@ -287,6 +288,14 @@ func (s *detailSheet) node(id string) {
 		s.field("Vendor", g.Vendor)
 		s.field("Labels", strings.Join(g.Labels, ", "))
 		s.field("UUID", g.UUID)
+	}
+	if len(facts.Runtimes) > 0 {
+		s.section("Runtimes")
+		for _, kind := range runcheck.Names() {
+			if v, ok := facts.Runtimes[kind]; ok {
+				s.field(kind, runtimeLabel(v))
+			}
+		}
 	}
 	s.section("Node settings")
 	s.field("Sharing", yes(n.Concurrent))

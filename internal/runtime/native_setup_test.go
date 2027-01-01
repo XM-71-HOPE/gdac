@@ -1,61 +1,68 @@
 package runtime
 
 import (
-	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
 func TestNativePolicyRequiresExplicitOptIn(t *testing.T) {
 	node := t.TempDir()
 	b := Backend{Node: "w", Root: filepath.Join(node, "work")}
-	if err := os.WriteFile(filepath.Join(node, "runtime-unix.json"), []byte("{}"), 0600); err != nil {
-		t.Fatal(err)
-	}
-	b.ConfigureNative(false)
-	if b.native {
-		t.Fatal("lab policy enabled dispatch")
-	}
-	for _, o := range []NativeOptions{
-		{UIDRange: "45101-45102"}, {ReadGID: "45120"}, {AllowUnix: true}, {AllowUnix: true, UIDRange: "1-65533", ReadGID: "12220"}, {AllowUnix: true, UIDRange: "45101-45102", ReadGID: "45102"}, {AllowUnix: true, UIDRange: "45101", ReadGID: "45120"}, {AllowUnix: true, UIDRange: "45102-45101", ReadGID: "45120"}, {AllowUnix: true, UIDRange: "45101-45102", ReadGID: "0"},
-	} {
-		if _, err := o.requestedPool(); err == nil {
-			t.Errorf("accepted %+v", o)
+	t.Setenv("PATH", node)
+	t.Setenv("GDAC_UNIX_GPU_LAB", "1")
+	for _, name := range []string{"runtime-unix.json", "runtime-native.json", "runtime-native-gpu.json"} {
+		if err := os.WriteFile(filepath.Join(node, name), []byte(`{"allow_unix":true}`), 0600); err != nil {
+			t.Fatal(err)
 		}
 	}
-	pool, err := (NativeOptions{AllowUnix: true, UIDRange: "45101-45102", ReadGID: "45120"}).requestedPool()
-	if err != nil || pool != (uidPool{First: 45101, Last: 45102, Read: 45120}) {
-		t.Fatal(pool, err)
+	if backend, err := b.Probe(t.Context(), "native"); backend != "" || err == nil || !strings.Contains(err.Error(), "disabled") {
+		t.Fatal(backend, err)
 	}
-	policy := nativePolicy{Version: 1, AllowUnix: true, Node: "w", Pool: pool, IPC: ipcSockets}
-	if err := saveNativePolicy(b.policyPath(), policy); err != nil {
-		t.Fatal(err)
+	if err := b.PrepareInstance(t.Context(), Instance{Job: "j", ID: "i"}); err == nil {
+		t.Fatal("implicit host command")
 	}
-	before, err := os.ReadFile(b.policyPath())
-	if err != nil {
-		t.Fatal(err)
-	}
-	policy.IPC = ipcShm
-	if err := saveNativePolicy(b.policyPath(), policy); !errors.Is(err, os.ErrExist) {
-		t.Fatal("policy replaced", err)
-	}
-	after, err := os.ReadFile(b.policyPath())
-	if err != nil || string(before) != string(after) {
-		t.Fatal(err)
-	}
-	if err := os.Chmod(b.policyPath(), 0644); err != nil {
-		t.Fatal(err)
-	}
-	b.localGPU = true
-	b.ConfigureNative(false)
-	if b.localGPU || !b.native {
-		t.Fatal("unexpected laboratory selection")
-	}
-	if _, err := b.pool(); err == nil {
-		t.Fatal("accepted unsafe policy")
+	if _, err := os.Stat(b.Root); !os.IsNotExist(err) {
+		t.Fatal("changed disk on rejection", err)
 	}
 }
+
+func TestBuiltinProbes(t *testing.T) {
+	node := t.TempDir()
+	t.Setenv("PATH", node)
+	t.Setenv("DOCKER_HOST", "unix:///test-only/daemon.sock")
+	b := Backend{Node: "w", Root: filepath.Join(node, "work"), AllowUnsandboxed: true}
+	for _, kind := range []string{"docker", "venv", "other"} {
+		if backend, err := b.Probe(t.Context(), kind); err == nil || backend != "" {
+			t.Fatalf("%s: %q %v", kind, backend, err)
+		}
+	}
+	for _, name := range []string{"bwrap", "uv", "docker"} {
+		script := "#!/bin/sh\nexit 0"
+		if name == "docker" {
+			script = "#!/bin/sh\ntest \"$1\" = version && test \"$DOCKER_HOST\" = unix:///test-only/daemon.sock"
+		}
+		if err := os.WriteFile(filepath.Join(node, name), []byte(script), 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for kind, want := range map[string]string{"native": "bubblewrap", "venv": "bubblewrap", "docker": "docker"} {
+		if backend, err := b.Probe(t.Context(), kind); err != nil || backend != want {
+			t.Fatalf("%s: %q %v", kind, backend, err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(node, "bwrap"), []byte("#!/bin/sh\necho sensitive >&2\nexit 1"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if backend, err := b.Probe(t.Context(), "native"); backend != "" || err == nil || err.Error() != "Bubblewrap check failed" {
+		t.Fatal("unexpected diagnostic", backend, err)
+	}
+	if _, err := os.Stat(b.Root); !os.IsNotExist(err) {
+		t.Fatal("probe modified disk", err)
+	}
+}
+
 func TestReservedUnixIdentities(t *testing.T) {
 	p := uidPool{First: 45101, Last: 45102, Read: 45120}
 	for _, c := range []struct {
@@ -108,9 +115,9 @@ func TestUnixPrivateTemporaryAlias(t *testing.T) {
 	if err := a.startIPC(); err != nil {
 		t.Fatal("non-Unix session touched", err)
 	}
-	a.IPC = ipcShm
+	a.Unix = &jobIdentity{45101, 45120}
 	if err := a.startIPC(); err == nil {
-		t.Fatal("missing identity should fail before mount")
+		t.Fatal("invalid scratch path accepted")
 	}
 }
 

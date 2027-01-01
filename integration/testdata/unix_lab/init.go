@@ -41,40 +41,42 @@ func main() {
 	must(os.MkdirAll("/dev/shm", 0755))
 	must(unix.Mount("tmpfs", "/dev/shm", "tmpfs", 0, "mode=1777,size=16m"))
 	must(os.WriteFile("/dev/shm/canary", []byte("synthetic"), 0644))
+	// Verify the guest's actual capabilities, independently of its kernel command line.
+	_, _, errno := unix.Syscall(unix.SYS_LANDLOCK_CREATE_RULESET, 0, 0, unix.LANDLOCK_CREATE_RULESET_VERSION)
+	if errno != unix.EOPNOTSUPP && errno != unix.ENOSYS {
+		panic("expected no Landlock support")
+	}
+	fmt.Println("Landlock unavailable", errno)
 	pattern := "^TestUnix(PythonWorker|IPC)Lab$"
-	expected := "private-shm"
 	switch profile {
 	case "gpu":
 		mockDriver()
-		expected = "private-sockets"
 		pattern = "^TestUnixSyntheticGPUWorkerLab$"
 	case "limited":
-		expected = "private-sockets"
-	case "private":
 	case "lifecycle":
 		pattern = "^TestUnixWorkerLab$"
 	default:
 		panic("missing lab profile")
 	}
-	c := exec.Command("/bin/lltest", "-test.v", "-test.run", pattern, "-test.timeout", "220s")
+	c := exec.Command("/bin/unixlab", "-test.v", "-test.run", pattern, "-test.timeout", "220s")
 	c.Stdout, c.Stderr, c.Dir = f, f, "/tmp"
-	c.Env = []string{"PATH=/usr/bin:/bin", "GDAC_UNIX_LAB=1", "GDAC_UNIX_PYTHON_LAB=1", "GDAC_UNIX_EXTENDED=1", "TMPDIR=/tmp", "HOME=/tmp", "GOMAXPROCS=2", "GDAC_UNIX_LAB_IPC=" + expected}
+	c.Env = []string{"PATH=/usr/bin:/bin", "GDAC_UNIX_LAB=1", "GDAC_UNIX_PYTHON_LAB=1", "GDAC_UNIX_EXTENDED=1", "TMPDIR=/tmp", "HOME=/tmp", "GOMAXPROCS=2", "GDAC_UNIX_QEMU=1"}
 	fmt.Println("Offline guest profile", profile)
-	if profile == "limited" || profile == "gpu" {
-		// The bounding set is per thread. Fork on this same thread. The
-		// test child independently checks both CapBnd and CapEff after exec.
-		runtime.LockOSThread()
-		must(unix.Prctl(unix.PR_CAPBSET_DROP, unix.CAP_SYS_ADMIN, 0, 0, 0))
-	}
+	// The bounding set is per thread. Fork on this same thread. The
+	// test child independently checks both CapBnd and CapEff after exec.
+	runtime.LockOSThread()
+	must(unix.Prctl(unix.PR_CAPBSET_DROP, unix.CAP_SYS_ADMIN, 0, 0, 0))
 	fmt.Println("VM result:", c.Run())
 }
 
 // Synthetic metadata in the disposable guest only. No driver or physical
-// device is present. Exercise the real binaries, O_PATH checks, Landlock and
+// device is present. Exercise the real binaries, O_PATH checks and
 // lifecycle independently of the separate CUDA test. No device is opened.
 func mockDriver() {
 	const uuid = "GPU-01234567-0000-0000-0000-000000000042"
+	const second = "GPU-01234567-0000-0000-0000-000000000043"
 	for path, dev := range map[string]uint64{
+		"/dev/nvidia5":    unix.Mkdev(195, 5),
 		"/dev/nvidia2":    unix.Mkdev(195, 2),
 		"/dev/nvidiactl":  unix.Mkdev(195, 255),
 		"/dev/nvidia-uvm": unix.Mkdev(510, 0),
@@ -85,21 +87,16 @@ func mockDriver() {
 	must(os.MkdirAll("/mock/nvidia/gpus/0000:02:00.0", 0755))
 	must(os.WriteFile("/mock/gdac-test", []byte(uuid), 0444))
 	must(os.WriteFile("/mock/nvidia/gpus/0000:02:00.0/information", []byte("GPU UUID: "+uuid+"\nDevice Minor: 2\n"), 0444))
+	must(os.MkdirAll("/mock/nvidia/gpus/0000:05:00.0", 0755))
+	must(os.WriteFile("/mock/nvidia/gpus/0000:05:00.0/information", []byte("GPU UUID: "+second+"\nDevice Minor: 5\n"), 0444))
 	must(unix.Mount("/mock", "/proc/driver", "", unix.MS_BIND, ""))
 	must(os.WriteFile("/mock-devices", []byte("Character devices:\n195 nvidia\n510 nvidia-uvm\nBlock devices:\n"), 0444))
 	must(unix.Mount("/mock-devices", "/proc/devices", "", unix.MS_BIND, ""))
 	must(os.WriteFile("/usr/bin/nvidia-smi", []byte(`#!/bin/sh
-id=`+uuid+`
 case "$1" in
- --query-gpu=uuid,memory.used,mig.mode.current)
-  if test -e /mock/unknown; then exit 19; fi
-  used=1
-  if test -e /mock/busy; then used=120; fi
-  echo "$id, $used, [N/A]";;
- --query-compute-apps=gpu_uuid,pid)
-  if test -e /mock/active; then echo "$id, 555"; fi;;
  --query-gpu=uuid,name,memory.total,memory.free,utilization.gpu)
-  echo "$id, NVIDIA Test, 4096, 4012, 0";;
+  echo "`+uuid+`, NVIDIA Test, 4096, 4012, 0"
+  echo "`+second+`, NVIDIA Second, 8192, 8108, 0";;
  --query-compute-apps=gpu_uuid,pid,used_memory) ;;
  *) exit 17;;
 esac

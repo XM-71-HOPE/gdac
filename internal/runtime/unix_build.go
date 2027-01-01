@@ -18,12 +18,12 @@ import (
 
 type venvBuild struct {
 	UV, Python string
+	Offline    bool
 	Config     domain.EnvironmentConfig
 }
 
 // No dependency installation on the controller. The child has the same
-// credential and file boundary as execution, a separate signal scope,
-// private scratch and no access to a shared writable cache.
+// low-privilege identity as execution and a private scratch and cache.
 func (b Backend) preparePrivate(ctx context.Context, dir string, i Instance) error {
 	uv, err := exec.LookPath("uv")
 	if err != nil {
@@ -62,7 +62,7 @@ func (b Backend) preparePrivate(ctx context.Context, dir string, i Instance) err
 	req := struct {
 		Command
 		Build venvBuild
-	}{Command{Session: s}, venvBuild{uv, python, i.Env.Config}}
+	}{Command{Session: s}, venvBuild{UV: uv, Python: python, Offline: os.Getenv("UV_OFFLINE") == "1", Config: i.Env.Config}}
 	payload, err := json.Marshal(req)
 	if err != nil {
 		return err
@@ -83,7 +83,7 @@ func (b Backend) preparePrivate(ctx context.Context, dir string, i Instance) err
 	select {
 	case err := <-done:
 		if err != nil {
-			return fmt.Errorf("isolated uv setup: %w: %s", err, diag.String())
+			return fmt.Errorf("Unix uv setup: %w: %s", err, diag.String())
 		}
 	case <-ctx.Done():
 		return ctx.Err()
@@ -123,7 +123,10 @@ func (v venvBuild) run(s Session) error {
 	run := func(args ...string) error {
 		cmd := exec.Command(v.UV, args...)
 		cmd.Env = []string{"LANG=C.UTF-8", "PATH=/usr/bin:/bin", "HOME=" + s.Tmp, "TMPDIR=" + s.Tmp,
-			"UV_CACHE_DIR=" + s.Tmp + "/cache", "UV_LINK_MODE=copy", "UV_PYTHON_DOWNLOADS=never", "UV_OFFLINE=1", "UV_PROJECT_ENVIRONMENT=" + env}
+			"UV_CACHE_DIR=" + s.Tmp + "/cache", "UV_LINK_MODE=copy", "UV_PYTHON_DOWNLOADS=never", "UV_PROJECT_ENVIRONMENT=" + env}
+		if v.Offline {
+			cmd.Env = append(cmd.Env, "UV_OFFLINE=1")
+		}
 		cmd.Stdout, cmd.Stderr = os.Stderr, os.Stderr
 		e := cmd.Run()
 		for {

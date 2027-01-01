@@ -21,6 +21,9 @@ func (s *State) PreparationOrder(node string, f Fleet) []string {
 		if j.Started {
 			return false
 		}
+		if s.runtimeProblem(j, node, f[node]) != "" {
+			return true
+		}
 		if j.Rejected[node] != "" || f[node].Prepared[r.ID].Failed && f[node].Prepared[r.ID].Generation == j.Generation {
 			return true
 		}
@@ -50,7 +53,7 @@ func (s *State) PreparationOrder(node string, f Fleet) []string {
 		for _, d := range h.Plan {
 			j := s.Jobs[d.Job]
 			p := f[node].Prepared[d.Job]
-			if j.Started || j.Result != "" || j.Intent != Run || j.Rejected[node] != "" ||
+			if j.Started || j.Result != "" || j.Intent != Run || j.Rejected[node] != "" || s.runtimeProblem(j, node, f[node]) != "" ||
 				p.Failed && p.Generation == j.Generation || s.WaitingFor(j, f.Live) != "" {
 				continue
 			}

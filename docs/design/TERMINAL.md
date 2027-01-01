@@ -38,6 +38,11 @@ CLI 和 TUI 命令栏共用命令目录与解析规则。参见[使用说明](..
 | 经 desk 查询 rent 的副本和传输 | `gdac --node desk storage --node rent` | `gdac --via desk package list --node rent` |
 | 经 desk 查询全网目录 | `gdac --node desk storage` | `gdac --via desk package list` |
 
+### Runtime 的本机操作
+
+- `gdac runtime check NAME` 和 `gdac runtime check --all` 在执行节点本地调用。运行中由守护进程检查，停机时由调用进程预检。两者均支持把 `--dir NODE_DIR` 放在选择器之后。结果按 `runtimes.NAME.status` 判断，检查完成返回 0，报告中可以有不可用项。单个 Job 的 `gdac check --details` 只读上次报告，条件不满足时给出 `blocked` 和 `runtime_unavailable`。
+- 内置的 `gdac runtime setup NAME` 返回已配置。本地 root 在停机时可通过 `gdac node allow-unsandboxed on` 或 `off` 设置本机策略。上述本机操作均不支持 `--via` 和 TUI 命令栏。远端用户可用 `gdac node inspect NODE` 或 TUI 节点详情查看最近上报的检测结果。
+
 ### 自动化与迁移
 
 迁移脚本时按操作对象更新。下表省略 `gdac`，左列仅用于识别旧命令。

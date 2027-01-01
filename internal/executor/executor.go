@@ -15,7 +15,6 @@ import (
 	"time"
 
 	"gdac/internal/control"
-	"gdac/internal/domain"
 	"gdac/internal/local"
 	"gdac/internal/runtime"
 )
@@ -48,15 +47,10 @@ func script(j *control.Job, c *control.Command) string {
 	return ""
 }
 
-// The local grant is an additional restriction. It can never replace or
-// enlarge the allocation approved by the control plane.
+// Reopening a session must never change the ordered physical assignment.
 func validateAllocation(j *control.Job, s runtime.Session) error {
-	if s.UnixGPU == nil {
-		return nil
-	}
-	scope := j.Spec.Requires.Scope()
-	if s.Unix == nil || j.Latest() == nil || scope != domain.ExclusiveGPU && scope != domain.ExclusiveNode || len(s.GPUs) != 1 || !slices.Equal(s.GPUs, j.Latest().GPUs) {
-		return errors.New("dedicated GPU session does not match the exclusive allocation")
+	if j.Latest() == nil || !slices.Equal(s.GPUs, j.Latest().GPUs) {
+		return errors.New("session devices do not match the committed allocation")
 	}
 	return nil
 }
@@ -69,7 +63,10 @@ func (e *Executor) localSession(j *control.Job) (runtime.Session, error) {
 		if session.Job != j.ID || session.Attempt != a.ID || session.Node != e.Backend.Node {
 			return session, errors.New("wrong session record")
 		}
-		return session, validateAllocation(j, session)
+		if err := validateAllocation(j, session); err != nil {
+			return session, err
+		}
+		return session, e.Backend.CanExecute(session)
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return session, err
 	}
@@ -228,11 +225,6 @@ func (e *Executor) stepCommand(j *control.Job, a *control.Attempt, c *control.Co
 		session, err := e.localSession(j)
 		if err != nil {
 			return seal(err.Error())
-		}
-		if c == &a.Main {
-			if err := e.Backend.CheckDedicatedGPU(session); err != nil {
-				return seal("dedicated GPU preflight: " + err.Error())
-			}
 		}
 		return e.Backend.ExecCommand(runtime.Command{ID: c.ID, Session: session, Script: script(j, c), Reason: c.Reason})
 	}

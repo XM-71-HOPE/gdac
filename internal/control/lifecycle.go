@@ -209,7 +209,7 @@ func (j *Job) advance() {
 		switch {
 		case !j.Started && j.Intent == Cancel:
 			j.close(Cancelled)
-		case m.Detail == InputUnavailable:
+		case m.Detail == InputUnavailable || m.Detail == runtimeWithdrawn:
 			j.Problem = m.Detail
 			if j.Started {
 				a.Interrupted = "pause"

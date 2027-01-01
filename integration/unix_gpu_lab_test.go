@@ -1,12 +1,14 @@
-//go:build gdac_landlock_lab
+//go:build gdac_unix_lab
 
 package integration
 
 import (
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -24,8 +26,8 @@ func TestUnixApprovedGPUWorkerLab(t *testing.T) {
 	if os.Getenv("GDAC_UNIX_LAB") != "1" || approved == "" {
 		t.Skip("requires an explicit disposable physical GPU and full UUID")
 	}
-	if os.Getenv("GDAC_UNIX_GPU_LAB") != "" || !regexp.MustCompile(`^GPU-[a-fA-F0-9]{8}(-[a-fA-F0-9]{4}){3}-[a-fA-F0-9]{12}$`).MatchString(approved) {
-		t.Fatal("expected ordinary binaries, no legacy opt-in and a full NVIDIA UUID")
+	if !regexp.MustCompile(`^GPU-[a-fA-F0-9]{8}(-[a-fA-F0-9]{4}){3}-[a-fA-F0-9]{12}$`).MatchString(approved) {
+		t.Fatal("expected a full NVIDIA UUID")
 	}
 	testPhysicalWorker(t, approved)
 }
@@ -56,10 +58,28 @@ func testPhysicalWorker(t *testing.T, approved string) {
 		}
 		cards = append(cards, path)
 	}
-	if len(cards) == 0 {
-		t.Fatal("no physical device nodes")
+	if len(cards) != 1 {
+		t.Fatal("this physical fixture requires exactly one GPU")
 	}
-	r, node := provisionUnixRig(t, true, approved)
+	// The test harness still requires a disposable, idle GPU. Never authorize
+	// a different device based on the Worker inventory or an environment index.
+	out, err := exec.Command("nvidia-smi", "--query-gpu=uuid,memory.used,mig.mode.current", "--format=csv,noheader,nounits").Output()
+	must(err)
+	fields := strings.Split(strings.TrimSpace(string(out)), ",")
+	if len(fields) != 3 || strings.TrimSpace(fields[0]) != approved {
+		t.Fatalf("expected just the approved GPU, got %q", out)
+	}
+	used, err := strconv.ParseUint(strings.TrimSpace(fields[1]), 10, 64)
+	must(err)
+	if mode := strings.TrimSpace(fields[2]); used > 64 || mode != "Disabled" && mode != "[N/A]" && mode != "N/A" {
+		t.Fatalf("expected a dedicated GPU with at most 64 MiB in use and MIG off, got %q", out)
+	}
+	out, err = exec.Command("nvidia-smi", "--query-compute-apps=gpu_uuid,pid", "--format=csv,noheader").Output()
+	must(err)
+	if strings.TrimSpace(string(out)) != "" {
+		t.Fatal("GPU has active processes or an unrecognized process list")
+	}
+	r, node := unixRig(t, true)
 	src := node + "/inbox/sample"
 	file := src + "/cuda-check"
 	must(os.WriteFile(file, data, 0700))
@@ -80,7 +100,6 @@ id="w"
 vendor="nvidia"
 count=1
 vram="512 MiB"
-exclusive="gpu"
 [requires.package]
 probe={name="cuda-fixture",version="1.0.0"}
 [commands]
@@ -89,7 +108,7 @@ set -eu
 test "$(id -u)" = 45101
 test -z "${GDAC_CONTROLLER_SENTINEL:-}"
 test "$(cat inputs/probe/value)" = linked
-if cat inputs/probe/../other 2>/dev/null; then exit 21; fi
+test "$(cat inputs/probe/../other)" = undeclared
 if (echo bad >> inputs/probe/value) 2>/dev/null; then exit 22; fi
 cd "$GDAC_TMP"
 exec "$GDAC_INPUTS/probe/cuda-check" %s >"$GDAC_OUTPUTS/result"
@@ -98,6 +117,9 @@ finalize="test -s outputs/result && echo finalized >> outputs/result"
 `, strings.Join(cards, " ")))
 	t.Log(r.cli("check", spec))
 	before := r.wait("v", func(s api.Status) bool { return len(s.Fleet["w"].Hardware.GPUs) > 0 })
+	if gpus := before.Fleet["w"].Hardware.GPUs; len(gpus) != 1 || gpus[0].UUID != approved {
+		t.Fatal("expected only the approved GPU")
+	}
 	if len(before.Jobs) != 0 {
 		t.Fatal("check enqueued a job")
 	}
@@ -120,7 +142,7 @@ finalize="test -s outputs/result && echo finalized >> outputs/result"
 		t.Fatal("expected exactly one successful physical GPU attempt")
 	}
 	uuid := job.Latest().GPUs[0]
-	if approved != "" && uuid != approved {
+	if uuid != approved {
 		t.Fatal("unexpected GPU allocation", uuid)
 	}
 	// Cross-check the device reported by the child against the kernel
@@ -151,7 +173,7 @@ finalize="test -s outputs/result && echo finalized >> outputs/result"
 	r.cli("job", "export", id, r.dir+"/export")
 	actual, err := os.ReadFile(r.dir + "/export/result")
 	must(err)
-	expected := fmt.Sprintf("%s 42 uid=45101 allowed=%s denied=%d\nfinalized\n", uuid, path, len(cards)-1)
+	expected := fmt.Sprintf("%s 42 uid=45101 device=%s\nfinalized\n", uuid, path)
 	if string(actual) != expected {
 		t.Fatalf("unexpected GPU result %q, expected %q", actual, expected)
 	}
@@ -167,7 +189,4 @@ finalize="test -s outputs/result && echo finalized >> outputs/result"
 		return ok && w.SampledAt > st.Fleet["w"].SampledAt && v <= initial+64*domain.MiB
 	})
 	t.Logf("one released GPU attempt, VRAM before/after %d/%d MiB, export %s", initial/domain.MiB, after.Fleet["w"].Hardware.External.VRAM[uuid]/domain.MiB, actual)
-	if len(cards) == 1 {
-		t.Log("single device only: multi-card denial untested")
-	}
 }

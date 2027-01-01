@@ -260,6 +260,9 @@ func (s *State) autoTransfers(f Fleet, p scheduler.Plan) {
 			if j.Allocation != nil && !j.Suspended() || j.Started && j.Latest().Node != n.ID {
 				continue
 			}
+			if s.runtimeProblem(j, n.ID, f[n.ID]) != "" {
+				continue
+			}
 			set, err := s.GPUSet(j)
 			if err != nil || set != nil && n.MatchesPlacement(j.placementRequirements(), set) != nil {
 				continue

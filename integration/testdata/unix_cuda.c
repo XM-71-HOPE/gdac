@@ -2,7 +2,6 @@
 // libc and libdl at build time. There is no fallback if the driver fails.
 #define _GNU_SOURCE
 #include <dlfcn.h>
-#include <errno.h>
 #include <fcntl.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -32,8 +31,7 @@ int main(int argc, char **argv) {
         fputs("missing test identity or no_new_privs\n", stderr);
         return 1;
     }
-    // Never print mappings. Check only that this PID can read its own
-    // maps after the two execs, while unrelated process metadata is denied.
+    // Never print mappings. Check only that this PID can read its own maps.
     int maps = open("/proc/self/maps", O_RDONLY | O_CLOEXEC);
     char first;
     if (maps < 0 || read(maps, &first, 1) != 1) { perror("self maps"); return 1; }
@@ -44,27 +42,15 @@ int main(int argc, char **argv) {
     if (!assigned || strlen(assigned) != 40 || strncmp(assigned, "GPU-", 4))
         return 1;
 
-    // Make direct open attempts independent of the CUDA visibility hint.
-    // Do not initialize a context on any other card.
-    char wanted[41];
-    memcpy(wanted, assigned, sizeof wanted);
-    if (unsetenv("CUDA_VISIBLE_DEVICES")) return 1;
-    int opened = 0;
-    const char *device = NULL;
-    for (int i = 1; i < argc; i++) {
-        if (strncmp(argv[i], "/dev/nvidia", 11) ||
-            !argv[i][11] || strspn(argv[i] + 11, "0123456789") != strlen(argv[i] + 11))
-            return 1;
-        int fd = open(argv[i], O_RDWR | O_CLOEXEC | O_NONBLOCK);
-        if (fd >= 0) { close(fd); device = argv[i]; ++opened; continue; }
-        if (errno != EACCES && errno != EPERM) {
-            fprintf(stderr, "inconclusive direct open %s: %s\n", argv[i], strerror(errno));
-            return 1;
-        }
-        fprintf(stderr, "denied direct open %s: %s\n", argv[i], strerror(errno));
-    }
-    if (opened != 1) { fprintf(stderr, "directly opened %d device nodes, expected one\n", opened); return 1; }
-    if (setenv("CUDA_VISIBLE_DEVICES", wanted, 1)) return 1;
+    // The disposable test host provides a single dedicated device.
+    // Leave the runtime's assigned CUDA visibility intact.
+    if (argc != 2 || strncmp(argv[1], "/dev/nvidia", 11) ||
+        !argv[1][11] || strspn(argv[1] + 11, "0123456789") != strlen(argv[1] + 11))
+        return 1;
+    const char *device = argv[1];
+    int fd = open(device, O_RDWR | O_CLOEXEC | O_NONBLOCK);
+    if (fd < 0) { perror("assigned GPU"); return 1; }
+    close(fd);
     void *lib = dlopen("libcuda.so.1", RTLD_NOW | RTLD_LOCAL);
     if (!lib) { fprintf(stderr, "CUDA driver: %s\n", dlerror()); return 2; }
     LOAD(cuInit, unsigned);
@@ -96,7 +82,7 @@ int main(int argc, char **argv) {
         if (i == 4 || i == 6 || i == 8 || i == 10) *s++ = '-';
         s += sprintf(s, "%02x", uuid[i]);
     }
-    if (strcmp(actual, wanted)) { fprintf(stderr, "CUDA UUID mismatch %s vs %s\n", actual, wanted); return 3; }
+    if (strcmp(actual, assigned)) { fprintf(stderr, "CUDA UUID mismatch %s vs %s\n", actual, assigned); return 3; }
     void *ctx = NULL, *mod = NULL, *fn = NULL;
     RUN(cuDevicePrimaryCtxRetain(&ctx, dev));
     RUN(cuCtxSetCurrent(ctx));
@@ -114,6 +100,6 @@ int main(int argc, char **argv) {
     RUN(cuCtxSetCurrent(NULL));
     RUN(cuDevicePrimaryCtxRelease_v2(dev));
     if (result != a + b) return 4;
-    printf("%s %u uid=%u allowed=%s denied=%d\n", actual, result, (unsigned)getuid(), device, argc - 2);
+    printf("%s %u uid=%u device=%s\n", actual, result, (unsigned)getuid(), device);
     return 0;
 }

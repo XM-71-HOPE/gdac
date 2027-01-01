@@ -50,10 +50,16 @@ type Machine struct {
 }
 
 type Node struct {
-	Version      int                            `json:"version"`
-	RecoveryHash string                         `json:"recovery_hash,omitempty"`
-	Directory    map[string]cluster.Participant `json:"directory,omitempty"`
-	Existing     bool                           `json:"existing,omitempty"`
+	// Local execution policy, intentionally excluded from Machine, enrollment
+	// tickets, and remotely editable scheduling policy. Zero IDs use defaults.
+	AllowUnsandboxed bool                           `json:"allow_unsandboxed,omitempty"`
+	UnixFirst        uint32                         `json:"unix_first,omitempty"`
+	UnixLast         uint32                         `json:"unix_last,omitempty"`
+	UnixReadGID      uint32                         `json:"unix_read_gid,omitempty"`
+	Version          int                            `json:"version"`
+	RecoveryHash     string                         `json:"recovery_hash,omitempty"`
+	Directory        map[string]cluster.Participant `json:"directory,omitempty"`
+	Existing         bool                           `json:"existing,omitempty"`
 	Machine
 	Token     string            `json:"token,omitempty"`
 	Members   []cluster.Member  `json:"voters,omitempty"`

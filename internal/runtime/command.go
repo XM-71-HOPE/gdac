@@ -16,20 +16,15 @@ import (
 	"golang.org/x/sys/unix"
 )
 
+// Unsandboxed execution is a host-local opt-in. No Job, environment
+// package, or older Runtime record can grant it.
 type Backend struct {
-	Root           string
-	native         bool
-	physicalWorker bool
-	authorized     *gpuPolicy
-	gpuProblem     error
-	localLab       bool
-	localGPU       bool
-	Node           string
+	Root, Node                       string
+	AllowUnsandboxed                 bool
+	UnixFirst, UnixLast, UnixReadGID uint32
 }
 
 type Session struct {
-	UnixGPU   *gpuPolicy   `json:",omitempty"`
-	IPC       string       `json:",omitempty"`
 	Unix      *jobIdentity `json:",omitempty"`
 	ReadOnly  bool         `json:",omitempty"`
 	Job       string
@@ -97,7 +92,7 @@ func (b Backend) ExecCommand(c Command) error {
 	if err != nil {
 		return err
 	}
-	if err := b.checkBinding(c.Session); err != nil {
+	if err := b.CanExecute(c.Session); err != nil {
 		return err
 	}
 	dir, err := b.reserve(c.ID)
@@ -119,9 +114,6 @@ func (b Backend) ExecCommand(c Command) error {
 		return err
 	}
 	defer log.Close()
-	if c.Session.Unix != nil {
-		return b.dispatchScoped(c, exe, log)
-	}
 	child := exec.Command(exe, "__watch", dir)
 	child.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	child.Stdout, child.Stderr = log, log
@@ -206,14 +198,8 @@ func HandleHelper() {
 	}
 	var err error
 	switch os.Args[1] {
-	case "__gdac-scope", "__gdac-isolate":
-		if os.Args[1] == "__gdac-scope" {
-			err = scopeBroker(os.Args[2])
-		} else if os.Args[2] == "probe-shm" {
-			err = mountPrivateShm(0)
-		} else {
-			err = isolatedHelper(os.Args[2])
-		}
+	case "__gdac-isolate":
+		err = isolatedHelper(os.Args[2])
 	case "__watch":
 		err = watch(os.Args[2])
 	case "__inner":

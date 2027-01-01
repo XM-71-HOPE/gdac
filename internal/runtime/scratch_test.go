@@ -54,6 +54,15 @@ func checkScratchValue(t *testing.T, dir string) {
 func nativeScratch(t *testing.T) (Backend, Session) {
 	t.Helper()
 	b := Backend{Root: t.TempDir(), Node: "n"}
+	i := Instance{ID: "i", Job: "job"}
+	i.Env.Runtime = "native"
+	dir := filepath.Join(b.Root, "instances", i.ID)
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := i.save(dir); err != nil {
+		t.Fatal(err)
+	}
 	s, err := b.OpenSession("job", "job-a1", "i", "native", nil, nil)
 	if err != nil {
 		t.Fatal(err)

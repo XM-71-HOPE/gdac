@@ -46,6 +46,10 @@ func startSession(t *testing.T) (Backend, Session) {
 	if err := os.WriteFile(filepath.Join(p, "asset"), []byte("hello"), 0600); err != nil {
 		t.Fatal(err)
 	}
+	i := Instance{ID: "i1", Job: "job", Env: domain.Environment{Runtime: "native"}, Inputs: map[string]string{"data": p}}
+	if err := b.PrepareInstance(t.Context(), i); err != nil {
+		t.Fatal(err)
+	}
 	s, err := b.OpenSession("job", "a1", "i1", "native", map[string]string{"data": p}, []string{"gpu1", "gpu2"})
 	if err != nil {
 		t.Fatal(err)
@@ -139,7 +143,7 @@ func TestPrivateVenvAcrossAttempts(t *testing.T) {
 	if _, err := exec.LookPath("uv"); err != nil {
 		t.Skip("uv unavailable")
 	}
-	i := Instance{ID: "i1", Job: s.Job, Env: domain.Environment{Runtime: "venv"}}
+	i := Instance{ID: "venv1", Job: s.Job, Env: domain.Environment{Runtime: "venv"}}
 	if err := b.PrepareInstance(t.Context(), i); err != nil {
 		t.Fatal(err)
 	}

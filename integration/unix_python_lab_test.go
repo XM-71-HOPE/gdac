@@ -1,10 +1,9 @@
-//go:build gdac_landlock_lab
+//go:build gdac_unix_lab
 
 package integration
 
 import (
 	_ "embed"
-	"encoding/json"
 	"fmt"
 	"os"
 	"strings"
@@ -12,7 +11,6 @@ import (
 
 	"gdac/internal/api"
 	"gdac/internal/control"
-	"gdac/internal/runtime"
 )
 
 // Use real session paths. Only run in a disposable Worker lab with
@@ -22,13 +20,6 @@ func TestUnixPythonWorkerLab(t *testing.T) {
 		t.Skip("requires the disposable Python Worker lab")
 	}
 	r, node := unixRig(t, false)
-	var report runtime.NativeReport
-	if err := json.Unmarshal([]byte(r.cli("--json", "runtime", "setup", "native", "--dir", node)), &report); err != nil {
-		t.Fatal(err)
-	}
-	if report.IPC != "private-shm" && report.IPC != "private-sockets" {
-		t.Fatal("missing IPC policy")
-	}
 	for _, kind := range []string{"native", "venv"} {
 		py := "/usr/bin/python3"
 		if kind == "venv" {
@@ -46,9 +37,9 @@ cd "$GDAC_TMP"
 cat > modes.py <<'END_MODES'
 %s
 END_MODES
-exec %s -ISB modes.py %s > "$GDAC_OUTPUTS/report"
+exec %s -ISB modes.py main > "$GDAC_OUTPUTS/report"
 '''
-`, kind, kind, pythonModes, py, report.IPC))
+`, kind, kind, pythonModes, py))
 		id := strings.Fields(r.cli("submit", spec))[0]
 		st := r.wait("v", func(s api.Status) bool {
 			j := s.Jobs[id]

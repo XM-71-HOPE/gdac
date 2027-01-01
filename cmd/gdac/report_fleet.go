@@ -10,6 +10,7 @@ import (
 	"gdac/internal/cluster"
 	"gdac/internal/control"
 	"gdac/internal/domain"
+	"gdac/internal/runcheck"
 	"gdac/internal/scheduler"
 	"github.com/rivo/uniseg"
 )
@@ -309,6 +310,14 @@ func (r *report) node(st api.Status, n nodeDetail) {
 		info(r)
 	}
 	if hasFacts {
+		if len(n.Runtimes) > 0 {
+			r.heading("Runtimes")
+			for _, kind := range runcheck.Names() {
+				if v, ok := n.Runtimes[kind]; ok {
+					r.fields([2]string{kind, runtimeLabel(v)})
+				}
+			}
+		}
 		h := n.Hardware
 		var sample, usedRAM, peakRAM string
 		if n.SampledAt > 0 {

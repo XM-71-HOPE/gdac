@@ -1,6 +1,8 @@
 package runtime
 
 import (
+	"crypto/sha256"
+	"encoding/json"
 	"errors"
 	"io"
 	"os"
@@ -14,34 +16,26 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-func TestUnixLabAdmission(t *testing.T) {
-	voters := map[string]string{"v": "https://127.0.0.1:12345"}
-	var b Backend
-	b.AllowLocalExperiment("::1", voters, true)
-	if b.localLab != unixCandidate {
-		t.Fatal("mismatched build gate")
-	}
-	for _, bad := range []string{"", "localhost", "0.0.0.0", "192.0.2.1"} {
-		b.AllowLocalExperiment(bad, voters, true)
-		if b.localLab {
-			t.Fatalf("accepted host %q", bad)
-		}
-	}
-	for _, bad := range []string{"https://example.invalid", "https://192.0.2.1:9870", "http://127.0.0.1:9870", ""} {
-		b.AllowLocalExperiment("127.0.0.1", map[string]string{"v": voters["v"], "untrusted": bad}, true)
-		if b.localLab {
-			t.Fatalf("accepted remote voter %q", bad)
-		}
-	}
-	b.AllowLocalExperiment("127.0.0.1", nil, true)
-	if b.localLab {
-		t.Fatal("accepted missing voters")
-	}
+func TestUnixAdmission(t *testing.T) {
+	b := Backend{}
 	if _, err := b.pool(); err == nil {
-		t.Fatal("accepted a controller without a pool")
+		t.Fatal("implicit Unix authorization")
 	}
-	if _, err := restrictedCommand(Session{Unix: &jobIdentity{45101, 45120}, GPUs: []string{"unapproved"}}, "execute"); err == nil {
-		t.Fatal("accepted GPU without approval")
+	p, err := b.identities()
+	if err != nil || p != (uidPool{45000, 49095, 44999}) {
+		t.Fatal(p, err)
+	}
+	b.UnixFirst = 10000
+	if _, err := b.identities(); err == nil {
+		t.Fatal("accepted incomplete pool")
+	}
+	b.UnixLast = 10010
+	b.UnixReadGID = 10011
+	if p, err = b.identities(); err != nil || p != (uidPool{10000, 10010, 10011}) {
+		t.Fatal(p, err)
+	}
+	if _, err := restrictedCommand(Session{Unix: &jobIdentity{0, 45120}}, "execute"); err == nil {
+		t.Fatal("accepted privileged command")
 	}
 	if err := checkCredentials(&jobIdentity{}); err == nil {
 		t.Fatal("accepted root identity")
@@ -105,6 +99,19 @@ func TestUnixBindingCannotDowngrade(t *testing.T) {
 	if err := i.checkSeal(dir); err != nil {
 		t.Fatal(err)
 	}
+	payload, err := json.Marshal(i)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := local.Write(filepath.Join(dir, "unix-binding"), sha256.Sum256(payload)); err != nil {
+		t.Fatal(err)
+	}
+	if err := i.checkSeal(dir); err == nil {
+		t.Fatal("reused an older sandboxed instance as unsandboxed")
+	}
+	if err := i.save(dir); err != nil {
+		t.Fatal(err)
+	}
 	i.Unix.UID++
 	if err := i.checkSeal(dir); err == nil {
 		t.Fatal("identity substitution accepted")
@@ -134,6 +141,49 @@ func TestUnixBindingCannotDowngrade(t *testing.T) {
 	}
 }
 
+func TestUnixOptOutPermitsOnlyRelease(t *testing.T) {
+	b := Backend{Node: "node", Root: t.TempDir()}
+	who, err := b.lease("job", uidPool{45000, 45000, 44999})
+	if err != nil {
+		t.Fatal(err)
+	}
+	work := filepath.Join(b.Root, "sessions", "a")
+	s := Session{Node: b.Node, Job: "job", Attempt: "a", Work: work,
+		Outputs: filepath.Join(b.Root, "outputs", "job"), Tmp: filepath.Join(work, "tmp"), Unix: who}
+	control := filepath.Join(work, ".control")
+	if err := os.MkdirAll(control, 0700); err != nil {
+		t.Fatal(err)
+	}
+	payload, err := json.Marshal(s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := local.Write(filepath.Join(control, "binding"), unixBinding(payload)); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.CanExecute(s); err == nil || !strings.Contains(err.Error(), "disabled") {
+		t.Fatal("missing local authorization check", err)
+	}
+	if err := b.ExecCommand(Command{ID: "hook", Session: s, Script: "true"}); err == nil {
+		t.Fatal("accepted a new command after opt-out")
+	}
+	if _, err := os.Stat(filepath.Join(b.Root, "commands", "hook")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("reserved command after opt-out")
+	}
+	for range 2 {
+		if err := b.CloseSession(s); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := b.CanExecute(s); err == nil || !strings.Contains(err.Error(), "closed") {
+		t.Fatal("closed session remained available", err)
+	}
+	s.Unix.UID++
+	if err := b.CloseSession(s); err == nil {
+		t.Fatal("accepted a changed identity during release")
+	}
+}
+
 func TestUnixManagedPathAndPolicy(t *testing.T) {
 	dir := t.TempDir()
 	b := Backend{Root: filepath.Join(dir, "work")}
@@ -150,17 +200,6 @@ func TestUnixManagedPathAndPolicy(t *testing.T) {
 	}
 	if err := grantDirectory(alias, 45120, 0710); err == nil {
 		t.Fatal("followed symlink")
-	}
-	for _, name := range []string{"", ".", "/", dir + "/../outside", "relative"} {
-		if err := allowPath(-1, name, llRO, false); err == nil || errors.Is(err, unix.EBADF) {
-			t.Fatal("path not rejected", name)
-		}
-	}
-	if llRW&(unix.LANDLOCK_ACCESS_FS_MAKE_CHAR|unix.LANDLOCK_ACCESS_FS_MAKE_BLOCK|unix.LANDLOCK_ACCESS_FS_IOCTL_DEV) != 0 || llRO&(llWrite|unix.LANDLOCK_ACCESS_FS_TRUNCATE) != 0 {
-		t.Fatal("unexpected file rights")
-	}
-	if filePolicy(8).FS&unix.LANDLOCK_ACCESS_FS_IOCTL_DEV == 0 || filePolicy(9).FS&unix.LANDLOCK_ACCESS_FS_RESOLVE_UNIX == 0 || filePolicy(10).Net&unix.LANDLOCK_ACCESS_NET_BIND_UDP == 0 {
-		t.Fatal("missing capability restrictions")
 	}
 }
 
@@ -187,28 +226,6 @@ func TestUnixPrepareEvidenceAndDiagnostics(t *testing.T) {
 	}
 }
 
-func TestUnixPhysicalGate(t *testing.T) {
-	b := Backend{}
-	voters := map[string]string{"v": "https://127.0.0.1:4567"}
-	t.Setenv("GDAC_UNIX_GPU_LAB", "")
-	b.AllowLocalExperiment("127.0.0.1", voters, false)
-	if b.localLab || b.localGPU {
-		t.Fatal("implicit physical enablement")
-	}
-	t.Setenv("GDAC_UNIX_GPU_LAB", "1")
-	b.AllowLocalExperiment("127.0.0.1", voters, false)
-	if b.localGPU != gpuCandidate || b.localLab != gpuCandidate {
-		t.Fatal("physical build gate")
-	}
-	b.AllowLocalExperiment("127.0.0.1", voters, true)
-	if b.localGPU {
-		t.Fatal("virtual controller gained physical access")
-	}
-	b.AllowLocalExperiment("192.0.2.1", voters, false)
-	if b.localLab || b.localGPU {
-		t.Fatal("non-loopback physical worker")
-	}
-}
 func TestUnixNvidiaMapping(t *testing.T) {
 	const id = "GPU-12345678-abcd-1111-2222-123456789abc"
 	const other = "GPU-98765432-abcd-1111-2222-123456789abc"
@@ -247,14 +264,14 @@ func TestUnixNvidiaMapping(t *testing.T) {
 		t.Fatal(err)
 	}
 	fake := characterDevice{file, 195, 6}
-	if err := fake.allow(-1); err == nil || !strings.Contains(err.Error(), "unexpected device") {
+	if err := fake.check(); err == nil || !strings.Contains(err.Error(), "unexpected device") {
 		t.Fatalf("regular file instead of character device: %v", err)
 	}
 	if err := os.Symlink(file, file+"-alias"); err != nil {
 		t.Fatal(err)
 	}
 	fake.path += "-alias"
-	if err := fake.allow(-1); !errors.Is(err, unix.ELOOP) {
+	if err := fake.check(); !errors.Is(err, unix.ELOOP) {
 		t.Fatalf("device redirect: %v", err)
 	}
 }

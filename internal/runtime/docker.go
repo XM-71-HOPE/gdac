@@ -149,7 +149,7 @@ func (b Backend) CloseSession(s Session) error {
 		if err := local.Write(filepath.Join(s.Work, ".control", "closed"), true); err != nil {
 			return err
 		}
-		return b.CheckDedicatedGPU(s)
+		return s.removeAlias()
 	}
 	if s.Runtime != "docker" {
 		return nil

@@ -6,14 +6,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"net"
-	"net/url"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
-	"syscall"
 
 	"gdac/internal/identity"
 	"gdac/internal/local"
@@ -33,23 +30,6 @@ type jobIdentity struct {
 	Read uint32
 }
 
-func (b *Backend) AllowLocalExperiment(host string, voters map[string]string, virtual bool) {
-	b.localLab, b.localGPU = false, false
-	if !virtual && (!gpuCandidate || os.Getenv("GDAC_UNIX_GPU_LAB") != "1") {
-		return
-	}
-	if !unixCandidate || !net.ParseIP(host).IsLoopback() || len(voters) == 0 {
-		return
-	}
-	for _, v := range voters {
-		u, err := url.Parse(v)
-		if err != nil || u.Scheme != "https" || !net.ParseIP(u.Hostname()).IsLoopback() {
-			return
-		}
-	}
-	b.localLab, b.localGPU = true, !virtual
-}
-
 func (p uidPool) validate() error {
 	if p.First < 10000 || p.Last < p.First || p.Last > 65533 || p.Last-p.First >= 4096 || p.Read < 10000 || p.Read > 65533 || p.Read >= p.First && p.Read <= p.Last {
 		return errors.New("reserve 1 to 4096 unused UID/GID pairs and a separate read group in 10000..65533")
@@ -57,52 +37,48 @@ func (p uidPool) validate() error {
 	return nil
 }
 
-func (b Backend) pool() (uidPool, error) {
-	var p uidPool
-	if b.native {
-		record, ok, err := b.nativePolicy()
-		if err != nil {
-			return p, err
-		}
-		if !ok {
-			return p, errors.New("missing native Unix authorization")
-		}
-		if err := record.Pool.checkAccounts("/etc"); err != nil {
-			return p, err
-		}
-		return record.Pool, nil
-	}
-	if !unixCandidate || !b.localLab || os.Geteuid() != 0 {
-		return p, errors.New("Unix isolation needs the dedicated local test Worker and a privileged controller")
-	}
-	path := filepath.Join(filepath.Dir(b.Root), "runtime-unix.json")
-	info, err := os.Lstat(path)
-	if err != nil {
-		return p, fmt.Errorf("local Unix identity pool: %w", err)
-	}
-	if !info.Mode().IsRegular() || info.Mode().Perm() != 0600 || info.Sys().(*syscall.Stat_t).Uid != 0 {
-		return p, errors.New("runtime-unix.json must be a private root-owned file (0600)")
-	}
-	if err := local.Read(path, &p); err != nil {
-		return p, err
+func (b Backend) identities() (uidPool, error) {
+	p := uidPool{b.UnixFirst, b.UnixLast, b.UnixReadGID}
+	if p == (uidPool{}) {
+		p = uidPool{45000, 49095, 44999}
 	}
 	return p, p.validate()
 }
 
-// ConfigureNative is called only by the local daemon, once per startup.
-// A corrupt or inaccessible policy is never interpreted as permission.
-func (b *Backend) ConfigureNative(physicalWorker bool) {
-	b.physicalWorker = physicalWorker
-	b.authorized, b.gpuProblem = nil, nil
-	_, err := os.Lstat(b.policyPath())
-	b.native = !errors.Is(err, os.ErrNotExist)
-	if b.native {
-		b.localLab = false
-		b.localGPU = false
-		if physicalWorker {
-			b.authorized, b.gpuProblem = b.gpuPolicy()
-		}
+func (b Backend) pool() (uidPool, error) {
+	if !b.AllowUnsandboxed {
+		return uidPool{}, errors.New("unsandboxed execution disabled")
 	}
+	p, err := b.identities()
+	if err != nil {
+		return p, err
+	}
+	dir := filepath.Dir(b.Root)
+	if filepath.Base(b.Root) != "work" || b.Root != filepath.Join(dir, "work") {
+		return p, errors.New("invalid node work path")
+	}
+	if err := CheckUnixNodePath(dir); err != nil {
+		return p, err
+	}
+	var st unix.Stat_t
+	if err := unix.Lstat(dir, &st); err != nil {
+		return p, err
+	}
+	private := st.Mode&07777 == 0700 && (st.Gid == 0 || st.Gid == p.Read)
+	traversable := st.Mode&07777 == 0710 && st.Gid == p.Read
+	if !private && !traversable {
+		return p, errors.New("unexpected node directory permissions")
+	}
+	if err := p.checkAccounts("/etc"); err != nil {
+		return p, err
+	}
+	if err := checkIDMap("/proc/self/uid_map", p.First, p.Last, 0); err != nil {
+		return p, err
+	}
+	if err := checkIDMap("/proc/self/gid_map", p.First, p.Last, p.Read); err != nil {
+		return p, err
+	}
+	return p, nil
 }
 
 var leaseMu sync.Mutex
@@ -147,11 +123,21 @@ func (b Backend) checkLease(job string, who *jobIdentity) error {
 	if who == nil || who.UID < p.First || who.UID > p.Last || who.Read != p.Read {
 		return errors.New("Unix identity outside configured range")
 	}
+	return b.checkOwner(job, who)
+}
+
+func (b Backend) checkOwner(job string, who *jobIdentity) error {
 	var owner string
 	if err := local.Read(filepath.Join(b.Root, "identities", strconv.Itoa(int(who.UID))), &owner); err != nil || owner != job {
 		return errors.New("missing or inconsistent Unix identity lease")
 	}
 	return nil
+}
+
+// A previously sandboxed instance or session must never resume as an
+// unsandboxed command. Legacy records used the plain payload digest.
+func unixBinding(data []byte) [32]byte {
+	return sha256.Sum256(append([]byte("gdac-unsandboxed-v1\x00"), data...))
 }
 
 // Independent, root-owned record. Never interpret a missing identity in
@@ -162,7 +148,7 @@ func (i Instance) save(dir string) error {
 		if err != nil {
 			return err
 		}
-		if err := local.Write(filepath.Join(dir, "unix-binding"), sha256.Sum256(payload)); err != nil {
+		if err := local.Write(filepath.Join(dir, "unix-binding"), unixBinding(payload)); err != nil {
 			return err
 		}
 	}
@@ -182,18 +168,34 @@ func (i Instance) checkSeal(dir string) error {
 		return err
 	}
 	var sum [32]byte
-	if err := local.Read(path, &sum); err != nil || sum != sha256.Sum256(payload) {
+	if err := local.Read(path, &sum); err != nil || sum != unixBinding(payload) {
 		return errors.New("inconsistent Unix instance binding")
 	}
 	return nil
 }
 
+// CanExecute checks both the original binding and the current local
+// authorization. An administrator may have revoked it between commands.
+func (b Backend) CanExecute(s Session) error {
+	if err := b.checkBinding(s); err != nil {
+		return err
+	}
+	if s.Unix == nil {
+		return nil
+	}
+	if _, err := os.Lstat(filepath.Join(s.Work, ".control", "closed")); !errors.Is(err, os.ErrNotExist) {
+		return errors.New("Unix session closed or inaccessible")
+	}
+	return b.checkLease(s.Job, s.Unix)
+}
+
+// Ending an existing session needs its binding but no new launch authority.
 func (b Backend) checkBinding(s Session) error {
+	if !identity.ValidName(s.Attempt) || s.Node != b.Node {
+		return errors.New("invalid session identity")
+	}
 	control := filepath.Join(b.Root, "sessions", s.Attempt, ".control")
 	if s.Unix == nil {
-		if s.UnixGPU != nil {
-			return errors.New("missing dedicated GPU identity")
-		}
 		if _, err := os.Lstat(control); !errors.Is(err, os.ErrNotExist) {
 			return errors.New("cannot exclude existing Unix isolation binding")
 		}
@@ -207,7 +209,7 @@ func (b Backend) checkBinding(s Session) error {
 		return err
 	}
 	var saved [32]byte
-	if err := local.Read(filepath.Join(control, "binding"), &saved); err != nil || saved != sha256.Sum256(buf) {
+	if err := local.Read(filepath.Join(control, "binding"), &saved); err != nil || saved != unixBinding(buf) {
 		return errors.New("missing or inconsistent Unix session binding")
 	}
 	return nil
@@ -220,10 +222,7 @@ func (b Backend) validateSession(s Session) error {
 	if !identity.ValidName(s.Job) || !identity.ValidName(s.Attempt) || s.Node != b.Node || s.Work != filepath.Join(b.Root, "sessions", s.Attempt) || s.Outputs != filepath.Join(b.Root, "outputs", s.Job) || s.Tmp != filepath.Join(s.Work, "tmp") || s.Runtime != "" && s.Runtime != "native" && s.Runtime != "venv" {
 		return errors.New("invalid Unix session binding")
 	}
-	if err := b.checkSessionGPU(s); err != nil {
-		return err
-	}
-	return b.checkLease(s.Job, s.Unix)
+	return b.checkOwner(s.Job, s.Unix)
 }
 
 // Only allow fixed, daemon-owned directory components. No external root,
@@ -254,9 +253,6 @@ func grantDirectory(path string, gid uint32, mode uint32) error {
 }
 
 func (b Backend) chooseIsolation(ctx context.Context, i *Instance, dir string) error {
-	if !b.localLab && !b.native {
-		return nil
-	}
 	var old Instance
 	if err := local.Read(filepath.Join(dir, "instance"), &old); err == nil {
 		// Existing instances never migrate, even when a new backend is available.
@@ -268,10 +264,6 @@ func (b Backend) chooseIsolation(ctx context.Context, i *Instance, dir string) e
 		}
 		i.Unix = old.Unix
 		if i.Unix != nil {
-			i.UnixGPU = old.UnixGPU
-			if err := b.bindGPU(i, true); err != nil {
-				return err
-			}
 			return b.checkLease(i.Job, i.Unix)
 		}
 		return nil
@@ -285,28 +277,17 @@ func (b Backend) chooseIsolation(ctx context.Context, i *Instance, dir string) e
 	if available {
 		return nil
 	}
-	if err := b.bindGPU(i, false); err != nil {
-		return err
-	}
 	p, err := b.pool()
 	if err != nil {
 		return fmt.Errorf("Bubblewrap unavailable; %w", err)
 	}
-	if _, err := landlockABI(); err != nil {
+	// Only GDAC's own private directory is opened for group search.
+	// Administrators retain responsibility for traversal of its parents.
+	if err := grantDirectory(filepath.Dir(b.Root), p.Read, 0710); err != nil {
 		return err
 	}
 	if err := os.MkdirAll(b.Root, 0700); err != nil {
 		return err
-	}
-	who, err := b.lease(i.Job, p)
-	if err != nil {
-		return err
-	}
-	i.Unix = who
-	if i.UnixGPU != nil {
-		if err := b.probeGPU(ctx, *i.UnixGPU, who.UID); err != nil {
-			return err
-		}
 	}
 	for _, dir := range []string{b.Root, filepath.Join(b.Root, "instances"), filepath.Join(b.Root, "bases"), filepath.Join(b.Root, "outputs"), filepath.Join(b.Root, "sessions")} {
 		if err := os.MkdirAll(dir, 0700); err != nil {
@@ -316,12 +297,17 @@ func (b Backend) chooseIsolation(ctx context.Context, i *Instance, dir string) e
 			return err
 		}
 	}
+	who, err := b.lease(i.Job, p)
+	if err != nil {
+		return err
+	}
+	i.Unix = who
 	if err := b.exposeObjects(*i); err != nil {
 		return err
 	}
 	// A mapping error is a local preparation failure, never an integrity verdict.
 	probe := Session{Unix: who, Job: i.Job, Node: b.Node, Work: b.Root, Inputs: i.Inputs}
-	cmd, err := restrictedCommand(probe, "check")
+	cmd, err := restrictedCommandContext(ctx, probe, "check")
 	if err != nil {
 		return err
 	}
@@ -367,13 +353,13 @@ func (b Backend) mapSession(s Session) error {
 	if err != nil {
 		return err
 	}
-	return local.Write(filepath.Join(s.Work, ".control", "binding"), sha256.Sum256(buf))
+	return local.Write(filepath.Join(s.Work, ".control", "binding"), unixBinding(buf))
 }
 
 // PrepareObject grants read access to new GDAC data before it enters
 // the object store. Never retag an existing replica at Job startup.
 func (b Backend) PrepareObject(stage string) error {
-	if !b.native {
+	if !b.AllowUnsandboxed || os.Geteuid() != 0 {
 		return nil
 	}
 	store := filepath.Join(filepath.Dir(b.Root), "packages")
@@ -402,14 +388,6 @@ func (b Backend) exposeObjects(i Instance) error {
 	for _, parent := range []string{store.Root, filepath.Join(store.Root, "objects")} {
 		if err := grantDirectory(parent, i.Unix.Read, 0710); err != nil {
 			return err
-		}
-	}
-	if b.native {
-		return nil
-	}
-	for _, digest := range i.Managed {
-		if err := readGroupTree(store.Path(digest), i.Unix.Read, false); err != nil {
-			return fmt.Errorf("map managed package: %w", err)
 		}
 	}
 	return nil

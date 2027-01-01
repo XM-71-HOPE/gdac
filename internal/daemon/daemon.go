@@ -23,12 +23,13 @@ import (
 	"gdac/internal/identity"
 	"gdac/internal/local"
 	"gdac/internal/packages"
-	"gdac/internal/runtime"
+	"gdac/internal/runcheck"
 	"gdac/internal/scheduler"
 	"golang.org/x/sys/unix"
 )
 
 type server struct {
+	runtimes    *runcheck.Monitor
 	scratch     scratchQueue
 	publishing  *publicationScan
 	gcMu        sync.Mutex
@@ -62,6 +63,17 @@ func Serve(ctx context.Context, root string) error {
 	if err != nil {
 		return err
 	}
+	lock, err := os.OpenFile(filepath.Join(dir, "daemon.lock"), os.O_CREATE|os.O_RDWR|unix.O_NOFOLLOW, 0600)
+	if err != nil {
+		return err
+	}
+	defer lock.Close()
+	if err := unix.Flock(int(lock.Fd()), unix.LOCK_EX|unix.LOCK_NB); err != nil {
+		return errors.New("a daemon already owns this node directory")
+	}
+	if err := local.MarkDaemon(lock); err != nil {
+		return err
+	}
 	var cfg config.Node
 	if err := local.Read(filepath.Join(dir, "config.json"), &cfg); err != nil {
 		return err
@@ -74,17 +86,6 @@ func Serve(ctx context.Context, root string) error {
 			return errors.New("refusing control credentials on a non-voting node")
 		}
 	}
-	lock, err := os.OpenFile(filepath.Join(dir, "daemon.lock"), os.O_CREATE|os.O_RDWR|unix.O_NOFOLLOW, 0600)
-	if err != nil {
-		return err
-	}
-	defer lock.Close()
-	if err := unix.Flock(int(lock.Fd()), unix.LOCK_EX|unix.LOCK_NB); err != nil {
-		return errors.New("a daemon already owns this node directory")
-	}
-	if err := local.MarkDaemon(lock); err != nil {
-		return err
-	}
 	tlsConfig, err := identity.In(filepath.Join(dir, "api")).TLS()
 	if err != nil {
 		return err
@@ -92,8 +93,16 @@ func Serve(ctx context.Context, root string) error {
 	if tlsConfig.Certificates[0].Leaf.Subject.CommonName != "node-"+cfg.ID {
 		return errors.New("node API identity mismatch")
 	}
+	var runtimes *runcheck.Monitor
 	if cfg.Kind().Executes() {
-		backend := runtime.Backend{Root: filepath.Join(dir, "work"), Node: cfg.ID}
+		backend := runcheck.Backend(dir, cfg)
+		runtimes = runcheck.New(backend)
+		runtimes.Refresh(ctx, "--all")
+		stop, err := runtimes.Listen(ctx, dir)
+		if err != nil {
+			return fmt.Errorf("local runtime checks: %w", err)
+		}
+		defer stop()
 		if err := backend.RecoverBases(); err != nil {
 			return fmt.Errorf("recover shared environment cache: %w", err)
 		}
@@ -104,6 +113,8 @@ func Serve(ctx context.Context, root string) error {
 			return err
 		}
 		s := newServer(dir, cfg, config.ID())
+		s.runtimes = runtimes
+		s.facts.Runtimes = runtimes.Snapshot()
 		if cfg.Kind() == cluster.Entry {
 			s.entry = c
 		} else if cfg.Kind() == cluster.Worker {
@@ -142,6 +153,8 @@ func Serve(ctx context.Context, root string) error {
 	for ctx.Err() == nil {
 		instanceCtx, stop := context.WithCancel(ctx)
 		s := newServer(dir, cfg, boot)
+		s.runtimes = runtimes
+		s.facts.Runtimes = runtimes.Snapshot()
 		s.db = db
 		info, _ := json.Marshal(s.facts)
 		s.session, err = db.Register(instanceCtx, 6, info)
@@ -253,6 +266,7 @@ func fleet(v cluster.View, st *control.State) (control.Fleet, error) {
 		if member.Phase == cluster.Active && !member.Kind().Executes() {
 			n.Hardware = scheduler.Node{ID: id, Unavailable: "no compute role"}
 			n.Prepared = nil
+			n.Runtimes = nil
 		} else if age := now - n.SampledAt; age > 6000 || age < -6000 {
 			n.Hardware.Unavailable = "stale resource sample"
 		}
@@ -267,6 +281,7 @@ func fleet(v cluster.View, st *control.State) (control.Fleet, error) {
 }
 
 func (s *server) tick(parent context.Context) error {
+	s.facts.Runtimes = s.runtimes.Snapshot()
 	ctx, cancel := context.WithTimeout(parent, 4*time.Second)
 	defer cancel()
 	if s.entry != nil {
@@ -378,13 +393,7 @@ func (s *server) tick(parent context.Context) error {
 }
 
 func newServer(dir string, cfg config.Node, boot string) *server {
-	ex := executor.Executor{Backend: runtime.Backend{Root: filepath.Join(dir, "work"), Node: cfg.ID}}
-	if cfg.Kind() == cluster.Worker {
-		ex.Backend.AllowLocalExperiment(cfg.Host, cfg.Endpoints, cfg.Virtual)
-	}
-	if cfg.Kind().Executes() {
-		ex.Backend.ConfigureNative(cfg.Kind() == cluster.Worker && !cfg.Virtual)
-	}
+	ex := executor.Executor{Backend: runcheck.Backend(dir, cfg)}
 	s := &server{boot: boot, cfg: cfg, dir: dir, executor: ex, preparing: map[string]control.Preparation{}, completed: make(chan prepared, 64)}
 	s.executor.Session = config.ID()
 	s.storage = &packages.Store{Root: filepath.Join(dir, "packages"), Admit: s.admitStorage, PrepareObject: ex.Backend.PrepareObject}

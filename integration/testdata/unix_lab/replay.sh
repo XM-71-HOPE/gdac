@@ -26,7 +26,7 @@ if [[ -n ${GDAC_REPLAY_BIN:-} ]]; then
 else
     go build -trimpath -buildvcs=false -o "$dir/bin/" ./cmd/gdac ./cmd/gdacd
 fi
-go test -c -trimpath -buildvcs=false -tags gdac_landlock_lab -o "$dir/bin/lltest" ./integration
+go test -c -trimpath -buildvcs=false -tags gdac_unix_lab -o "$dir/bin/unixlab" ./integration
 # Copy system tools and their shared libraries, excluding site packages.
 tools=(/usr/bin/{sh,cat,id,sleep,true,false,kill,touch,setsid,mkdir,rm,python3,uv})
 cp -L "${tools[@]}" "$dir/bin"
@@ -38,10 +38,10 @@ for file in "${tools[@]}" /usr/lib64/python3.15/lib-dynload/*.so; do
     ldd "$file"
 done | awk '{for (i=1; i<=NF; i++) if ($i ~ /^\/lib64\//) print $i}' |
     sort -u | xargs -r -I{} cp -L {} "$dir/lib64/"
-if [[ $# == 0 ]]; then set -- limited private lifecycle; fi
+if [[ $# == 0 ]]; then set -- limited lifecycle gpu; fi
 round=0
 for profile in "$@"; do
-    case "$profile" in limited|private|lifecycle|gpu) ;; *) echo 'Use limited, private, lifecycle or gpu.' >&2; exit 2 ;; esac
+    case "$profile" in limited|lifecycle|gpu) ;; *) echo 'Use limited, lifecycle or gpu.' >&2; exit 2 ;; esac
     ((++round))
     log="$temp/$round-$profile.log"
     go build -trimpath -buildvcs=false -ldflags "-X main.profile=$profile" -o "$dir/init" "$here/init.go"
@@ -49,8 +49,9 @@ for profile in "$@"; do
     timeout 250 qemu-system-x86_64 -no-user-config -nodefaults -no-reboot \
         -display none -serial stdio -nic none -accel tcg -cpu max -smp 2 -m 1408 \
         -kernel "$kernel" -initrd "$temp/lab.cpio" \
-        -append 'console=ttyS0 quiet panic=-1 rdinit=/init lsm=landlock random.trust_cpu=on' |
+        -append 'console=ttyS0 quiet panic=-1 rdinit=/init lsm=capability random.trust_cpu=on' |
         tee "$log"
     grep -q '^PASS' "$log"
     grep -q '^VM result: <nil>' "$log"
+    if grep -q '^--- SKIP' "$log"; then echo 'Fixture unexpectedly skipped.' >&2; exit 1; fi
 done

@@ -10,7 +10,7 @@ import (
 
 	"gdac/internal/config"
 	"gdac/internal/local"
-	"gdac/internal/runtime"
+	"gdac/internal/runcheck"
 )
 
 func TestLocalRuntimeSetup(t *testing.T) {
@@ -37,40 +37,48 @@ func TestLocalRuntimeSetup(t *testing.T) {
 		}
 		return errs.String()
 	}
-	for _, s := range []string{
-		run(true, "--json", "runtime", "setup", "native", "--dir", dir),
-		run(true, "runtime", "setup", "native", "--json"),
-	} {
-		var r runtime.NativeReport
-		if err := json.Unmarshal([]byte(s), &r); err != nil || r.Backend != "bubblewrap" || r.UnixAllowed || r.Changed || r.Node != "w" {
-			t.Fatal(s, err)
+	for _, name := range runcheck.Names() {
+		for range 2 {
+			s := run(true, "--json", "runtime", "setup", name, "--dir", dir)
+			if !strings.Contains(s, `"configured": true`) || !strings.Contains(s, `"changed": false`) {
+				t.Fatal(s)
+			}
 		}
 	}
-	uuid := "GPU-00000000-0000-0000-0000-000000000001"
-	for _, value := range []string{"0", "", "MIG-00000000-0000-0000-0000-000000000001", uuid} {
-		run(false, "runtime", "setup", "native", "--allow-unix-gpu", value)
+	var r runcheck.Report
+	out := run(true, "runtime", "check", "--all", "--json")
+	if err := json.Unmarshal([]byte(out), &r); err != nil || r.Node != "w" || len(r.Runtimes) != 3 || r.Runtimes["native"].Backend != "bubblewrap" || r.Runtimes["venv"].Status != "unavailable" || r.Runtimes["docker"].Status != "unavailable" {
+		t.Fatal(out, err)
 	}
-	run(false, "runtime", "setup", "native", "--allow-unix-gpu", uuid, "--allow-unix-gpu", uuid)
-	run(false, "runtime", "setup", "native", "--allow-unix-gpu", uuid, "--allow-unix", "--uid-range", "45101-45102", "--read-gid", "45120")
 	if entries, err := os.ReadDir(dir); err != nil || len(entries) != 1 {
-		t.Fatal("changed node directory", entries, err)
+		t.Fatal("unexpected write", entries, err)
 	}
-	for _, s := range []string{run(true, "runtime", "setup", "native", "--help"), run(true, "help", "runtime", "setup", "native"), run(true, "runtime", "setup", "native", "--dir", dir, "-h")} {
-		if !strings.Contains(s, "--allow-unix") || !strings.Contains(s, "--read-gid") || !strings.Contains(s, "--allow-unix-gpu") {
-			t.Fatal(s)
+	for _, cmd := range []string{"check", "setup"} {
+		run(false, "--via", "w", "runtime", cmd, "native")
+		run(false, "runtime", cmd, "native", "--dir", dir, "--dir", dir)
+		run(false, "runtime", cmd, "native", "--allow-unix")
+		run(false, "runtime", cmd, "native", "--allow-unix-gpu", "GPU-abc")
+		run(false, "runtime", cmd, "unknown")
+		run(false, "runtime", cmd, "native", "docker")
+		if r := dashboardCommand(t.Context(), dir, "", []string{"runtime", cmd, "native"}, 100); !r.failed {
+			t.Fatal("dashboard accepted local operation", cmd)
 		}
+		run(true, "help", "runtime", cmd, "native")
 	}
-	run(false, "--via", "w", "runtime", "setup", "native")
-	run(false, "runtime", "setup", "native", "--dir", dir, "--dir", dir)
-	run(false, "runtime", "setup", "venv")
-	run(false, "runtime", "setup", "native", "--uid-range", "45101-45102")
-	run(false, "runtime", "setup", "native", "--allow-unix")
-	run(false, "runtime", "setup", "native", "--unexpected")
-	if r := dashboardCommand(t.Context(), dir, "", []string{"runtime", "setup", "native"}, 100); !r.failed {
-		t.Fatal("TUI allowed local setup", r)
+	run(false, "--via", "w", "node", "allow-unsandboxed", "on")
+	run(false, "node", "allow-unsandboxed", "w", "on")
+	run(false, "runtime", "check")
+	run(false, "runtime", "setup", "--all")
+	run(false, "runtime", "check", "--all", "--allow-unsandboxed")
+	if r := dashboardCommand(t.Context(), dir, "", []string{"node", "allow-unsandboxed", "on"}, 100); !r.failed {
+		t.Fatal("dashboard edited local permission")
 	}
 	t.Setenv("PATH", t.TempDir())
-	if problem := run(false, "runtime", "setup", "native", "--json"); !json.Valid([]byte(problem)) || !strings.Contains(problem, "Bubblewrap") {
-		t.Fatal(problem)
+	if err := os.WriteFile(filepath.Join(dir, "runtime-native.json"), []byte(`{"allow_unix":true}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	out = run(true, "--json", "runtime", "check", "native")
+	if !strings.Contains(out, "unavailable") || !strings.Contains(out, "disabled") {
+		t.Fatal(out)
 	}
 }

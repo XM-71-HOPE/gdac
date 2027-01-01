@@ -55,7 +55,7 @@ var helpGroups = []struct {
 	topics []helpTopic
 }{
 	{"Local setup", []helpTopic{
-		{"runtime COMMAND", "Check or configure a local execution environment", "Use gdac runtime setup native on an execution node."},
+		{"runtime COMMAND", "Check or configure a local execution environment", "Use gdac runtime check --all on an execution node."},
 		{"init [--dir ROOT] [--id NODE] [--my-host HOST] [--port PORT]", "Create a private network", "Choose a reachable hostname or IP with --my-host for a network (default 127.0.0.1).\nUse --role compute (default) or voter. Use --virtual 16GiB for a simulated GPU,\n--topology FILE for multiple nodes, or --join to prepare for enrollment only."},
 		{"start [--dir NODE_DIR]", "Start the local gdacd in the background", nodeDir + "\nThe log is written to daemon.log in that directory.\nFor foreground use, run gdacd --dir NODE_DIR."},
 		{"stop [--dir NODE_DIR]", "Stop the local gdacd without cancelling jobs", nodeDir},
@@ -98,10 +98,12 @@ var helpGroups = []struct {
 
 var subcommands = map[string][]helpTopic{
 	"runtime": {
-		{"setup native [--dir NODE_DIR] [--allow-unix --uid-range FIRST-LAST --read-gid GID] [--allow-unix-gpu GPU-UUID] [--json]", "Check or enable local Native and venv isolation", nodeDir + "\nRun locally outside the TUI. Bubblewrap is preferred and needs no configuration.\nOnly a local root administrator may enable Unix isolation. CPU only by default.\nAfter CPU setup, --allow-unix-gpu GPU-UUID authorizes one dedicated, idle NVIDIA card on a physical Worker.\nNative only. Require exclusive GPU or node, exec one CUDA process, num_workers=0.\nUse a declared read-only input for your Python tree. Restart gdacd after changes.\nReserve unused UID/GID pairs and a separate read group (10000..65533).\nEnsure group traversal of the node path and read access to declared inputs.\nGDAC does not create system accounts. Each Job keeps its numeric identity.\nRepeat to verify. Restart gdacd after first enabling. Docker is unchanged.\nExample: gdac runtime setup native --allow-unix --uid-range 45101-45116 --read-gid 45120"},
+		{"check NAME|--all [--dir NODE_DIR] [--json]", "Refresh local runtime availability", nodeDir + "\nChoose native, venv or docker. Use --all to probe all three.\nRunning nodes refresh their advertised status. Offline checks use the current account.\nA completed check exits successfully even if a runtime is unavailable. Inspect runtimes.NAME.status.\nExample: gdac runtime check --all"},
+		{"setup NAME [--dir NODE_DIR] [--json]", "Check whether a built-in runtime needs setup", nodeDir + "\nNative, venv and Docker are already configured. This operation changes nothing.\nUse gdac runtime check native for availability. See gdac help node allow-unsandboxed."},
 	},
 	"node": {
-		{"inspect NODE", "Inspect devices, jobs and settings", ""},
+		{"inspect NODE", "Inspect devices, runtimes, jobs and settings", ""},
+		{"allow-unsandboxed on|off [--dir NODE_DIR]", "Allow Unix execution on a trusted local node", nodeDir + "\nOff by default. Run locally as root with gdacd stopped. A remote Admin cannot grant this.\nNative and venv still prefer Bubblewrap. Unix jobs can access files allowed by their UID and groups.\nReserve UID/GID pairs 45000-49095 and read group 44999. Protect credentials and linked files.\nJobs must honor GPU assignments. Only enable this for trusted code and users.\nExample: gdac node allow-unsandboxed on --dir /srv/gdac/nodes/lab"},
 		{"sharing NODE on|off", "Allow concurrent jobs", ""},
 		{"backfill NODE on|off", "Allow smaller jobs to use spare capacity", ""},
 		{"auto-transfer NODE on|off", "Allow incoming automatic transfers", ""},
@@ -193,7 +195,7 @@ func lookupTopic(name string) (helpTopic, bool) {
 }
 
 func showHelp(out io.Writer, args []string) error {
-	if len(args) == 3 && args[0] == "runtime" && args[1] == "setup" && args[2] == "native" {
+	if len(args) == 3 && args[0] == "runtime" && (args[1] == "setup" || args[1] == "check") && (args[2] == "native" || args[2] == "docker" || args[2] == "venv" || args[1] == "check" && args[2] == "--all") {
 		args = args[:2]
 	}
 	if len(args) == 3 && args[0] == "node" && args[1] == "roots" && (args[2] == "list" || args[2] == "add" || args[2] == "remove") {

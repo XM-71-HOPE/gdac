@@ -113,6 +113,23 @@ func TestWorkerSessionAndSampleValidation(t *testing.T) {
 		t.Fatal("worker injected an allocation")
 	}
 	p.Facts.Hardware.Allocations = nil
+	for _, report := range []map[string]control.RuntimeStatus{
+		{},
+		{"unrecognized": {Status: control.RuntimeAvailable}},
+		{"native": {Status: "maybe"}},
+		{"venv": {Status: control.RuntimeAvailable, Backend: "../other"}},
+		{"docker": {Status: control.RuntimeUnavailable, Reason: "fake\nreport"}},
+		{"docker": {Status: control.RuntimeUnavailable, Reason: strings.Repeat("x", 513)}},
+	} {
+		p.Facts.Runtimes = report
+		if applyPoll(st, "rented", f, p) == nil || len(f) != 0 {
+			t.Fatalf("accepted malformed runtime report: %v", report)
+		}
+	}
+	p.Facts.Runtimes = map[string]control.RuntimeStatus{
+		"native": {Status: control.RuntimeAvailable, Backend: "unix"},
+		"docker": {Status: control.RuntimeUnavailable, Reason: "Docker CLI or engine unavailable"},
+	}
 	if err := applyPoll(st, "rented", f, p); err != nil || !f["rented"].Ephemeral {
 		t.Fatal(err)
 	}

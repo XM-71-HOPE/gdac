@@ -45,7 +45,7 @@ for arch in amd64 arm64; do
             $2 == "vcs.revision=" rev {correct=1}
             $2 == "vcs.modified=false" {clean=1}
             $2 == "GOARCH=" arch {target=1}
-            $2 ~ /^-tags=/ && /gdac_landlock_(lab|gpu)/ {lab=1}
+            $2 ~ /^-tags=/ && /gdac_.*(lab|gpu)/ {lab=1}
             END {exit !(tagged && correct && clean && target && !lab)}
         ' "$tmp/buildinfo" || fail "unexpected build metadata for $name/$cmd"
     done

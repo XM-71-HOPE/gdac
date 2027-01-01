@@ -1,4 +1,4 @@
-//go:build gdac_landlock_lab
+//go:build gdac_unix_lab
 
 package integration
 
@@ -21,8 +21,7 @@ func TestUnixSyntheticGPUWorkerLab(t *testing.T) {
 	if os.Getenv("GDAC_UNIX_LAB") != "1" || err != nil || string(marker) != uuid {
 		t.Skip("requires the disposable synthetic GPU guest")
 	}
-	assertLabCapabilities(t, "private-sockets")
-	r, node := provisionUnixRig(t, true, uuid)
+	r, node := unixRig(t, true)
 	must := func(e error) {
 		t.Helper()
 		if e != nil {
@@ -35,14 +34,13 @@ func TestUnixSyntheticGPUWorkerLab(t *testing.T) {
 	digest, _, err := manifest.Identify()
 	must(err)
 	r.cli("package", "link", source, "sample@1.0.0", "--node", "w", "--expected-digest", digest)
-	set := func(key string) { must(os.WriteFile("/mock/"+key, nil, 0600)) }
-	clear := func(key string) { must(os.Remove("/mock/" + key)) }
 	submit := func(name string) string {
 		file := r.file(name+".toml", `name="`+name+`"
 [requires]
 ram="64 MiB"
 exclusive="gpu"
 [requires.gpu]
+model="NVIDIA Test"
 count=1
 vram="512 MiB"
 [requires.package]
@@ -53,7 +51,7 @@ set -eu
 test "$CUDA_VISIBLE_DEVICES" = "`+uuid+`"
 test -z "${GDAC_CONTROLLER_SENTINEL:-}"
 test -z "${SSH_AUTH_SOCK:-}"
-test "$(id -u)" -ge 45101
+test "$(id -u)" -ge 45000
 id -u >outputs/uid
 exec /usr/bin/python3 -ISB -c '
 import os, time
@@ -65,10 +63,8 @@ else: raise RuntimeError("input is writable")
 os.chdir(os.environ["GDAC_TMP"])
 with open(os.environ["GDAC_INPUTS"]+"/sample/value") as f: assert f.read().strip()=="linked"
 os.chdir(os.environ["GDAC_JOB_DIR"])
-for p in ("/proc/1/maps", "/proc/self/environ", "/mock/gdac-test"):
- try: open(p)
- except PermissionError: pass
- else: raise RuntimeError(p)
+assert open("/mock/gdac-test").read()==os.environ["CUDA_VISIBLE_DEVICES"]
+assert "GDAC_CONTROLLER_SENTINEL" not in os.environ
 with open("outputs/pid","w") as f: print(os.getpid(),file=f)
 for _ in range(1200):
  if os.path.exists("tmp/stop"): break
@@ -110,17 +106,6 @@ finalize="echo finalize >>outputs/events"
 			return j.Status() == "running" && unix.Access(node+"/work/outputs/"+id+"/pid", unix.F_OK) == nil
 		})
 	}
-	pending := func(id, why string) {
-		t.Helper()
-		r.wait("v", func(st api.Status) bool {
-			j := st.Jobs[id]
-			a := j.Latest()
-			if a.Released || j.Allocation == nil {
-				t.Fatal("premature release", why)
-			}
-			return strings.HasPrefix(a.Uncertain, "release pending: ") && strings.Contains(a.Uncertain, why)
-		})
-	}
 	released := func(id string) *control.Job {
 		t.Helper()
 		return r.wait("v", func(st api.Status) bool {
@@ -128,24 +113,19 @@ finalize="echo finalize >>outputs/events"
 			return j != nil && j.Result != "" && j.Latest() != nil && j.Latest().Released && j.Allocation == nil
 		}).Jobs[id]
 	}
-	// Even when the scheduler could share, the Unix implementation
-	// requires a dedicated allocation. This fails preparation, before any
-	// user command runs or any GPU handoff is committed.
-	shared := strings.Fields(r.cli("submit", "--name", "shared", "--ram", "64MiB", "--vram", "32MiB", "--", "exit 17"))[0]
-	r.wait("v", func(st api.Status) bool {
-		j := st.Jobs[shared]
-		if j == nil {
-			return false
-		}
-		if j.Started || j.Latest() != nil || j.Allocation != nil {
-			t.Fatal("admitted shared Unix GPU")
-		}
-		return strings.Contains(st.Fleet["w"].Prepared[shared].Problem+j.Problem+j.Rejected["w"], "requires exclusive")
-	})
-	r.cli("cancel", shared)
+	// The job receives the assigned UUIDs. It no longer requires an exclusive
+	// single-card grant, and processes may inspect their own mappings.
+	const second = "GPU-01234567-0000-0000-0000-000000000043"
+	paired := strings.Fields(r.cli("submit", "--name", "paired", "--ram", "64MiB", "--vram", "32MiB", "--gpu-count", "2", "--", `test "$(id -u)" = 45000 && echo "$CUDA_VISIBLE_DEVICES" >outputs/cards`))[0]
+	pair := released(paired)
+	data, err := os.ReadFile(node + "/work/outputs/" + paired + "/cards")
+	must(err)
+	if pair.Result != control.Succeeded || len(pair.Latest().GPUs) != 2 || strings.TrimSpace(string(data)) != strings.Join(pair.Latest().GPUs, ",") || !strings.Contains(string(data), uuid) || !strings.Contains(string(data), second) {
+		t.Fatalf("nonexclusive two-card visibility: %q, allocation %v", data, pair.Latest().GPUs)
+	}
+	t.Log("ordinary two-card allocation and UUID visibility verified")
 	id := submit("training")
 	running(id)
-	set("active")
 	next := strings.Fields(r.cli("submit", "--name", "next", "--exclusive-node", "--ram", "64MiB", "--vram", "32MiB", "--", "exec /bin/true"))[0]
 	r.stop("w")
 	r.start("w")
@@ -153,47 +133,18 @@ finalize="echo finalize >>outputs/events"
 		return st.Health["w"].Readiness == "ready" && st.Jobs[id].Status() == "running"
 	})
 	r.cli("pause", id)
-	pending(id, "compute processes")
-	set("busy")
-	clear("active")
-	pending(id, "120 MiB")
-	set("unknown")
-	clear("busy")
-	pending(id, "GPU idle check")
-	// A drifted policy must not adopt the prior Attempt on restart.
-	grant := node + "/runtime-native-gpu.json"
-	raw, err := os.ReadFile(grant)
-	must(err)
-	drift := strings.Replace(string(raw), `"idle_mib":1`, `"idle_mib":2`, 1)
-	if drift == string(raw) {
-		t.Fatal("missing fixture baseline")
-	}
-	r.stop("w")
-	must(os.WriteFile(grant, []byte(drift), 0600))
-	clear("unknown")
-	r.start("w")
-	pending(id, "GPU approval")
-	r.wait("v", func(st api.Status) bool {
-		if j := st.Jobs[next]; j == nil || j.Started || j.Allocation != nil || j.Latest() != nil {
-			t.Fatal("successor admitted before release")
-		}
-		return true
-	})
-	r.stop("w")
-	must(os.WriteFile(grant, raw, 0600))
-	r.start("w")
 	r.wait("v", func(st api.Status) bool { j := st.Jobs[id]; return j.Status() == "paused" && j.Allocation == nil })
 	if j := released(next); j.Result != control.Succeeded {
 		t.Fatal("successor", j.Result, j.Problem)
 	}
-	t.Log("exclusive handoff, restart, interrupt, process, memory, unavailable sample and drift barriers passed")
+	t.Log("exclusive handoff, restart and interrupt passed")
 	r.cli("resume", id)
 	j := released(id)
 	if j.Result != control.Succeeded || len(j.Attempts) != 2 {
 		t.Fatal(j.Result, j.Problem)
 	}
 	r.cli("job", "export", id, r.dir+"/export")
-	data, err := os.ReadFile(r.dir + "/export/events")
+	data, err = os.ReadFile(r.dir + "/export/events")
 	must(err)
 	if string(data) != "pause\nresume\nfinalize\n" {
 		t.Fatalf("events %q", data)
@@ -212,12 +163,9 @@ finalize="echo finalize >>outputs/events"
 	}
 	id = submit("killed")
 	running(id)
-	set("busy")
 	r.cli("kill", id)
-	pending(id, "120 MiB")
-	clear("busy")
 	released(id)
-	t.Log("cancel and forced stop with delayed handoff passed")
+	t.Log("cancel and forced stop passed")
 	id = submit("preempted")
 	running(id)
 	urgent := strings.Fields(r.cli("submit", r.file("urgent.toml", `name="urgent"
@@ -226,6 +174,7 @@ priority=99
 ram="64 MiB"
 exclusive="gpu"
 [requires.gpu]
+model="NVIDIA Test"
 vram="32 MiB"
 [commands]
 start="exec /bin/true"
@@ -247,6 +196,7 @@ start="exec /bin/true"
 ram="64 MiB"
 exclusive="gpu"
 [requires.gpu]
+model="NVIDIA Test"
 vram="32 MiB"
 [commands]
 start="exit 13"

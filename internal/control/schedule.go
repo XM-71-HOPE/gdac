@@ -17,17 +17,19 @@ type Facts struct {
 	StorageOps          bool        `json:"storage_ops,omitempty"`
 	Policy              *NodePolicy `json:"node_policy,omitempty"`
 	// Non-voters (workers and entries) cannot protect a last managed copy.
-	Ephemeral   bool                   `json:"ephemeral,omitempty"`
-	Progress    map[string]string      `json:"progress,omitempty"`
-	DeclineAuto bool                   `json:"decline_auto,omitempty"`
-	SampledAt   int64                  `json:"sampled_at"`
-	Session     string                 `json:"session"`
-	Hardware    scheduler.Node         `json:"hardware"`
-	Prepared    map[string]Preparation `json:"prepared,omitempty"`
+	Ephemeral   bool                     `json:"ephemeral,omitempty"`
+	Progress    map[string]string        `json:"progress,omitempty"`
+	DeclineAuto bool                     `json:"decline_auto,omitempty"`
+	SampledAt   int64                    `json:"sampled_at"`
+	Session     string                   `json:"session"`
+	Hardware    scheduler.Node           `json:"hardware"`
+	Runtimes    map[string]RuntimeStatus `json:"runtimes,omitempty"`
+	Prepared    map[string]Preparation   `json:"prepared,omitempty"`
 }
 
 type Preparation struct {
 	Generation uint64           `json:"generation,omitempty"`
+	Runtime    string           `json:"runtime,omitempty"`
 	Vendor     string           `json:"gpu_vendor,omitempty"`
 	Instance   string           `json:"instance,omitempty"`
 	Inputs     map[string]Input `json:"inputs,omitempty"`
@@ -75,6 +77,9 @@ func (s *State) prepared(j *Job, node string, info Facts) string {
 			return err.Error()
 		}
 	}
+	if why := s.runtimeProblem(j, node, info); why != "" {
+		return why
+	}
 	stale := !j.Started && p.Generation != j.Generation
 	if !stale && p.Problem != "" {
 		return p.Problem
@@ -93,6 +98,9 @@ func (s *State) prepared(j *Job, node string, info Facts) string {
 	}
 	if j.Started && j.Instance != p.Instance {
 		return "original instance unavailable"
+	}
+	if !j.Started && j.Spec.Environment.Package != "" && info.Runtimes != nil && p.Runtime == "" {
+		return "waiting for resolved environment runtime"
 	}
 	if len(j.Requirements()) > 0 {
 		current, _, err := s.Catalog.Resolve(j, node, false, nil)
@@ -451,6 +459,13 @@ func (s *State) Reconcile(f Fleet) error {
 		if a == nil || a.Settled() {
 			continue
 		}
+		// A fresh probe can withdraw a planned start or resume. Only the
+		// executor can settle a grant, and hooks for live attempts still run.
+		if a.Main.Pending() && a.Uncertain == "" && f.Live(a.Node) && f[a.Node].RuntimeProblem(j) != "" {
+			a.Main.Phase, a.Main.Detail = Sealed, runtimeWithdrawn
+			j.Revision++
+			j.advance()
+		}
 		for _, op := range a.Commands() {
 			if op.Phase != Ready || op.Owner != f[a.Node].Session {
 				continue
@@ -551,7 +566,11 @@ func (s *State) assignDispatch(f Fleet, d scheduler.Dispatch, claim scheduler.Al
 	if !j.Started {
 		j.Instance, j.Inputs = prep.Instance, prep.Inputs
 	}
+	resolved := f[d.Node].runtimeName(j)
 	a := j.assign(d.Node, d.GPUs)
+	if j.Spec.Environment.Package != "" {
+		a.Runtime = resolved
+	}
 	claim.Attempt = a.ID
 	j.Allocation = &claim
 	j.Problem = ""
