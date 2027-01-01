@@ -30,6 +30,7 @@ import (
 
 type server struct {
 	runtimes    *runcheck.Monitor
+	probes      *runcheck.Snapshot
 	scratch     scratchQueue
 	publishing  *publicationScan
 	gcMu        sync.Mutex
@@ -281,7 +282,7 @@ func fleet(v cluster.View, st *control.State) (control.Fleet, error) {
 }
 
 func (s *server) tick(parent context.Context) error {
-	s.facts.Runtimes = s.runtimes.Snapshot()
+	s.refreshRuntimes()
 	ctx, cancel := context.WithTimeout(parent, 4*time.Second)
 	defer cancel()
 	if s.entry != nil {

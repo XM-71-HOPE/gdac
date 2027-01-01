@@ -16,6 +16,10 @@ unset LD_PRELOAD LD_LIBRARY_PATH
 umask 022
 dir="$temp/image"
 mkdir -p "$dir"/{bin,lib,lib64,usr/bin,usr/lib,usr/lib64,proc,sys,dev,tmp,etc}
+# Only the storage test uses these IDs, outside the normal UID pool. Never copy
+# host account databases into the guest.
+printf '%s\n' 'root:x:0:0:root:/root:/bin/sh' 'fixture:x:52200:52201::/:/bin/false' >"$dir/etc/passwd"
+printf '%s\n' 'root:x:0:' 'occupied:x:52201:fixture' >"$dir/etc/group"
 if [[ -n ${GDAC_REPLAY_BIN:-} ]]; then
     # Use the verified archive's executables unchanged. Only the harness
     # below gets the lab tag. Never fall back to rebuilding a missing file.

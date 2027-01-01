@@ -316,6 +316,11 @@ After fixing the host, run `gdac runtime check NAME` on that machine.
 A queued job can proceed when the next report reaches the scheduler.
 The name may be unknown until the node reads an environment package.
 
+For a resume, check the original environment too. A node reporting
+`available (unix)` can accept new Native jobs while a paused job
+[waits for Bubblewrap](website/src/content/docs/guides/runtime-setup.md#waiting-for-the-original-backend).
+Restore the original backend and refresh the affected runtime on that node.
+
 After submitting, use `gdac job JOB` for one job or `gdac plan --live` for
 the whole queue. When no placement is possible, look for the reason next
 to each node. For example, a job requesting 32 GiB per GPU might see

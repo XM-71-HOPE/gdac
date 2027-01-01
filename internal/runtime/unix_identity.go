@@ -21,9 +21,7 @@ import (
 // The administrator reserves these local IDs exclusively for one node.
 // No account creation, automatic reuse or remote credential selection.
 type uidPool struct {
-	First uint32 `json:"first_uid"`
-	Last  uint32 `json:"last_uid"`
-	Read  uint32 `json:"read_gid"`
+	First, Last, Read uint32
 }
 type jobIdentity struct {
 	UID  uint32
@@ -45,7 +43,8 @@ func (b Backend) identities() (uidPool, error) {
 	return p, p.validate()
 }
 
-func (b Backend) pool() (uidPool, error) {
+// Both execution and managed storage require the same trusted node path.
+func (b Backend) localPool() (uidPool, error) {
 	if !b.AllowUnsandboxed {
 		return uidPool{}, errors.New("unsandboxed execution disabled")
 	}
@@ -68,6 +67,14 @@ func (b Backend) pool() (uidPool, error) {
 	traversable := st.Mode&07777 == 0710 && st.Gid == p.Read
 	if !private && !traversable {
 		return p, errors.New("unexpected node directory permissions")
+	}
+	return p, nil
+}
+
+func (b Backend) pool() (uidPool, error) {
+	p, err := b.localPool()
+	if err != nil {
+		return p, err
 	}
 	if err := p.checkAccounts("/etc"); err != nil {
 		return p, err
@@ -366,9 +373,12 @@ func (b Backend) PrepareObject(stage string) error {
 	if !packages.DigestOK(filepath.Base(stage)) || filepath.Dir(stage) != filepath.Join(store, "staging") {
 		return errors.New("unexpected package staging path")
 	}
-	pool, err := b.pool()
-	if err != nil {
-		return err
+	// Receiving an object does not require an executable UID or an entire
+	// mapped pool. If we cannot vouch for the read group, install privately.
+	// A retry may contain group-readable files from an interrupted install.
+	pool, err := b.localPool()
+	if err != nil || pool.checkReadGroup("/etc", "/proc/self/gid_map") != nil {
+		return readGroupTree(stage, 0, false)
 	}
 	return readGroupTree(stage, pool.Read, false)
 }

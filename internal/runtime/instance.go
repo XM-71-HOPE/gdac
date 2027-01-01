@@ -38,6 +38,17 @@ func (b Backend) instancePath(id string) (string, error) {
 }
 
 func (b Backend) CheckInstance(id, job string) (Instance, error) {
+	return b.CheckPrepared(id, job, nil)
+}
+
+// ErrBackendUnavailable is reversible. In particular, a different backend
+// being ready for new jobs never migrates or invalidates an existing one.
+var ErrBackendUnavailable = errors.New("original instance backend unavailable")
+
+// CheckPrepared additionally checks the last local probe, if present. Check
+// the instance itself first so a missing environment keeps its normal result.
+// Execution still performs all live identity checks independently.
+func (b Backend) CheckPrepared(id, job string, bindings map[string]Availability) (Instance, error) {
 	var inst Instance
 	root, err := b.instancePath(id)
 	if err != nil {
@@ -52,11 +63,6 @@ func (b Backend) CheckInstance(id, job string) (Instance, error) {
 	if err := inst.checkSeal(root); err != nil {
 		return Instance{}, err
 	}
-	if inst.Unix != nil {
-		if err := b.checkLease(inst.Job, inst.Unix); err != nil {
-			return Instance{}, err
-		}
-	}
 	if inst.Base != "" || !domain.Enabled(inst.Env.Writable) {
 		if !validBase(inst) {
 			return Instance{}, errors.New("invalid shared environment")
@@ -70,6 +76,18 @@ func (b Backend) CheckInstance(id, job string) (Instance, error) {
 	if inst.Env.Runtime == "venv" {
 		if _, err := os.Stat(filepath.Join(root, "venv", "bin", "python")); err != nil {
 			return inst, err
+		}
+	}
+	name := inst.Env.Runtime
+	if name == "" {
+		name = "native"
+	}
+	if bindings != nil && !bindings[name].Supports(inst) {
+		return inst, ErrBackendUnavailable
+	}
+	if inst.Unix != nil {
+		if err := b.checkLease(inst.Job, inst.Unix); err != nil {
+			return Instance{}, err
 		}
 	}
 	return inst, nil

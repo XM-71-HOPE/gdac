@@ -15,10 +15,36 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// Probe is a read-only, bounded check of the built-in runtime. It neither
+// Availability keeps local evidence for existing instances separately from
+// the preferred backend advertised for new work. It grants no execution rights.
+type Availability struct {
+	Preferred string
+	unixReady bool
+}
+
+func (a Availability) Supports(i Instance) bool {
+	switch i.Env.Runtime {
+	case "", "native", "venv":
+		if i.Unix != nil {
+			return a.Preferred == "unix" || a.unixReady
+		}
+		return a.Preferred == "bubblewrap"
+	case "docker":
+		return a.Preferred == "docker"
+	}
+	return false
+}
+
+// Probe reports the default for new work.
+func (b Backend) Probe(ctx context.Context, name string) (string, error) {
+	a, err := b.ProbeAvailability(ctx, name)
+	return a.Preferred, err
+}
+
+// ProbeAvailability is a read-only, bounded check of the built-in runtime. It neither
 // prepares an instance nor allocates an identity. Errors are shared with
 // other nodes, so never include command output, local paths or IDs.
-func (b Backend) Probe(ctx context.Context, name string) (string, error) {
+func (b Backend) ProbeAvailability(ctx context.Context, name string) (Availability, error) {
 	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
 	switch name {
@@ -27,40 +53,53 @@ func (b Backend) Probe(ctx context.Context, name string) (string, error) {
 		// Container creation and image inspection use that same environment.
 		cmd := exec.CommandContext(ctx, "docker", "version", "--format", "{{.Server.Version}}")
 		if err := cmd.Run(); err != nil {
-			return "", errors.New("Docker CLI or engine unavailable")
+			return Availability{}, errors.New("Docker CLI or engine unavailable")
 		}
-		return "docker", nil
+		return Availability{Preferred: "docker"}, nil
 	case "native", "venv":
 	default:
-		return "", errors.New("unknown runtime")
+		return Availability{}, errors.New("unknown runtime")
 	}
 	var uv string
 	if name == "venv" {
 		path, err := exec.LookPath("uv")
 		if err != nil || !filepath.IsAbs(path) {
-			return "", errors.New("uv executable unavailable")
+			return Availability{}, errors.New("uv executable unavailable")
 		}
 		uv = path
 	}
 	ok, err := bubblewrapAvailable(ctx)
 	if err != nil {
-		return "", errors.New("Bubblewrap check failed")
+		return Availability{}, errors.New("Bubblewrap check failed")
 	}
 	if ok {
-		return "bubblewrap", nil
+		// An existing Unix instance may still need its original backend.
+		// Check it on the same refresh without changing the preference.
+		a := Availability{Preferred: "bubblewrap"}
+		if b.AllowUnsandboxed {
+			a.unixReady = b.probeUnix(ctx, uv) == nil
+		}
+		return a, nil
 	}
+	if err := b.probeUnix(ctx, uv); err != nil {
+		return Availability{}, err
+	}
+	return Availability{Preferred: "unix"}, nil
+}
+
+func (b Backend) probeUnix(ctx context.Context, uv string) error {
 	if !b.AllowUnsandboxed {
-		return "", errors.New("Bubblewrap unavailable and unsandboxed execution disabled")
+		return errors.New("Bubblewrap unavailable and unsandboxed execution disabled")
 	}
 	if os.Geteuid() != 0 {
-		return "", errors.New("Unix execution requires gdacd running as root")
+		return errors.New("Unix execution requires gdacd running as root")
 	}
 	p, err := b.pool()
 	if err != nil {
-		return "", errors.New("unsafe node directory or unavailable Unix identities")
+		return errors.New("unsafe node directory or unavailable Unix identities")
 	}
 	if err := checkAliasParent(); err != nil {
-		return "", errors.New("Unix execution requires a protected temporary directory")
+		return errors.New("Unix execution requires a protected temporary directory")
 	}
 	// The daemon will grant search permission on its own node directory
 	// when it prepares the first job. Its ancestors must already work.
@@ -69,20 +108,20 @@ func (b Backend) Probe(ctx context.Context, name string) (string, error) {
 		s := Session{Unix: &jobIdentity{uid, p.Read}, Work: parent, Instance: uv}
 		cmd, err := restrictedCommandContext(ctx, s, "probe")
 		if err != nil {
-			return "", errors.New("cannot create Unix execution helper")
+			return errors.New("cannot create Unix execution helper")
 		}
 		if err := cmd.Run(); err != nil {
 			var pathErr *os.PathError
 			if errors.As(err, &pathErr) && errors.Is(err, os.ErrPermission) {
-				return "", errors.New("Job UID cannot traverse node parent or executable path. Keep both outside private home directories")
+				return errors.New("Job UID cannot traverse node parent or executable path. Keep both outside private home directories")
 			}
-			return "", errors.New("Unix identity cannot start the runtime or traverse the node parent")
+			return errors.New("Unix identity cannot start the runtime or traverse the node parent")
 		}
 		if p.First == p.Last {
 			break
 		}
 	}
-	return "unix", nil
+	return nil
 }
 
 // Only a missing executable or a capability denial during this fixed
@@ -152,9 +191,23 @@ func CheckUnixNodePath(dir string) error {
 // Local account tables can disprove a reservation, not prove one. The
 // administrator also reserves the pool against NSS and other deployments.
 func (p uidPool) checkAccounts(dir string) error {
+	return p.checkReservations(dir, false)
+}
+
+func (p uidPool) checkReadGroup(dir, gidMap string) error {
+	if err := p.validate(); err != nil {
+		return err
+	}
+	if err := p.checkReservations(dir, true); err != nil {
+		return err
+	}
+	return checkIDMap(gidMap, p.Read, p.Read, 0)
+}
+
+func (p uidPool) checkReservations(dir string, groupOnly bool) error {
 	for _, name := range []string{"passwd", "group"} {
 		f, err := os.Open(filepath.Join(dir, name))
-		if errors.Is(err, os.ErrNotExist) {
+		if !groupOnly && errors.Is(err, os.ErrNotExist) {
 			continue
 		}
 		if err != nil {
@@ -165,18 +218,24 @@ func (p uidPool) checkAccounts(dir string) error {
 		for scan.Scan() {
 			cols := strings.Split(scan.Text(), ":")
 			if len(cols) < 4 {
+				if groupOnly && strings.TrimSpace(scan.Text()) != "" && !strings.HasPrefix(scan.Text(), "#") {
+					return errors.New("cannot verify local group membership")
+				}
 				continue
 			}
 			for _, idx := range []int{2, 3} {
-				if name == "group" && idx == 3 {
+				if name == "group" && idx == 3 || groupOnly && name == "passwd" && idx == 2 {
 					continue
 				}
 				n, err := strconv.ParseUint(cols[idx], 10, 32)
 				if err != nil {
+					if groupOnly {
+						return errors.New("cannot verify local group ID")
+					}
 					continue
 				}
 				id := uint32(n)
-				if id >= p.First && id <= p.Last || id == p.Read && (name == "passwd" && idx == 3 || name == "group" && cols[3] != "") {
+				if !groupOnly && id >= p.First && id <= p.Last || id == p.Read && (name == "passwd" && idx == 3 || name == "group" && cols[3] != "") {
 					return fmt.Errorf("reserved ID %d conflicts with a local account or group", id)
 				}
 			}

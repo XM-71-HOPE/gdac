@@ -163,6 +163,7 @@ func readGroupTree(path string, gid uint32, venv bool) error {
 		return err
 	}
 	defer root.Close()
+	owner := uint32(os.Geteuid())
 	var visit func(*os.File) error
 	visit = func(f *os.File) error {
 		var st unix.Stat_t
@@ -204,8 +205,16 @@ func readGroupTree(path string, gid uint32, venv bool) error {
 		default:
 			return errors.New("unsupported shared input type")
 		}
-		if !venv && st.Uid != 0 {
+		if !venv && (st.Uid != owner || gid != 0 && owner != 0) {
 			return errors.New("managed package owner mismatch")
+		}
+		if !venv && gid == 0 {
+			// Private staging can be resumed after a failed group handoff.
+			// Only remove access. Never add owner bits or change ownership.
+			if st.Mode&07077 == 0 {
+				return nil
+			}
+			return f.Chmod(os.FileMode(st.Mode & 0700))
 		}
 		if st.Uid == 0 && st.Gid == gid && st.Mode&07777 == uint32(mode) {
 			return nil

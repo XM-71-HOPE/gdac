@@ -48,6 +48,13 @@ func (s *server) hardware(ctx context.Context) scheduler.Node {
 }
 
 func (s *server) verify(j *control.Job) error {
+	// Wait for the voter to withdraw a pending start. An existing grant,
+	// running command or release is independent of current probe results.
+	if j.Latest().Main.Pending() {
+		if why := s.facts.RuntimeProblem(j); why != "" {
+			return errors.New(why)
+		}
+	}
 	n := s.hardware(context.Background())
 	if n.Unavailable != "" {
 		return errors.New(n.Unavailable)
@@ -202,6 +209,55 @@ func runtimeName(env domain.Environment) string {
 	return env.Runtime
 }
 
+func instanceKey(j *control.Job, inputs map[string]control.Input, paths map[string]string) string {
+	data, _ := json.Marshal([]any{inputs, paths})
+	sum := sha256.Sum256(data)
+	return fmt.Sprintf("%s-g%d-%x", j.ID, j.Generation, sum[:12])
+}
+
+// Publish the inventory and per-instance verdicts together, including the
+// Worker poll that precedes its next updateFacts. Never mutate a cached build.
+func (s *server) refreshRuntimes() {
+	next := s.runtimes.Current()
+	if next == nil || next == s.probes {
+		return
+	}
+	s.probes, s.facts.Runtimes = next, next.Runtimes
+	s.facts.Prepared = maps.Clone(s.facts.Prepared)
+	// Cold-cache observations are not completed builds. Re-enter normal
+	// preparation (and input verification) after the next probe.
+	cold := func(_ string, p control.Preparation) bool {
+		return p.Instance == "" && p.Problem == control.InstanceUnavailable
+	}
+	maps.DeleteFunc(s.preparing, cold)
+	maps.DeleteFunc(s.facts.Prepared, cold)
+	for id, p := range s.facts.Prepared {
+		if p.Instance != "" {
+			s.facts.Prepared[id] = s.instanceReport(id, p)
+		}
+	}
+}
+
+func (s *server) instanceReport(job string, p control.Preparation) control.Preparation {
+	var bindings map[string]runtime.Availability
+	if s.probes != nil {
+		bindings = s.probes.Bindings
+	}
+	inst, err := s.executor.Backend.CheckPrepared(p.Instance, job, bindings)
+	p.Problem = ""
+	switch {
+	case err == nil:
+		p.Runtime = runtimeName(inst.Env)
+	case errors.Is(err, runtime.ErrBackendUnavailable):
+		p.Runtime, p.Problem = runtimeName(inst.Env), control.InstanceUnavailable
+	case !errors.Is(err, os.ErrNotExist):
+		p.Problem = err.Error()
+	}
+	// A missing instance is still handled by the normal execution failure
+	// path. In particular it is not a reason to wait for another refresh.
+	return p
+}
+
 func (s *server) updateFacts(ctx context.Context, st *control.State, fleet control.Fleet, order []string, workerSets map[string]*scheduler.GPUSet) {
 	s.catalog = st.Catalog
 	for len(s.completed) > 0 {
@@ -309,14 +365,9 @@ func (s *server) updateFacts(ctx context.Context, st *control.State, fleet contr
 			out[id] = control.Preparation{Generation: j.Generation, Problem: err.Error()}
 			continue
 		}
-		if j.Started {
-			p := control.Preparation{Instance: j.Instance, Inputs: j.Inputs}
-			if inst, err := s.executor.Backend.CheckInstance(j.Instance, j.ID); err == nil {
-				p.Runtime = runtimeName(inst.Env)
-			} else if !errors.Is(err, os.ErrNotExist) {
-				p.Problem = err.Error()
-			}
-			out[id] = p
+		if j.Started || j.Allocation != nil {
+			p := control.Preparation{Generation: j.Generation, Instance: j.Instance, Inputs: j.Inputs}
+			out[id] = s.instanceReport(id, p)
 			continue
 		}
 		paths, err := s.resolved(st.Catalog, inputs)
@@ -324,15 +375,23 @@ func (s *server) updateFacts(ctx context.Context, st *control.State, fleet contr
 			out[id] = control.Preparation{Generation: j.Generation, Problem: err.Error()}
 			continue
 		}
-		data, _ := json.Marshal([]any{inputs, paths})
-		sum := sha256.Sum256(data)
-		instance := fmt.Sprintf("%s-g%d-%x", id, j.Generation, sum[:12])
+		instance := instanceKey(j, inputs, paths)
 		if p, ok := s.preparing[instance]; ok {
 			// A package can reveal a missing runtime only after resolution. A new
 			// positive probe unblocks that preparation without a manual job retry.
-			if p.Instance == "" && p.Runtime != "" && !p.Failed && s.facts.RuntimeIssue(p.Runtime) == "" {
+			switch {
+			case p.Instance != "" && s.probes != nil:
+				if prev := s.facts.Prepared[id]; prev.Instance == p.Instance {
+					p.Problem = prev.Problem
+				} else {
+					p = s.instanceReport(id, p)
+				}
+				out[id] = p
+				continue
+			case p.Instance == "" && p.Runtime != "" && !p.Failed &&
+				p.Problem != control.InstanceUnavailable && s.facts.RuntimeIssue(p.Runtime) == "":
 				delete(s.preparing, instance)
-			} else {
+			default:
 				out[id] = p
 				continue
 			}
@@ -342,6 +401,20 @@ func (s *server) updateFacts(ctx context.Context, st *control.State, fleet contr
 		}
 		if rank[id] == 0 || remaining <= 0 {
 			continue
+		}
+		// After a daemon restart the preparation cache is empty but an
+		// instance may already exist on disk. Wait for its original backend
+		// before attempting to reuse it, without recording a failed build.
+		if s.probes != nil {
+			p := s.instanceReport(id, control.Preparation{Generation: j.Generation, Instance: instance, Inputs: inputs})
+			if p.Problem == control.InstanceUnavailable {
+				// No fresh verification yet. A refresh cannot promote this
+				// observation into a completed preparation.
+				p.Instance = ""
+				s.preparing[instance] = p
+				out[id] = p
+				continue
+			}
 		}
 		remaining--
 		verify := s.verifier(inputs, paths)

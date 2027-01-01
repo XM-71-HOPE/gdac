@@ -72,6 +72,35 @@ Alpha 4 passed 32. The other checks skipped by version. The Alpha 4
 loopback run passed eight exercises and skipped the Beta 1 placement
 exercise.
 
+### Pre-release review (T92a–b)
+
+The [daemon tests](internal/daemon/runtime_binding_test.go) cover a Native
+or venv instance that needs Bubblewrap while the node offers Unix for new
+jobs. They also cover a daemon restart with an empty preparation cache.
+Refreshing a runtime can't substitute for verifying the inputs. The
+[control tests](internal/control/runtime_test.go) check that a preempted job
+keeps its reservation and that a grant already issued stays valid.
+
+All three [offline QEMU profiles](integration/testdata/unix_lab/replay.sh)
+passed with both the fixture builds and the executables from `make build`.
+In the [lifecycle test](integration/unix_lab_test.go) a Unix
+job lost access to a parent directory while paused. A simulated Bubblewrap
+probe succeeded. The job waited until access was restored and resumed under
+its original Unix identity. The storage test interrupted an import after
+granting group read access, with a conflicting execution UID in the guest.
+On retry the read group was occupied. The import finished with a verified
+private copy and left the source permissions unchanged. The conflicting
+test IDs are outside the default pool used by the simulated GPU profile.
+
+The [dashboard test](cmd/gdac/tui_command_test.go) checked completion,
+help and rejection of local runtime operations before confirmation or
+history recording. The two T92 loopback tests passed again with
+`GDAC_RACE_DAEMONS=1`. The integrated changes passed `go test ./...`,
+`go test -race ./...` and `go vet ./...` with a 15-minute test timeout.
+The site built 36 pages and passed 32 offline
+checks and nine loopback exercises. This review used no physical GPU.
+The AutoDL results below apply to the earlier build identified by digest.
+
 ### AutoDL acceptance on the Unix backend (T91h)
 
 On January 1, 2027 we ran nine GDAC jobs on one rented RTX 4080 SUPER.

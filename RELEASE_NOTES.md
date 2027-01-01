@@ -39,6 +39,10 @@ Jobs run under separate Unix identities. Linked files keep their host
 permissions and jobs must respect GPU assignments. This option is
 off by default. Earlier experimental grants don't enable it.
 
+Resuming a job still requires its original backend. If that backend
+is temporarily unavailable, GDAC waits. After repairing it, run
+`gdac runtime check NAME` on the original node.
+
 When running in a container, GDAC now accounts for visible cgroup memory
 limits and usage. A job that used to fit on paper may now wait for RAM.
 Check the node's budget with `gdac node inspect NODE`.

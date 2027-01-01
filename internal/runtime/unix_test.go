@@ -13,6 +13,7 @@ import (
 	"testing/fstest"
 
 	"gdac/internal/local"
+	"gdac/internal/packages"
 	"golang.org/x/sys/unix"
 )
 
@@ -273,5 +274,83 @@ func TestUnixNvidiaMapping(t *testing.T) {
 	fake.path += "-alias"
 	if err := fake.check(); !errors.Is(err, unix.ELOOP) {
 		t.Fatalf("device redirect: %v", err)
+	}
+}
+
+func TestPrivateReceiptT92b(t *testing.T) {
+	src := t.TempDir()
+	if err := os.Mkdir(filepath.Join(src, "data"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"data/input", "script"} {
+		mode := os.FileMode(0600)
+		if name == "script" {
+			mode = 0700
+		}
+		if err := os.WriteFile(filepath.Join(src, name), []byte(name), mode); err != nil {
+			t.Fatal(err)
+		}
+	}
+	m, err := packages.Scan(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id, _, err := m.Identify()
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := t.TempDir()
+	b := Backend{Root: filepath.Join(root, "work"), AllowUnsandboxed: true, UnixFirst: 45101, UnixLast: 45102, UnixReadGID: 45101}
+	store := packages.Store{Root: filepath.Join(root, "packages"), PrepareObject: b.PrepareObject}
+	if err := store.Import(src, m, id); err != nil {
+		t.Fatal(err)
+	}
+	// Emulate an interrupted finalization after some entries were shared.
+	// Exercise the private path as the current test user, without chown.
+	stage := filepath.Join(store.Root, "staging", id)
+	if err := os.Rename(store.Path(id), stage); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"", "data", "data/input", "script"} {
+		mode := os.FileMode(0750)
+		if name == "data/input" {
+			mode = 0640
+		}
+		if err := os.Chmod(filepath.Join(stage, name), mode); err != nil {
+			t.Fatal(err)
+		}
+	}
+	store.PrepareObject = func(path string) error { return readGroupTree(path, 0, false) }
+	if err := store.Receive(m, id, func(_ int, _ packages.Entry) (io.ReadCloser, error) {
+		t.Fatal("refetched verified staging content")
+		return nil, nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"", "data", "data/input", "script"} {
+		info, err := os.Stat(filepath.Join(store.Path(id), name))
+		if err != nil || info.Mode().Perm()&0077 != 0 {
+			t.Fatal("not private", name, info, err)
+		}
+	}
+	if err := packages.Verify(store.Path(id), id); err != nil {
+		t.Fatal(err)
+	}
+	// Neither a symlink nor a hard link can change an external file's mode.
+	external := filepath.Join(src, "script")
+	if err := os.Chmod(external, 0750); err != nil {
+		t.Fatal(err)
+	}
+	for _, link := range []func(string, string) error{os.Symlink, os.Link} {
+		dir := t.TempDir()
+		if err := link(external, filepath.Join(dir, "link")); err != nil {
+			t.Fatal(err)
+		}
+		if readGroupTree(dir, 0, false) == nil {
+			t.Fatal("accepted external link")
+		}
+		if st, err := os.Stat(external); err != nil || st.Mode().Perm() != 0750 {
+			t.Fatal("changed source", err)
+		}
 	}
 }

@@ -21,7 +21,7 @@ type characterDevice struct {
 	major, minor uint32
 }
 
-// Resolve the approved UUID from the kernel driver, independently of
+// Resolve the allocated UUID from the kernel driver, independently of
 // CUDA_VISIBLE_DEVICES. Do not assume the CLI index equals the minor.
 func nvidiaMapping(sys fs.FS, uuid string) ([]characterDevice, error) {
 	if !fullNVIDIA.MatchString(uuid) {

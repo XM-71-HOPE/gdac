@@ -28,24 +28,36 @@ type Report struct {
 	Runtimes map[string]control.RuntimeStatus `json:"runtimes"`
 }
 
-type probeFunc func(context.Context, string) (string, error)
+// Snapshot pairs the public inventory with the local evidence for pinned
+// instances. Only the per-instance verdict goes to the control plane.
+type Snapshot struct {
+	Runtimes map[string]control.RuntimeStatus
+	Bindings map[string]runtime.Availability
+}
+
+type probeFunc func(context.Context, string) (runtime.Availability, error)
 type Monitor struct {
 	node   string
 	probe  probeFunc
-	latest atomic.Pointer[Report]
+	latest atomic.Pointer[Snapshot]
 }
 
 func New(b runtime.Backend) *Monitor {
-	return &Monitor{node: b.Node, probe: b.Probe}
+	return &Monitor{node: b.Node, probe: b.ProbeAvailability}
 }
 
 // Each snapshot is immutable so a long probe cannot block heartbeats or race
 // an in-flight preparation. A refresh of one runtime leaves its peers intact.
+func (m *Monitor) Current() *Snapshot {
+	if m == nil {
+		return nil
+	}
+	return m.latest.Load()
+}
+
 func (m *Monitor) Snapshot() map[string]control.RuntimeStatus {
-	if m != nil {
-		if r := m.latest.Load(); r != nil {
-			return r.Runtimes
-		}
+	if r := m.Current(); r != nil {
+		return r.Runtimes
 	}
 	return nil
 }
@@ -60,6 +72,7 @@ func (m *Monitor) Refresh(ctx context.Context, target string) Report {
 	ctx, cancel := context.WithTimeout(ctx, 4*time.Second)
 	defer cancel()
 	rs := make([]control.RuntimeStatus, len(names))
+	bindings := make([]runtime.Availability, len(names))
 	var wg sync.WaitGroup
 	for i, name := range names {
 		wg.Go(func() {
@@ -67,20 +80,23 @@ func (m *Monitor) Refresh(ctx context.Context, target string) Report {
 			if err != nil {
 				rs[i] = control.RuntimeStatus{Status: control.RuntimeUnavailable, Reason: err.Error()}
 			} else {
-				rs[i] = control.RuntimeStatus{Status: control.RuntimeAvailable, Backend: backend}
+				rs[i] = control.RuntimeStatus{Status: control.RuntimeAvailable, Backend: backend.Preferred}
+				bindings[i] = backend
 			}
 		})
 	}
 	wg.Wait()
-	all := maps.Clone(m.Snapshot())
-	if all == nil {
-		all = make(map[string]control.RuntimeStatus)
+	all := &Snapshot{Runtimes: make(map[string]control.RuntimeStatus), Bindings: make(map[string]runtime.Availability)}
+	if prev := m.Current(); prev != nil {
+		maps.Copy(all.Runtimes, prev.Runtimes)
+		maps.Copy(all.Bindings, prev.Bindings)
 	}
 	result := Report{Node: m.node, Runtimes: make(map[string]control.RuntimeStatus)}
 	for i, name := range names {
 		result.Runtimes[name] = rs[i]
-		all[name] = rs[i]
+		all.Runtimes[name] = rs[i]
+		all.Bindings[name] = bindings[i]
 	}
-	m.latest.Store(&Report{Node: m.node, Runtimes: all})
+	m.latest.Store(all)
 	return result
 }

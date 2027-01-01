@@ -7,7 +7,10 @@ const (
 	RuntimeUnavailable  = "unavailable"
 	RuntimeUnconfigured = "unconfigured"
 
-	runtimeWithdrawn = "runtime unavailable before execution"
+	// InstanceUnavailable is a transient preparation report. Like a missing
+	// runtime it can withdraw a pending main, never a grant or a live hook.
+	InstanceUnavailable = "original instance backend unavailable"
+	runtimeWithdrawn    = "runtime unavailable before execution"
 )
 
 // RuntimeStatus describes a local probe. Backend and Reason are diagnostics.
@@ -65,7 +68,17 @@ func (f Facts) runtimeName(j *Job) string {
 // Native. Its definition determines the runtime once verified on this node.
 func (f Facts) RuntimeProblem(j *Job) string {
 	if name := f.runtimeName(j); name != "" {
-		return f.RuntimeIssue(name)
+		if why := f.RuntimeIssue(name); why != "" {
+			return why
+		}
+		p := f.Prepared[j.ID]
+		if p.Problem == InstanceUnavailable {
+			pinned := j.Started || j.Allocation != nil
+			if pinned && p.Instance != "" && p.Instance == j.Instance || !pinned && p.Generation == j.Generation {
+				return InstanceUnavailable
+			}
+		}
+		return ""
 	}
 	if f.Runtimes != nil {
 		for _, r := range f.Runtimes {

@@ -41,6 +41,7 @@ func TestUnixWorkerLab(t *testing.T) {
 	m, err := packages.Scan(inbox + "/sample")
 	must(err)
 	if os.Getenv("GDAC_UNIX_QEMU") == "1" {
+		t.Run("storage", testUnixStorageT92b)
 		r.cliExit(1, "node", "allow-unsandboxed", "off", "--dir", node)
 		var cfg config.Node
 		must(local.Read(node+"/config.json", &cfg))
@@ -240,15 +241,45 @@ finalize="test -f outputs/resumed"
 		return len(b) > 0
 	})
 	r.stop("w")
+	guest := os.Getenv("GDAC_UNIX_QEMU") == "1"
+	if guest {
+		t.Setenv("PATH", root+":"+os.Getenv("PATH"))
+	}
 	r.start("w")
 	r.wait("v", func(st api.Status) bool {
 		return st.Health["w"].Readiness == "ready" && st.Jobs[cycle].Status() == "running"
 	})
 	r.cli("pause", cycle)
 	r.wait("v", func(st api.Status) bool { j := st.Jobs[cycle]; return j.Status() == "paused" && j.Allocation == nil })
+	if guest {
+		// T92a. Simulate a successful Bubblewrap probe, never a command.
+		// The paused Unix instance must wait while its UID cannot reach
+		// the node, even though Native is available for new jobs.
+		must(os.WriteFile(root+"/bwrap", []byte("#!/bin/sh\nfor arg do :; done\ntest \"$arg\" = /bin/true\n"), 0700))
+		must(os.Chmod(root, 0700))
+		r.cli("runtime", "check", "native", "--dir", node)
+		r.wait("v", func(st api.Status) bool {
+			return st.Fleet["w"].Runtimes["native"].Backend == "bubblewrap"
+		})
+	}
 	r.cli("resume", cycle)
+	if guest {
+		s := r.wait("v", func(st api.Status) bool {
+			return st.Fleet["w"].Prepared[cycle].Problem == control.InstanceUnavailable || len(st.Jobs[cycle].Attempts) > 1
+		})
+		if j := s.Jobs[cycle]; j.Result != "" || j.Allocation != nil || len(j.Attempts) != 1 {
+			t.Fatalf("dispatched or closed while Unix unavailable: status=%s attempts=%d", j.Status(), len(j.Attempts))
+		}
+		must(os.Chmod(root, 0710))
+		r.cli("runtime", "check", "native", "--dir", node)
+	}
 	if j := done(cycle); len(j.Attempts) != 2 {
 		t.Fatalf("unexpected attempt count after resume: %d", len(j.Attempts))
+	}
+	if guest {
+		must(os.Remove(root + "/bwrap"))
+		checkRuntime(t, r, node, "available")
+		t.Log("Unix instance waited and resumed under the original UID while a simulated Bubblewrap probe succeeded")
 	}
 	t.Log("import, controller restart, same-job signaling, pause and resume verified")
 	failure := strings.Fields(r.cli("submit", r.file("failure.toml", `name="failure"
@@ -459,6 +490,53 @@ func assertLabCapabilities(t *testing.T) {
 		t.Logf("test child %s=%016x CAP_SYS_ADMIN=%t", name, bits, admin)
 		if admin {
 			t.Fatalf("unexpected CAP_SYS_ADMIN in %s", name)
+		}
+	}
+}
+
+// The disposable guest has a conflict at UID 52200 and an occupied GID
+// 52201. A pool conflict must not prevent a managed copy from arriving.
+func testUnixStorageT92b(t *testing.T) {
+	node, src := t.TempDir(), t.TempDir()
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	must(os.Chmod(node, 0700))
+	must(os.WriteFile(filepath.Join(node, "config.json"), []byte("{}"), 0600))
+	must(os.WriteFile(filepath.Join(src, "data"), []byte("sample"), 0600))
+	m, err := packages.Scan(src)
+	must(err)
+	digest, _, err := m.Identify()
+	must(err)
+	b := runtime.Backend{Root: filepath.Join(node, "work"), AllowUnsandboxed: true,
+		UnixFirst: 52200, UnixLast: 52200, UnixReadGID: 45120}
+	store := packages.Store{Root: filepath.Join(node, "packages")}
+	// Stop after permissions have been applied, before the atomic rename.
+	store.PrepareObject = func(dir string) error {
+		must(b.PrepareObject(dir))
+		var st unix.Stat_t
+		must(unix.Lstat(filepath.Join(dir, "data"), &st))
+		if st.Gid != b.UnixReadGID || st.Mode&0777 != 0640 {
+			t.Fatalf("safe group was not granted read access: gid=%d mode=%o", st.Gid, st.Mode)
+		}
+		return os.ErrClosed
+	}
+	if err := store.Import(src, m, digest); err != os.ErrClosed {
+		t.Fatalf("expected interrupted install, got %v", err)
+	}
+	// On retry the read group itself is unsafe. Finish the install privately.
+	b.UnixReadGID = 52201
+	store.PrepareObject = b.PrepareObject
+	must(store.Import(src, m, digest))
+	must(packages.Verify(store.Path(digest), digest))
+	for _, path := range []string{store.Path(digest), filepath.Join(store.Path(digest), "data"), filepath.Join(src, "data")} {
+		var st unix.Stat_t
+		must(unix.Lstat(path, &st))
+		if st.Uid != 0 || st.Mode&0077 != 0 {
+			t.Fatalf("expected a private path %s, got uid=%d mode=%o", path, st.Uid, st.Mode)
 		}
 	}
 }

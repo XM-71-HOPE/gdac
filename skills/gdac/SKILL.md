@@ -112,10 +112,14 @@ start = "python inputs/code/train.py --data inputs/books --out outputs/"
   `gdac --json runtime check native`. Inspect `runtimes.native.status` and
   the backend or reason. An unavailable runtime still gives exit code 0.
   A job check can report `runtime_unavailable` based on the last report.
-  Omit `--via` from runtime checks. A running daemon refreshes its report. On a stopped node
-  use the daemon account for a preview. From elsewhere read the latest
-  report with `gdac node inspect NODE`. Built-ins need no setup.
+  Omit `--via` from runtime checks. A running daemon refreshes its report.
+  On a stopped node use the daemon account for a preview. From elsewhere
+  read the latest report with `gdac node inspect NODE`. Built-ins need no setup.
   `gdac runtime setup NAME` doesn't install tools or grant permission.
+- A paused or preempted job needs its original backend even if Native
+  or venv is available for new jobs. If the original backend is temporarily
+  unavailable, keep the instance and refresh the runtime on that node
+  after repair. Avoid submitting a second copy of the job.
 - The local node option `allow_unsandboxed` is off by default. Never
   enable it to work around a failed job. Changing it requires explicit
   authorization from the machine owner, local root and a stopped daemon.
@@ -123,6 +127,9 @@ start = "python inputs/code/train.py --data inputs/books --out outputs/"
   a Unix backend. Respect assigned devices and check permissions for the
   job's Unix identity. Linked files may be writable and other group-readable
   data may be accessible. Keep credentials out of inputs and shared paths.
+  A transfer can succeed while the managed copy remains private. Check
+  the read group and the copy's permissions. A repeat transfer can reuse
+  the same files.
   Never relax home directory permissions. Report any blocker.
 - Verify the actual launcher, pool or queue and GPU initialization with
   a small scheduled job before staging a large dataset. A single child

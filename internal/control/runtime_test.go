@@ -217,3 +217,105 @@ func TestRuntimeRecoveryT20T61(t *testing.T) {
 		t.Fatal("recovery claim lost after verified release")
 	}
 }
+
+func TestRuntimeBoundRecoveryT92(t *testing.T) {
+	for _, reason := range []string{"preempt", "pause"} {
+		t.Run(reason, func(t *testing.T) {
+			s, f, j := training(t, 8)
+			if reason == "preempt" {
+				j.interrupt(reason)
+			} else {
+				action(t, s, j, "pause")
+			}
+			start(t, s, j, j.Latest().Stop())
+			finishInterruption(t, j)
+			n := f["n"]
+			n.Runtimes = map[string]RuntimeStatus{"native": {Status: RuntimeAvailable, Backend: "unix"}}
+			f["n"] = n
+			p := n.Prepared[j.ID]
+			p.Problem = InstanceUnavailable
+			n.Prepared[j.ID] = p
+			round(t, s, f)
+			if reason == "pause" {
+				action(t, s, j, "resume")
+			}
+			s = reload(t, s)
+			j = s.Jobs[j.ID]
+			last := j.Latest()
+			round(t, s, f)
+			if j.Latest() != last || j.Result != "" || j.Rejected != nil || (j.Allocation != nil) != (reason == "preempt") {
+				t.Fatal("backend change disturbed suspension", j)
+			}
+			if result := s.PreflightNode(j, "n", f); result.Code != "runtime_unavailable" || result.Reason != InstanceUnavailable {
+				t.Fatal(result)
+			}
+			n.Runtimes["native"] = RuntimeStatus{Status: RuntimeAvailable, Backend: "bubblewrap"}
+			p.Problem = ""
+			n.Prepared[j.ID] = p
+			round(t, s, f)
+			a := j.Latest()
+			if a == last || a.Instance != p.Instance || a.Main.Kind != "resume" {
+				t.Fatal("did not recover original instance", a)
+			}
+			confirm(t, j, &a.Main, Ready, 0)
+			p.Problem = InstanceUnavailable
+			n.Prepared[j.ID] = p
+			round(t, s, f)
+			if a.Main.Phase != Sealed || a.Interrupted != reason || j.Result != "" || j.Allocation == nil {
+				t.Fatal("pending resume should be withdrawn, not failed or released", j)
+			}
+			a.Released = true
+			round(t, s, f)
+			if (j.Allocation != nil) != (reason == "preempt") || j.Latest() != a {
+				t.Fatal("unexpected claim following release", j)
+			}
+			p.Problem = ""
+			n.Prepared[j.ID] = p
+			round(t, s, f)
+			a = j.Latest()
+			start(t, s, j, &a.Main)
+			p.Problem = InstanceUnavailable
+			n.Prepared[j.ID] = p
+			round(t, s, f)
+			if j.Status() != "running" || j.Allocation == nil || a.Stop() != nil {
+				t.Fatal("running attempt disturbed", j)
+			}
+		})
+	}
+}
+
+func TestRuntimeBoundPregrantT92(t *testing.T) {
+	s, j := newState(t)
+	n := fixture("n", j)
+	n.Runtimes = map[string]RuntimeStatus{"native": {Status: RuntimeAvailable, Backend: "unix"}}
+	f := Fleet{"n": n}
+	p := n.Prepared[j.ID]
+	p.Problem = InstanceUnavailable
+	n.Prepared[j.ID] = p
+	round(t, s, f)
+	if j.Latest() != nil || j.Rejected != nil || len(s.PreparationOrder("n", f)) != 0 {
+		t.Fatal("cached instance was treated as usable or rejected")
+	}
+	p.Problem = ""
+	n.Prepared[j.ID] = p
+	round(t, s, f)
+	a := j.Latest()
+	confirm(t, j, &a.Main, Ready, 0)
+	p.Problem = InstanceUnavailable
+	n.Prepared[j.ID] = p
+	a.Uncertain = "unresolved"
+	round(t, s, f)
+	if a.Main.Phase != Ready || j.Allocation == nil || a.Uncertain == "" {
+		t.Fatal("changed unknown attempt")
+	}
+	a.Uncertain = ""
+	p.Problem = ""
+	n.Prepared[j.ID] = p
+	round(t, s, f)
+	p.Problem = InstanceUnavailable
+	n.Prepared[j.ID] = p
+	round(t, s, f)
+	if a.Main.Phase != Granted || j.Allocation == nil {
+		t.Fatal("withdrew an approved command")
+	}
+}

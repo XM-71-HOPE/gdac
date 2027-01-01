@@ -58,6 +58,19 @@ A check doesn't run your training command, install dependencies,
 reserve a GPU or copy data. A specific interpreter, input directory
 or CUDA operation can still fail when you try the job.
 
+### Waiting for the original backend
+
+Suppose you paused a training run that used Bubblewrap. After a
+restart the node reports `available (unix)`. It can start new Native
+jobs, but your training run still needs Bubblewrap. GDAC keeps the
+original environment and waits. If the scheduler interrupted training
+to make room for another job, it also keeps your place on the GPU.
+
+Restore Bubblewrap on that node and run `gdac runtime check native`
+there. For a venv job, run `gdac runtime check venv`. A job that
+started under Unix can keep using its Unix identity when Bubblewrap
+becomes available again, provided the node still permits it.
+
 ## When Bubblewrap is unavailable
 
 If Bubblewrap is missing and the host permits user namespaces,
@@ -65,7 +78,8 @@ If Bubblewrap is missing and the host permits user namespaces,
 Some providers restrict namespace creation in their containers.
 One rental we tested supported Landlock ABI 8. Two more with
 the same GPU model refused namespace creation and had no usable
-Landlock interface. The Unix backend needs neither feature. If the provider offers a mode without a GPU, check there
+Landlock interface. The Unix backend needs neither feature.
+If the provider offers a mode without a GPU, check there
 first and repeat the check after moving to a different host.
 
 ### Decide who can run code here
@@ -115,8 +129,10 @@ runs under its own numeric identity.
    and mode `0710`. Keep the node directory itself private. GDAC
    handles access inside it. Leave home directory permissions alone.
 3. Enable the option before receiving managed copies. New copies can
-   be prepared for the read group as they arrive. Existing copies
-   and external directories keep their original permissions.
+   receive group read access as they arrive. If GDAC can't verify the
+   read group, the node can still store the copy privately. A Unix job
+   may then be unable to read it. Existing copies and external
+   directories keep their original permissions.
 
 For a worker named `lab` in that deployment, run locally as root.
 
