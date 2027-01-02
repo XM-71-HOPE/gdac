@@ -13,20 +13,20 @@ training and resume it afterward using the commands you provide.
 
 ## Installation
 
-The download examples use Alpha 4. See the [Beta 1 release notes](RELEASE_NOTES.md)
-for the changes under test, including automatic runtime checks and an
-optional Unix backend for trusted machines without Bubblewrap.
-
-On the [releases page](https://github.com/XM-71-HOPE/gdac/releases),
-look for [DEB or RPM packages](website/src/content/docs/installation.md#install-a-deb-or-rpm)
-or [portable archives](website/src/content/docs/installation.md#install-from-an-archive)
+Download [GDAC v0.1.0-beta.1](https://github.com/XM-71-HOPE/gdac/releases/tag/v0.1.0-beta.1)
+as a [DEB or RPM package](website/src/content/docs/installation.md#install-a-deb-or-rpm)
+or a [portable archive](website/src/content/docs/installation.md#install-from-an-archive)
 for Linux x86-64 and ARM64. Each includes the client, daemon and examples.
 Download the matching file and `SHA256SUMS` to verify it before installation.
 
-To build `main` from source, use Linux, Go 1.26 or later and Make.
+Upgrading from Alpha 4? Read the [release notes](RELEASE_NOTES.md)
+and plan a [coordinated restart](OPERATIONS.md#upgrade-a-network).
+Use the same version on every machine.
+
+To build Beta 1 from source, use Linux, Go 1.26 or later and Make.
 
 ```sh
-git clone https://github.com/XM-71-HOPE/gdac.git
+git clone --branch v0.1.0-beta.1 https://github.com/XM-71-HOPE/gdac.git
 cd gdac
 make build
 export PATH="$PWD/bin:$PATH"
@@ -37,11 +37,6 @@ gdacd --version
 This builds the client (`gdac`) and daemon (`gdacd`) in `bin/` and puts
 them on the current shell's path. For a user installation, `make install`
 writes both programs to `~/.local/bin`, replacing any existing copies.
-
-If your clone includes the [Alpha 4 tag](website/src/content/docs/installation.md#build-from-source),
-you can build that release by running `git switch --detach v0.1.0-alpha.4`
-before `make build`. Use the same version on every machine.
-[Upgrades](OPERATIONS.md#upgrade-a-network) require a coordinated restart.
 
 ## Quick start
 
@@ -135,9 +130,11 @@ private vulnerability reporting.
 Checkpointing is application-specific. Test your interrupt and resume
 commands before relying on them for a long run.
 
-We have tested GDAC on a single NVIDIA workstation and on local networks
-with simulated GPU capacity. Multi-GPU training, rented hosts and the
-experimental Docker runtime still need [validation](DEVELOPMENT.md).
+We have tested GDAC on an NVIDIA workstation, a rented single-GPU
+worker and local networks with simulated GPU capacity. Multi-GPU
+training and the experimental Docker runtime still need
+[validation](DEVELOPMENT.md). Check [what we tested on rented hosts](website/src/content/docs/transparency.md#testing-on-rented-containers)
+before choosing a provider.
 
 ## Documentation
 

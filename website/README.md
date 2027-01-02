@@ -1,6 +1,6 @@
 # GDAC documentation
 
-The English site covers [four alpha releases and the Beta 1 development build](src/content/docs/installation.md#check-the-revision).
+The English site covers [four alpha releases and Beta 1](src/content/docs/installation.md#check-the-revision).
 Keep introductory exercises usable with all five builds. Entry storage starts
 with Alpha 2. CPU-only jobs and publication start with Alpha 3.
 Inline shell commands, resource flags and the daemon's offline version
@@ -40,8 +40,8 @@ is available on GitHub and points to the tested commit. Compare the two
 IDs from the repository root.
 
 ```sh
-git rev-parse 'refs/tags/v0.1.0-alpha.4^{commit}'
-git ls-remote --exit-code origin 'refs/tags/v0.1.0-alpha.4^{}'
+git rev-parse 'refs/tags/v0.1.0-beta.1^{commit}'
+git ls-remote --exit-code origin 'refs/tags/v0.1.0-beta.1^{}'
 ```
 
 When the repository is public and the site is ready for readers, a
@@ -117,8 +117,8 @@ Set `GDAC_TEST_ROOT` to the absolute directory containing `bin/` and
 fresh shell so the overrides only apply to that session.
 
 ```sh
-export GDAC_TEST_ROOT=/path/to/alpha-4
-export GDAC_TEST_PROFILE=alpha.4
+export GDAC_TEST_ROOT=/path/to/beta-1
+export GDAC_TEST_PROFILE=beta.1
 node --test tests/*.test.mjs
 node --test --test-concurrency=1 tests/first-job.mjs tests/dataset.mjs tests/network.mjs tests/handoff.mjs tests/workloads.mjs
 ```

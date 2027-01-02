@@ -13,6 +13,19 @@ the release criteria. This page records what has actually been tested.
 | Package transfer, cleanup and isolated environments | T07 staging, T22 and T30 automatic transfers, T61 repair and T68 retention checks tested. Two-daemon TLS transfer, job input read, deduplication and protected cleanup exercised with a small local package. |
 | Terminal client and operations guide | English CLI and TUI, interactive selection, submission and controls. A separate pseudo-terminal smoke test reached a live daemon, switched views and verified terminal restoration on exit. |
 
+## Beta 1 release preparation
+
+January 2, 2027. The candidate targets Linux x86-64 and ARM64.
+On Fedora, `dpkg --compare-versions` and `rpmdev-vercmp` both placed
+`0.1.0~beta.1-1` after `0.1.0~alpha.4-1` and before `0.1.0-1`.
+The download names use a hyphen in place of the tilde.
+
+The candidate contains the descriptor and memory fixes below. The
+deployment-only SSH adapter is absent. At the morning check, five
+of the nine training jobs in the private deployment had succeeded,
+one was running and three were waiting. The Entry had rejoined
+after its upgrade. The training jobs continued when it went offline.
+
 ## Beta 1 follow-up on descriptor handling and job memory (T06b, T91h, T92)
 
 January 2, 2027. Local commits `3212e7d` and `2f67116` address the two

@@ -163,6 +163,11 @@ deployment. Check that both machines can resolve and reach the
 addresses they will advertise. A workstation initialized for loopback
 alone won't become reachable from a rental by issuing an invitation.
 
+An SSH login tests the connection from your workstation to the rental.
+Check the return path too. The worker needs to reach the voting nodes
+at their advertised addresses after it joins. The `--try-connect`
+option only changes the addresses tried during enrollment.
+
 For a rented container, [check the execution environment](/gdac/installation/#prepare-to-run-jobs)
 before joining. Test with the same account and GPU configuration you
 intend to use. A provider may place a restarted instance on a different

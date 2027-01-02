@@ -1,11 +1,13 @@
 # GDAC v0.1.0-beta.1
 
-With `--gpu-same-as`, you can now restrict a job to the exact set of
-physical GPUs assigned to another job at its first confirmed start.
+You can now queue two experiments on the same GPUs before you know
+which cards will be free. Beta 1 also checks runtimes at startup,
+accounts for container memory limits and lets you expand long fields
+in the terminal dashboard.
 
-GDAC also accounts for container memory limits and lets you read long
-job details in the terminal. You can check a worker's runtime before
-sending it any data.
+**Upgrading from Alpha 4?** Schedule a [network-wide restart](#upgrade-from-alpha-4).
+If your scripts use absolute paths under `/job`, check them before
+trying the new Unix backend.
 
 ## Run a comparison on the same cards
 
@@ -19,6 +21,7 @@ gdac submit comparison.toml --gpu-same-as JOB_ID --require JOB_ID:success
 ```
 
 Replace both occurrences of `JOB_ID` with the ID from the first command.
+GDAC records the exact GPU set at the baseline's first confirmed start.
 If the baseline starts on cards 1 and 2 and later resumes on cards 3 and 4,
 the comparison still requires cards 1 and 2 on the original node.
 The comparison has its own memory requirements.
@@ -30,6 +33,10 @@ have to wait for those cards again.
 
 ## Check a rented worker
 
+Make sure the worker can reach the voting nodes at their advertised
+addresses. The client needs a route to the worker to read logs and
+collect outputs. GDAC doesn't set up an SSH tunnel.
+
 Compute and Worker nodes check Native, venv and Docker when they
 start. The built-in runtimes need no setup. To refresh the local
 report, run `gdac runtime check --all`. Use `gdac node inspect NODE`
@@ -38,13 +45,19 @@ node before GDAC transfers your dataset.
 
 Native and venv prefer Bubblewrap. On a trusted host that can't use
 it, a local administrator can opt into [Unix execution](website/src/content/docs/guides/runtime-setup.md).
-Jobs run under separate Unix identities. Linked files keep their host
-permissions and jobs must respect GPU assignments. This option is
-off by default. Earlier experimental grants don't enable it.
+Jobs run under separate Unix identities and can read other files
+those identities can access. Linked files keep their host permissions.
+Jobs must respect GPU assignments. Enable this option only on machines
+where you trust the users and the code they run. It is off by default.
 
 Resuming a job still requires its original backend. If that backend
 is temporarily unavailable, GDAC waits. After repairing it, run
 `gdac runtime check NAME` on the original node.
+
+The Unix backend can now start jobs on hosts that block `close_range`
+if it can verify each file descriptor individually.
+
+## Read memory reports in containers
 
 When running in a container, GDAC now accounts for visible cgroup memory
 limits and usage. A job that used to fit on paper may now wait for RAM.
@@ -54,9 +67,6 @@ Some containers let GDAC read the node's memory usage but hide individual
 processes. In that case `gdac job JOB` shows a lower bound or `unknown`
 for RAM. Scripts should check `measured.ram_status` before using a job's
 RAM sample. See [memory reporting](OPERATIONS.md#host-ram-inside-containers).
-
-The Unix backend can now start jobs on hosts that block `close_range`
-if it can verify each file descriptor individually.
 
 ## Read long fields in the dashboard
 
@@ -75,7 +85,11 @@ If a script hard-codes `/job`, use `inputs/`, `outputs/` and `tmp/` from
 the initial directory. After changing directories, use `"$GDAC_INPUTS"`,
 `"$GDAC_OUTPUTS"` and `"$GDAC_TMP"`. The Unix backend uses host paths.
 
+## Downloads
+
 Linux x86-64 and ARM64 builds come as DEB, RPM and portable archives.
 Verify the file against the accompanying `SHA256SUMS`. Packages are
 unsigned. The package manager displays `0.1.0~beta.1-1`. Both executables
-report `v0.1.0-beta.1` in a tagged build.
+report `v0.1.0-beta.1` in a tagged build. See the
+[installation guide](website/src/content/docs/installation.md) for filenames
+and verification commands.

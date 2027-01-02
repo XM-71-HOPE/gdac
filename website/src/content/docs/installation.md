@@ -11,7 +11,7 @@ If you're upgrading a network, read the [upgrade procedure](#upgrade-a-network)
 before you replace either program. For an installation without administrator
 access, use a [portable archive](#install-from-an-archive).
 
-The package examples below use **Alpha 4**. **Beta 1** is in development.
+The commands below install **Beta 1**.
 If you need [the same GPUs across runs](/gdac/reference/job-file/#following-a-job),
 check for `--gpu-same-as` in both `gdac help check` and `gdac help submit`.
 Use matching builds throughout the network before relying on that option.
@@ -19,13 +19,13 @@ Use matching builds throughout the network before relying on that option.
 ## Install a DEB or RPM
 
 Download one package and `SHA256SUMS` from the same
-[release](https://github.com/XM-71-HOPE/gdac/releases). Use `uname -m`
+[release](https://github.com/XM-71-HOPE/gdac/releases/tag/v0.1.0-beta.1). Use `uname -m`
 to choose the row for your machine.
 
 | Machine | Debian or Ubuntu | Fedora |
 | --- | --- | --- |
-| `x86_64` | `gdac_0.1.0-alpha.4-1_amd64.deb` | `gdac-0.1.0-alpha.4-1.x86_64.rpm` |
-| `aarch64` | `gdac_0.1.0-alpha.4-1_arm64.deb` | `gdac-0.1.0-alpha.4-1.aarch64.rpm` |
+| `x86_64` | `gdac_0.1.0-beta.1-1_amd64.deb` | `gdac-0.1.0-beta.1-1.x86_64.rpm` |
+| `aarch64` | `gdac_0.1.0-beta.1-1_arm64.deb` | `gdac-0.1.0-beta.1-1.aarch64.rpm` |
 
 In a fresh directory containing just those two files, run
 `sha256sum --check --ignore-missing SHA256SUMS`. Check that your package
@@ -35,17 +35,17 @@ signed packages, follow your administrator's software installation policy.
 On Debian or Ubuntu, install the local file with APT.
 
 ```sh
-sudo apt install ./gdac_0.1.0-alpha.4-1_amd64.deb
+sudo apt install ./gdac_0.1.0-beta.1-1_amd64.deb
 ```
 
 On Fedora, use DNF.
 
 ```sh
-sudo dnf install ./gdac-0.1.0-alpha.4-1.x86_64.rpm
+sudo dnf install ./gdac-0.1.0-beta.1-1.x86_64.rpm
 ```
 
 On ARM64, substitute the filename from the second row. Your package manager
-lists the version as `0.1.0~alpha.4-1` so it sorts before the stable release.
+lists the version as `0.1.0~beta.1-1` so it sorts before the stable release.
 Both packages install the programs in `/usr/bin` and the examples in
 `/usr/share/doc/gdac/examples/`. Installation leaves your network and
 credentials alone. It doesn't start a daemon or enable a boot service.
@@ -64,21 +64,21 @@ package after stopping the node. Your deployment directory stays in place.
 
 ## Install from an archive
 
-On the [releases page](https://github.com/XM-71-HOPE/gdac/releases),
+On the [Beta 1 release page](https://github.com/XM-71-HOPE/gdac/releases/tag/v0.1.0-beta.1),
 look for the Linux archive for your machine and the accompanying
 `SHA256SUMS`. You can check the architecture with `uname -m`.
 
-| `uname -m` | Alpha 4 download |
+| `uname -m` | Beta 1 download |
 | --- | --- |
-| `x86_64` | `gdac-v0.1.0-alpha.4-linux-amd64.tar.gz` |
-| `aarch64` | `gdac-v0.1.0-alpha.4-linux-arm64.tar.gz` |
+| `x86_64` | `gdac-v0.1.0-beta.1-linux-amd64.tar.gz` |
+| `aarch64` | `gdac-v0.1.0-beta.1-linux-arm64.tar.gz` |
 
 If the release has no matching archive, [build from source](#build-from-source).
 Open a shell in a fresh directory with just the two files. On ARM64,
 change `amd64` to `arm64` below.
 
 ```sh
-archive=gdac-v0.1.0-alpha.4-linux-amd64
+archive=gdac-v0.1.0-beta.1-linux-amd64
 sha256sum --check --ignore-missing SHA256SUMS
 ```
 
@@ -115,12 +115,12 @@ cd gdac
 ```
 
 In a clean clone, select the release tag before building. If you've already
-extracted the Alpha 4 source archive, skip `git switch`. Start in the
+extracted the Beta 1 source archive, skip `git switch`. Start in the
 directory containing `go.mod` and `examples/`. The first build may download
 Go modules.
 
 ```sh
-git switch --detach v0.1.0-alpha.4
+git switch --detach v0.1.0-beta.1
 go version
 make build
 export PATH="$PWD/bin:$PATH"
@@ -148,7 +148,7 @@ build of each local executable. For a release, both the version and the
 commit ID should match. You can check the commit in a tagged clone.
 
 ```sh
-git rev-parse --verify 'refs/tags/v0.1.0-alpha.4^{commit}'
+git rev-parse --verify 'refs/tags/v0.1.0-beta.1^{commit}'
 gdac --version
 gdacd --version
 ```
@@ -160,13 +160,13 @@ source tree as the tag in its row.
 
 | Git tag | Tag revision | Pilot build | What this version adds |
 | --- | --- | --- | --- |
-| `v0.1.0-beta.1` | Planned | — | Same-GPU comparisons, container RAM limits, expandable dashboard fields and [runtime checks](/gdac/guides/runtime-setup/). |
-| `v0.1.0-alpha.4` | See command above | — | Inline shell commands, resource flags and automatic cleanup of released attempt scratch space. |
+| `v0.1.0-beta.1` | See command above | — | Same-GPU comparisons, container RAM limits, expandable dashboard fields and [runtime checks](/gdac/guides/runtime-setup/). |
+| `v0.1.0-alpha.4` | `e64573c` | — | Inline shell commands, resource flags and automatic cleanup of released attempt scratch space. |
 | `v0.1.0-alpha.3` | `322c0cc` | — | CPU-only jobs, output publication, package roots and storage limits. |
 | `v0.1.0-alpha.2` | `1e646e3` | `26df1f4` | Entry nodes can also store and transfer packages. |
 | `v0.1.0-alpha.1` | `c5ff3fe` | `c6cf9ac` | GPU jobs and Entry nodes that relay requests. |
 
-Building the Alpha 4 source archive without Git metadata gives
+Building the Beta 1 source archive without Git metadata gives
 `devel unknown` in the terminal. The JSON report keeps the earlier
 `"revision": "devel"` fallback. A build from `main` can have a later
 revision. A `+modified` suffix means two builds at the same revision
@@ -250,7 +250,7 @@ on a temporary worker.
 
 ### Check a Beta 1 node
 
-The **Beta 1 development build** adds [a local runtime check](/gdac/guides/runtime-setup/).
+Beta 1 adds [a local runtime check](/gdac/guides/runtime-setup/).
 On a Compute or Worker, run `gdac runtime check --all` after enrollment.
 The daemon also checks at startup. The built-in runtimes need no setup.
 Native and venv prefer Bubblewrap. If your provider disables user

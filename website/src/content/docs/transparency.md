@@ -37,8 +37,8 @@ A published page carries no guarantee of line-by-line human review.
   uses Alpha 3. A CPU-only job publishes three lines and
   a second job reads them with a virtual GPU allocation. The storage
   exercise uses tiny fixtures in a separate temporary network.
-- **[Following a job](/gdac/reference/job-file/#following-a-job)** uses the
-  Beta 1 development build. The example submits a second job by the
+- **[Following a job](/gdac/reference/job-file/#following-a-job)** requires
+  Beta 1. The example submits a second job by the
   first job's ID after it finishes. We compare the recorded node and
   GPU IDs on a virtual node. Tests with several simulated cards also
   check that a different card of the same model cannot replace one
@@ -76,6 +76,27 @@ We repeated the uninterrupted run and the pause test with two Python
 processes loading data. The results matched again. Only the main
 training process used CUDA. After the tests the card returned to its
 initial memory usage.
+
+### A worker on another network
+
+In a separate test, a workstation scheduled training on a rented
+RTX 4080. The worker could accept SSH connections but couldn't reach
+the voting node at its advertised address. We used a private build
+that could direct that connection through an SSH tunnel. **Beta 1
+doesn't include this routing change.** Before renting a worker, check
+the [network requirements](/gdac/guides/add-a-worker/#using-two-physical-machines).
+
+GDAC transferred the code and two datasets. We copied a compressed
+Python environment over SSH and imported it on the worker against
+the original package digest. Under the Unix backend, the job could
+read all four inputs. Attempts to open existing files in each input
+for writing failed. Three PyTorch models each ran for 16 steps and
+reloaded a checkpoint. In a longer run on the same GPU, the model
+and optimizer state at step 8 matched the short run.
+
+The container denied access to the process memory reports GDAC
+uses for RAM accounting. The job report showed `unknown` for RAM
+and continued to report GPU memory.
 
 ### Earlier experiments
 
@@ -142,7 +163,6 @@ Managed inputs rejected writes.
 Native and venv both ran Python 3.15 process pools. We tested queues,
 loopback connections and Unix sockets. With two simulated GPUs we also
 tested placement, preemption and recovery. These tests didn't run CUDA.
-The earlier rental results above apply only to the prototypes.
 
 In a separate local test with Bubblewrap, two PyTorch CPU jobs each
 used two data loader processes. We stopped one job by force and paused
@@ -150,13 +170,12 @@ and resumed the other. Its final result matched a continuous run.
 That test used simulated GPU capacity and the default backend.
 
 The Alpha downloads still require [Bubblewrap for Native and venv](/gdac/installation/#prepare-to-run-jobs).
-The single-card test didn't cover communication between a rented
-Worker and a voter on another host. We have yet to verify training
-on multiple physical GPUs or execution on a live Docker engine.
+We have yet to verify training on multiple physical GPUs or execution
+on a live Docker engine.
 
 ## When a page and the CLI disagree
 
-The introductory exercises work with Alpha 1 through Alpha 4. [Storing packages
+The introductory exercises work with Alpha 1 through Beta 1. [Storing packages
 on an Entry](/gdac/book/packages-and-replicas/#can-you-close-the-laptop)
 requires `v0.1.0-alpha.2` or later. Compare `gdac --version` with
 the [release revisions](/gdac/installation/#check-the-revision).
